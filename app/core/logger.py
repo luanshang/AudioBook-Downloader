@@ -3,8 +3,10 @@
 应用日志
 ========
 统一日志配置：
-  - 日志目录：<项目根>/logs/（自动创建）
-  - 文件：app-YYYY-MM-DD.log（按天轮转）
+  - 日志目录：开发模式下为 <项目根>/logs/（自动创建）
+  - PyInstaller 冻结环境下为 %LOCALAPPDATA%/有声书下载器/logs/
+    （安装到 Program Files 等无写权限目录时不会崩溃）
+  - 文件：app.log（按天轮转）
   - 同时输出到控制台（DEBUG 级）与文件（INFO 级）
   - 异常自动带完整 traceback
 
@@ -22,9 +24,20 @@ import os
 import sys
 from logging.handlers import TimedRotatingFileHandler
 
-# 项目根目录（app/core/logger.py -> 上溯 3 级）
-_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-_LOG_DIR = os.path.join(_ROOT, "logs")
+_APP_NAME = "有声书下载器"
+
+
+def _default_log_dir() -> str:
+    """日志目录：冻结（打包）环境写 LOCALAPPDATA，开发环境写项目 logs。"""
+    if getattr(sys, "frozen", False):
+        base = os.environ.get("LOCALAPPDATA") or os.path.expanduser("~")
+        return os.path.join(base, _APP_NAME, "logs")
+    # 项目根目录（app/core/logger.py -> 上溯 3 级）
+    _root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    return os.path.join(_root, "logs")
+
+
+_LOG_DIR = _default_log_dir()
 
 _configured = False
 
@@ -42,7 +55,7 @@ def setup_logging(level: int = logging.INFO, log_dir: str = "") -> None:
 
     Args:
         level:   根日志级别（默认 INFO）
-        log_dir: 自定义日志目录（默认 <项目根>/logs）
+        log_dir: 自定义日志目录（默认自动选择，见 _default_log_dir）
     """
     global _configured
     if _configured:
@@ -63,15 +76,18 @@ def setup_logging(level: int = logging.INFO, log_dir: str = "") -> None:
         datefmt="%Y-%m-%d %H:%M:%S",
     )
 
-    # 文件输出：按天轮转，保留 7 天
+    # 文件输出：按天轮转，保留 7 天；目录不可写时降级为仅控制台，避免启动崩溃
     file_path = os.path.join(_LOG_DIR_ACTIVE, "app.log")
-    file_handler = TimedRotatingFileHandler(
-        file_path, when="midnight", interval=1,
-        backupCount=7, encoding="utf-8",
-    )
-    file_handler.setLevel(logging.DEBUG)
-    file_handler.setFormatter(fmt)
-    root.addHandler(file_handler)
+    try:
+        file_handler = TimedRotatingFileHandler(
+            file_path, when="midnight", interval=1,
+            backupCount=7, encoding="utf-8",
+        )
+        file_handler.setLevel(logging.DEBUG)
+        file_handler.setFormatter(fmt)
+        root.addHandler(file_handler)
+    except OSError as exc:
+        print(f"[logger] 日志文件不可用，降级为仅控制台输出：{exc}", file=sys.stderr)
 
     # 控制台输出
     console = logging.StreamHandler(sys.stderr)

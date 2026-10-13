@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import threading
 import json
+from pathlib import Path
 from typing import Any, Optional
 
 from PySide6.QtCore import QObject, Signal, Slot, QThreadPool, QRunnable, QUrl, QTimer
@@ -412,9 +413,43 @@ class Bridge(QObject):
         self._login_profile = None
 
     # ------------------------------------------------------------------ #
-    # 懒人听书
+    # 登录
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _lrts_auth_file() -> Path:
+        return Path(__file__).resolve().parents[2] / "config" / "lrts_app_auth.json"
+
+    def _read_lrts_auth_file(self) -> dict:
+        path = self._lrts_auth_file()
+        try:
+            if not path.is_file():
+                return {}
+            value = json.loads(path.read_text(encoding="utf-8"))
+            return value if isinstance(value, dict) else {}
+        except Exception as exc:
+            log.warning("读取 App 认证文件失败：%s", exc)
+            return {}
+
+    def _write_lrts_auth_file(self, auth: dict) -> None:
+        path = self._lrts_auth_file()
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(auth, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        except Exception as exc:
+            log.warning("保存 App 认证文件失败：%s", exc)
+
     # ------------------------------------------------------------------ #
+    # 懒人听书
+    # ------------------------------------------------------------------
     def _ensure_lrts(self):
+        file_auth = self._read_lrts_auth_file()
+        if file_auth and file_auth != self._lrts_auth:
+            self._lrts_auth = file_auth
+            self._lrts_mode = "app"
+            if self._lrts is not None:
+                self._lrts.set_auth(file_auth)
+                self._lrts.mode = "app"
+                self._lrts.session.headers.clear()
         if self._lrts is None:
             from app.core.lrts_api import LRTSClient
             # 从设置恢复 Cookie 与模式
@@ -425,8 +460,12 @@ class Bridge(QObject):
                 saved_mode = AppSettings.get("LRTSMode", "app") or "app"
                 self._lrts_mode = saved_mode
                 saved_auth = AppSettings.get("LRTSAuth", "") or ""
-                if saved_auth:
-                    import json as _json
+                import json as _json
+                file_auth = self._read_lrts_auth_file()
+                if file_auth:
+                    self._lrts_auth = file_auth
+                    AppSettings.set("LRTSAuth", _json.dumps(file_auth, ensure_ascii=False))
+                elif saved_auth:
                     self._lrts_auth = _json.loads(saved_auth) if isinstance(saved_auth, str) else dict(saved_auth)
             except Exception as e:
                 log.warning("恢复懒人听书登录参数失败：%s", e)
@@ -919,6 +958,9 @@ class Bridge(QObject):
     def get_lrts_auth(self) -> str:
         import json as _json
         try:
+            file_auth = self._read_lrts_auth_file()
+            if file_auth:
+                return _json.dumps(file_auth, ensure_ascii=False, indent=2)
             from app.core.settings import AppSettings
             saved = AppSettings.get("LRTSAuth", "") or ""
             if isinstance(saved, str):
@@ -953,6 +995,7 @@ class Bridge(QObject):
             from app.core.settings import AppSettings
             AppSettings.set("LRTSAuth", _json.dumps(auth, ensure_ascii=False))
             AppSettings.set("LRTSMode", "app")
+            self._write_lrts_auth_file(auth)
         except Exception as e:
             log.warning("保存 App 认证参数失败：%s", e)
         self.loginStatus.emit("App 端签名参数已应用并保存")
@@ -1106,12 +1149,9 @@ class Bridge(QObject):
     @Slot()
     def open_log_dir(self) -> None:
         """打开日志目录（资源管理器）。"""
-        import os
         import subprocess
-        log_dir = os.path.join(
-            os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-            "logs",
-        )
+        from app.core.logger import _LOG_DIR
+        log_dir = _LOG_DIR
         os.makedirs(log_dir, exist_ok=True)
         try:
             subprocess.Popen(["explorer", log_dir])
