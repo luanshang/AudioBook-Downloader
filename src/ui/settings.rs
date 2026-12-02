@@ -1,0 +1,394 @@
+//! 设置液态玻璃页面：通用设置（主题、默认保存目录、日志目录、M4A→MP3 转码）、版权与免责声明、关于。
+
+use crate::core::converter::{QUALITY_OPTIONS, SPEED_OPTIONS};
+use crate::core::logger;
+use crate::ui::glass::{GlassTheme, glass_card, glass_pill, glass_row};
+use crate::ui::state::{AppState, OpenSelect, SettingsCategory};
+use crate::ui::{DISCLAIMER_FULL, scrollable_box, svg_icon};
+use rune::{Color, ColorScheme, Cursor, El, FileDialogOptions, TextEdit, TextStyle, Tx, col, el, row, text};
+use rune_kit::{Divider, Kit, Select, SelectAppearance, Spinner, TextInput};
+
+const THEME_OPTIONS: [&str; 3] = ["跟随系统", "亮色", "暗色"];
+
+pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
+    let nav = glass_card(g)
+        .key("settings-nav")
+        .w(196.0)
+        .h_full()
+        .gap(8.0)
+        .child(
+            text("系统设置")
+                .font(TextStyle::new(14.0, 600.0))
+                .color(g.text_primary)
+                .px(6.0),
+        )
+        .child(cat_item(s, g, SettingsCategory::General, "通用与转码", "cat-general"))
+        .child(cat_item(s, g, SettingsCategory::Disclaimer, "版权与免责声明", "cat-disclaimer"))
+        .child(cat_item(s, g, SettingsCategory::About, "关于本软件", "cat-about"));
+
+    let detail = match s.settings_cat {
+        SettingsCategory::General => general_view(s, k, g, layer),
+        SettingsCategory::Disclaimer => disclaimer_view(s, k, g),
+        SettingsCategory::About => about_view(s, k, g),
+    };
+
+    row()
+        .key("page-settings")
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .gap(14.0)
+        .child(nav)
+        .child(
+            glass_card(g)
+                .grow(1.0)
+                .h_full()
+                .padding(20.0)
+                .child(detail),
+        )
+}
+
+fn cat_item(s: &AppState, g: &GlassTheme, cat: SettingsCategory, label: &str, key: &str) -> El {
+    let active = s.settings_cat == cat;
+    glass_row(g, active)
+        .key(key)
+        .h(38.0)
+        .px(12.0)
+        .center_y()
+        .cursor(Cursor::Pointer)
+        .on_press(move |s: &mut AppState| s.settings_cat = cat)
+        .child(
+            text(label)
+                .font(TextStyle::new(13.0, if active { 600.0 } else { 500.0 }))
+                .color(g.text_primary),
+        )
+}
+
+fn general_view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
+    let theme_idx = match s.appearance {
+        ColorScheme::System => 0,
+        ColorScheme::Light => 1,
+        ColorScheme::Dark => 2,
+    };
+    let theme_select = Select::new("settings-theme", &THEME_OPTIONS)
+        .label("界面主题")
+        .appearance(SelectAppearance::Field)
+        .width(140.0)
+        .current(Some(THEME_OPTIONS[theme_idx]))
+        .open(s.open_select == Some(OpenSelect::Theme))
+        .on_toggle(|s: &mut AppState| {
+            s.open_select = if s.open_select == Some(OpenSelect::Theme) {
+                None
+            } else {
+                Some(OpenSelect::Theme)
+            };
+        })
+        .on_close(|s: &mut AppState| s.open_select = None)
+        .on_choose(|s: &mut AppState, val: &str, tx: &mut Tx| {
+            let scheme = match val {
+                "亮色" => ColorScheme::Light,
+                "暗色" => ColorScheme::Dark,
+                _ => ColorScheme::System,
+            };
+            s.set_appearance(scheme, tx);
+            s.settings_status = "主题已更新".into();
+            s.open_select = None;
+        })
+        .build(k, layer);
+
+    let q_labels: Vec<&str> = QUALITY_OPTIONS.iter().map(|(l, _)| *l).collect();
+    let s_labels: Vec<&str> = SPEED_OPTIONS.iter().map(|(l, _)| *l).collect();
+
+    let conv_q_select = Select::new("conv-quality", &q_labels)
+        .label("输出码率")
+        .appearance(SelectAppearance::Field)
+        .width(150.0)
+        .current(q_labels.get(s.convert_quality_idx).copied())
+        .open(s.open_select == Some(OpenSelect::ConvertQuality))
+        .on_toggle(|s: &mut AppState| {
+            s.open_select = if s.open_select == Some(OpenSelect::ConvertQuality) {
+                None
+            } else {
+                Some(OpenSelect::ConvertQuality)
+            };
+        })
+        .on_close(|s: &mut AppState| s.open_select = None)
+        .on_choose(|s: &mut AppState, val: &str, _: &mut Tx| {
+            if let Some(pos) = QUALITY_OPTIONS.iter().position(|(l, _)| *l == val) {
+                s.convert_quality_idx = pos;
+            }
+            s.open_select = None;
+        })
+        .build(k, layer);
+
+    let conv_s_select = Select::new("conv-speed", &s_labels)
+        .label("播放倍速")
+        .appearance(SelectAppearance::Field)
+        .width(110.0)
+        .current(s_labels.get(s.convert_speed_idx).copied())
+        .open(s.open_select == Some(OpenSelect::ConvertSpeed))
+        .on_toggle(|s: &mut AppState| {
+            s.open_select = if s.open_select == Some(OpenSelect::ConvertSpeed) {
+                None
+            } else {
+                Some(OpenSelect::ConvertSpeed)
+            };
+        })
+        .on_close(|s: &mut AppState| s.open_select = None)
+        .on_choose(|s: &mut AppState, val: &str, _: &mut Tx| {
+            if let Some(pos) = SPEED_OPTIONS.iter().position(|(l, _)| *l == val) {
+                s.convert_speed_idx = pos;
+            }
+            s.open_select = None;
+        })
+        .build(k, layer);
+
+    let content = col()
+        .w_full()
+        .gap(16.0)
+        .child(
+            text("通用设置")
+                .font(TextStyle::new(16.0, 600.0))
+                .color(g.text_primary),
+        )
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(12.0)
+                .child(text("背景主题").font(TextStyle::new(13.0, 500.0)).color(g.text_primary).w(110.0))
+                .child(theme_select),
+        )
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(10.0)
+                .child(text("默认保存目录").font(TextStyle::new(13.0, 500.0)).color(g.text_primary).w(110.0))
+                .child(
+                    TextInput::new(&s.save_dir_edit)
+                        .label("默认保存目录")
+                        .placeholder("留空则默认保存到 音乐/有声书")
+                        .width(None)
+                        .on_edit(|s: &mut AppState| &mut s.save_dir_edit)
+                        .build(k)
+                        .grow(1.0)
+                        .key("settings-save-dir"),
+                )
+                .child(
+                    glass_pill(g, false)
+                        .key("settings-browse-dir")
+                        .h(32.0)
+                        .px(14.0)
+                        .on_press_tx(|_: &mut AppState, tx: &mut Tx| {
+                            let opts = FileDialogOptions {
+                                title: "选择默认保存目录".into(),
+                                ..Default::default()
+                            };
+                            tx.open_folder(opts, |s: &mut AppState, res, _| {
+                                if let Ok(Some(path)) = res {
+                                    let p = path.to_string_lossy().to_string();
+                                    s.save_dir_edit = TextEdit::new(&p);
+                                    s.config.save_dir = p;
+                                    s.worker.save_config_async(s.config.clone());
+                                    s.settings_status = "默认保存目录已更新".into();
+                                }
+                            });
+                        })
+                        .child(text("浏览").font(TextStyle::new(12.0, 500.0)).color(g.text_primary)),
+                ),
+        )
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(10.0)
+                .child(
+                    glass_pill(g, true)
+                        .key("settings-save-btn")
+                        .h(32.0)
+                        .px(16.0)
+                        .on_press(|s: &mut AppState| {
+                            s.config.save_dir = s.save_dir_edit.text.trim().to_string();
+                            s.worker.save_config_async(s.config.clone());
+                            s.settings_status = "设置已保存".into();
+                        })
+                        .child(text("保存设置").font(TextStyle::new(12.5, 600.0)).color(Color::WHITE)),
+                )
+                .child(
+                    glass_pill(g, false)
+                        .key("settings-open-logs")
+                        .h(32.0)
+                        .px(14.0)
+                        .on_press_tx(|_: &mut AppState, tx: &mut Tx| {
+                            let dir = logger::log_dir();
+                            let _ = tx.open_path(&dir);
+                        })
+                        .child(text("打开日志目录").font(TextStyle::new(12.0, 500.0)).color(g.text_primary)),
+                )
+                .child(
+                    text(&s.settings_status)
+                        .font(TextStyle::new(12.0, 400.0))
+                        .color(g.text_secondary),
+                ),
+        )
+        .child(Divider::horizontal().build(k))
+        .child(
+            text("音频格式转换（M4A / M4B / AAC → MP3）")
+                .font(TextStyle::new(15.0, 600.0))
+                .color(g.text_primary),
+        )
+        .child(
+            text("需要系统 PATH 中存在 ffmpeg，或将 ffmpeg.exe 放置在 assets/ 或 app/resources/ 目录下。")
+                .font(TextStyle::new(12.0, 400.0))
+                .color(g.text_secondary)
+                .wrap()
+                .w_full(),
+        )
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(10.0)
+                .child(text("源音频目录").font(TextStyle::new(13.0, 500.0)).color(g.text_primary).w(110.0))
+                .child(
+                    TextInput::new(&s.convert_dir_edit)
+                        .label("源音频目录")
+                        .placeholder("选择包含 M4A/M4B/AAC 的文件夹")
+                        .width(None)
+                        .on_edit(|s: &mut AppState| &mut s.convert_dir_edit)
+                        .build(k)
+                        .grow(1.0),
+                )
+                .child(
+                    glass_pill(g, false)
+                        .h(32.0)
+                        .px(14.0)
+                        .on_press_tx(|_: &mut AppState, tx: &mut Tx| {
+                            let opts = FileDialogOptions {
+                                title: "选择音频目录".into(),
+                                ..Default::default()
+                            };
+                            tx.open_folder(opts, |s: &mut AppState, res, _| {
+                                if let Ok(Some(path)) = res {
+                                    let p = path.to_string_lossy().to_string();
+                                    s.convert_dir_edit = TextEdit::new(&p);
+                                }
+                            });
+                        })
+                        .child(text("选择目录").font(TextStyle::new(12.0, 500.0)).color(g.text_primary)),
+                ),
+        )
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(10.0)
+                .child(text("输出码率 / 倍速").font(TextStyle::new(13.0, 500.0)).color(g.text_primary).w(110.0))
+                .child(conv_q_select)
+                .child(conv_s_select)
+                .child(
+                    glass_pill(g, true)
+                        .h(32.0)
+                        .px(16.0)
+                        .on_press(|s: &mut AppState| {
+                            if !s.convert_running {
+                                s.start_convert_folder();
+                            }
+                        })
+                        .child(
+                            text(if s.convert_running { "转换中..." } else { "开始批量转换" })
+                                .font(TextStyle::new(12.5, 600.0))
+                                .color(Color::WHITE),
+                        ),
+                )
+                .child(if s.convert_running {
+                    Spinner::new().size(14.0).build(k)
+                } else {
+                    el()
+                }),
+        )
+        .child(
+            text(&s.convert_status)
+                .font(TextStyle::new(12.0, 400.0))
+                .color(g.text_secondary)
+                .wrap()
+                .w_full(),
+        );
+
+    scrollable_box("settings-general-scroll", k, content)
+}
+
+fn disclaimer_view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
+    let ack_text = if s.config.disclaimer_acked {
+        "首次启动声明：已确认"
+    } else {
+        "首次启动声明：尚未确认"
+    };
+    col()
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .gap(10.0)
+        .child(
+            text("版权与免责声明")
+                .font(TextStyle::new(16.0, 600.0))
+                .color(g.text_primary),
+        )
+        .child(text(ack_text).font(TextStyle::new(12.0, 400.0)).color(g.text_secondary))
+        .child(scrollable_box(
+            "disclaimer-scroll",
+            k,
+            text(DISCLAIMER_FULL)
+                .font(TextStyle::new(13.0, 400.0))
+                .color(g.text_primary)
+                .wrap()
+                .selectable(true)
+                .selection_color(k.selection())
+                .w_full(),
+        ))
+}
+
+fn about_view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
+    let about_icon = s.icons.as_ref().map(|i| &i.about);
+    col()
+        .w_full()
+        .gap(14.0)
+        .child(
+            row()
+                .center_y()
+                .gap(8.0)
+                .child(svg_icon(about_icon, 22.0, "i", k))
+                .child(
+                    text("关于本软件")
+                        .font(TextStyle::new(16.0, 600.0))
+                        .color(g.text_primary),
+                ),
+        )
+        .child(
+            text("有声书下载器 · 液态玻璃版")
+                .font(TextStyle::new(22.0, 600.0))
+                .color(g.text_primary),
+        )
+        .child(
+            text("版本 0.2.0（Rust + Rune 原生 GPU 渲染 · 无边框液态玻璃 UI）")
+                .font(TextStyle::new(13.0, 400.0))
+                .color(g.text_secondary),
+        )
+        .child(Divider::horizontal().build(k))
+        .child(text("支持平台与特性").font(TextStyle::new(14.0, 600.0)).color(g.text_primary))
+        .child(
+            text("懒人听书（Web / 微信 / App）、喜马拉雅（含密链解密与批量下载）、起点听书；支持无边框液态玻璃界面、自定义动态视频/静态图片壁纸与 FFmpeg 音频转码。")
+                .font(TextStyle::new(13.0, 400.0))
+                .color(g.text_secondary)
+                .wrap()
+                .w_full(),
+        )
+        .child(
+            text("本软件仅提供网络资料检索、播放和下载工具。请遵守相关法律法规、平台规则及版权要求，仅在获得合法授权的范围内使用。")
+                .font(TextStyle::new(12.0, 400.0))
+                .color(g.text_muted)
+                .wrap()
+                .w_full(),
+        )
+}

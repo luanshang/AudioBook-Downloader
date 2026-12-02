@@ -1,0 +1,398 @@
+//! 起点听书液态玻璃页面：书籍搜索、章节加载、试听与 Cookie 登录弹窗。
+
+use crate::ui::glass::{GlassTheme, glass_badge, glass_card, glass_pill, glass_row};
+use crate::ui::state::{AppState, QidianLoginMode};
+use crate::ui::{player_bar, scrollable_box};
+use rune::{Color, Cursor, El, TextStyle, Tx, col, el, row, text};
+use rune_kit::{
+    Button, ButtonVariant, Dialog, Divider, Kit, RadioItem, Spinner, TextArea, TextInput,
+};
+
+pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
+    let toolbar = glass_card(g)
+        .key("qd-toolbar")
+        .w_full()
+        .py(10.0)
+        .px(14.0)
+        .gap(8.0)
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(8.0)
+                .child(
+                    text("起点听书")
+                        .font(TextStyle::new(16.0, 600.0))
+                        .color(g.text_primary),
+                )
+                .child(
+                    glass_pill(g, false)
+                        .key("qd-login-btn")
+                        .h(30.0)
+                        .px(12.0)
+                        .on_press(|s: &mut AppState| s.qd_login_open = true)
+                        .child(text("用户登录").font(TextStyle::new(12.0, 500.0)).color(g.text_primary)),
+                )
+                .child(el().grow(1.0))
+                .child(
+                    glass_pill(g, false)
+                        .key("qd-show-all")
+                        .h(30.0)
+                        .px(14.0)
+                        .on_press(|s: &mut AppState| s.qd_show_all = true)
+                        .child(text("加载全部").font(TextStyle::new(12.0, 500.0)).color(g.text_primary)),
+                ),
+        )
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(8.0)
+                .child(
+                    TextInput::new(&s.qd_search_input)
+                        .label("搜索起点听书书籍")
+                        .placeholder("搜索起点听书书籍名称或作者...")
+                        .width(None)
+                        .on_edit(|s: &mut AppState| &mut s.qd_search_input)
+                        .on_submit(|s: &mut AppState, _| s.qd_do_search(false))
+                        .build(k)
+                        .grow(1.0)
+                        .key("qd-search-input"),
+                )
+                .child(
+                    glass_pill(g, true)
+                        .key("qd-search-btn")
+                        .h(32.0)
+                        .px(16.0)
+                        .on_press(|s: &mut AppState| s.qd_do_search(false))
+                        .child(text("搜索").font(TextStyle::new(12.5, 600.0)).color(Color::WHITE)),
+                )
+                .child(
+                    glass_pill(g, false)
+                        .key("qd-refresh-btn")
+                        .h(32.0)
+                        .px(14.0)
+                        .on_press(|s: &mut AppState| s.qd_do_search(true))
+                        .child(text("刷新").font(TextStyle::new(12.5, 500.0)).color(g.text_primary)),
+                ),
+        );
+
+    let mut books_col = col().w_full().gap(6.0);
+    if s.qd_books.is_empty() {
+        books_col = books_col.child(
+            glass_row(g, false)
+                .padding(12.0)
+                .child(
+                    text("输入书名搜索起点听书")
+                        .font(TextStyle::new(12.5, 400.0))
+                        .color(g.text_muted),
+                ),
+        );
+    } else {
+        for (idx, b) in s.qd_books.iter().enumerate() {
+            let selected = s.qd_selected_book == Some(idx);
+            books_col = books_col.child(
+                glass_row(g, selected)
+                    .key(format!("qd-book-{idx}"))
+                    .px(12.0)
+                    .py(8.0)
+                    .cursor(Cursor::Pointer)
+                    .on_press(move |s: &mut AppState| s.qd_select_book(idx))
+                    .child(
+                        col()
+                            .w_full()
+                            .gap(2.0)
+                            .child(
+                                text(&b.title)
+                                    .font(TextStyle::new(13.0, 500.0))
+                                    .color(g.text_primary)
+                                    .w_full()
+                                    .truncate(),
+                            )
+                            .child(
+                                text(&b.author)
+                                    .font(TextStyle::new(11.0, 400.0))
+                                    .color(g.text_muted)
+                                    .w_full()
+                                    .truncate(),
+                            ),
+                    ),
+            );
+        }
+    }
+
+    let left_panel = glass_card(g)
+        .key("qd-results-panel")
+        .grow(1.0)
+        .h_full()
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(8.0)
+                .child(
+                    text("搜索结果")
+                        .font(TextStyle::new(14.0, 600.0))
+                        .color(g.text_primary),
+                )
+                .child(if s.qd_searching {
+                    Spinner::new().size(14.0).build(k)
+                } else {
+                    el()
+                })
+                .child(el().grow(1.0))
+                .child(if s.qd_books.is_empty() {
+                    el()
+                } else {
+                    glass_badge(g, &format!("{} 本", s.qd_books.len()), None)
+                }),
+        )
+        .child(scrollable_box("qd-results-scroll", k, books_col));
+
+    let visible_len = if s.qd_show_all {
+        s.qd_chapters.len()
+    } else {
+        s.qd_chapters.len().min(60)
+    };
+    let mut ch_col = col().w_full().gap(5.0);
+    if s.qd_chapters.is_empty() {
+        ch_col = ch_col.child(
+            glass_row(g, false)
+                .padding(12.0)
+                .child(
+                    text("点击左侧书籍加载章节")
+                        .font(TextStyle::new(12.5, 400.0))
+                        .color(g.text_muted),
+                ),
+        );
+    } else {
+        for idx in 0..visible_len {
+            let ch = &s.qd_chapters[idx];
+            let selected = s.qd_current_chapter == Some(idx);
+            ch_col = ch_col.child(
+                glass_row(g, selected)
+                    .key(format!("qd-ch-{idx}"))
+                    .h(38.0)
+                    .px(10.0)
+                    .gap(8.0)
+                    .center_y()
+                    .cursor(Cursor::Pointer)
+                    .on_press(move |s: &mut AppState| s.qd_play_chapter(idx))
+                    .child(
+                        text(format!("{:03}", idx + 1))
+                            .font(TextStyle::new(11.5, 500.0).features("'tnum' 1"))
+                            .color(g.text_muted)
+                            .w(34.0),
+                    )
+                    .child(
+                        text(&ch.title)
+                            .font(TextStyle::new(13.0, if selected { 600.0 } else { 400.0 }))
+                            .color(g.text_primary)
+                            .grow(1.0)
+                            .truncate(),
+                    ),
+            );
+        }
+    }
+
+    let right_panel = glass_card(g)
+        .key("qd-chapters-panel")
+        .grow(2.0)
+        .h_full()
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(8.0)
+                .child(
+                    text(if s.qd_current_title.is_empty() {
+                        "章节列表".to_string()
+                    } else {
+                        format!("章节列表 — {}", s.qd_current_title)
+                    })
+                    .font(TextStyle::new(14.0, 600.0))
+                    .color(g.text_primary)
+                    .truncate(),
+                )
+                .child(if s.qd_loading_book {
+                    Spinner::new().size(14.0).build(k)
+                } else {
+                    el()
+                })
+                .child(el().grow(1.0))
+                .child(if s.qd_chapters.is_empty() {
+                    el()
+                } else {
+                    glass_badge(g, &format!("共 {} 章", s.qd_chapters.len()), Some(g.accent))
+                }),
+        )
+        .child(scrollable_box("qd-chapters-scroll", k, ch_col));
+
+    build_login_dialog(s, k, layer);
+
+    let bar = player_bar(
+        s,
+        k,
+        g,
+        &s.qd_status,
+        |s| s.qd_play_relative(-1),
+        |s| {
+            if s.player.is_playing {
+                s.player.toggle();
+            } else if let Some(idx) = s.qd_current_chapter {
+                if s.player.platform == Some(crate::worker::Platform::Qidian)
+                    && s.player.track_index == Some(idx)
+                {
+                    s.player.toggle();
+                } else {
+                    s.qd_play_chapter(idx);
+                }
+            } else if !s.qd_chapters.is_empty() {
+                s.qd_play_chapter(0);
+            }
+        },
+        |s| s.qd_play_relative(1),
+    );
+
+    col()
+        .key("page-qidian")
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .gap(12.0)
+        .child(toolbar)
+        .child(
+            row()
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .gap(12.0)
+                .child(left_panel)
+                .child(right_panel),
+        )
+        .child(bar)
+}
+
+fn build_login_dialog(s: &AppState, k: &Kit, layer: &mut Vec<El>) {
+    let modes = col()
+        .w(150.0)
+        .gap(10.0)
+        .child(
+            RadioItem::new("网页扫码登录", s.qd_login_mode == QidianLoginMode::WebQr)
+                .on_select(|s: &mut AppState| s.qd_login_mode = QidianLoginMode::WebQr)
+                .build(k),
+        )
+        .child(
+            RadioItem::new("手动粘贴 Cookie", s.qd_login_mode == QidianLoginMode::Cookie)
+                .on_select(|s: &mut AppState| s.qd_login_mode = QidianLoginMode::Cookie)
+                .build(k),
+        );
+
+    let detail = match s.qd_login_mode {
+        QidianLoginMode::WebQr => col()
+            .grow(1.0)
+            .gap(10.0)
+            .child(
+                text("在浏览器打开起点页面完成扫码登录，然后复制 Cookie 切换到左侧“手动粘贴 Cookie”应用。起点认证与懒人听书相互独立。")
+                    .font(k.ty.text_small)
+                    .color(k.c.text_muted)
+                    .wrap()
+                    .w_full(),
+            )
+            .child(
+                row()
+                    .gap(8.0)
+                    .child(
+                        Button::new("打开起点扫码登录")
+                            .variant(ButtonVariant::Neutral)
+                            .on_press_tx(|_: &mut AppState, tx: &mut Tx| {
+                                let _ = tx.open_url("https://my.qidian.com/?ticket=");
+                            })
+                            .build(k),
+                    )
+                    .child(
+                        Button::new("检测登录状态")
+                            .variant(ButtonVariant::Outline)
+                            .on_press(|s: &mut AppState| s.qd_check_login())
+                            .build(k),
+                    ),
+            )
+            .child(
+                text(&s.qd_login_status)
+                    .font(k.ty.text_small)
+                    .color(k.c.text_muted)
+                    .wrap()
+                    .w_full(),
+            ),
+        QidianLoginMode::Cookie => col()
+            .grow(1.0)
+            .gap(10.0)
+            .child(
+                text("粘贴浏览器或抓包中起点域名的 Cookie（仅用于起点，不影响懒人听书）：")
+                    .font(k.ty.text_small)
+                    .color(k.c.text_muted)
+                    .wrap()
+                    .w_full(),
+            )
+            .child(
+                TextArea::new(&s.qd_cookie_edit)
+                    .label("起点 Cookie")
+                    .placeholder("粘贴起点 Cookie")
+                    .width(None)
+                    .on_edit(|s: &mut AppState| &mut s.qd_cookie_edit)
+                    .build(k)
+                    .w_full()
+                    .h(160.0),
+            ),
+    };
+
+    let body = col()
+        .w_full()
+        .px(20.0)
+        .pb(20.0)
+        .gap(16.0)
+        .child(
+            row()
+                .w_full()
+                .gap(16.0)
+                .child(modes)
+                .child(Divider::vertical().build(k))
+                .child(detail),
+        )
+        .child(
+            row()
+                .w_full()
+                .justify_end()
+                .gap(8.0)
+                .child(
+                    Button::new("取消")
+                        .variant(ButtonVariant::Outline)
+                        .on_press(|s: &mut AppState| s.qd_login_open = false)
+                        .build(k),
+                )
+                .child(
+                    Button::new(if s.qd_login_mode == QidianLoginMode::WebQr {
+                        "完成"
+                    } else {
+                        "应用 Cookie"
+                    })
+                    .variant(ButtonVariant::Contrast)
+                    .on_press(|s: &mut AppState| {
+                        if s.qd_login_mode == QidianLoginMode::Cookie {
+                            s.qd_apply_cookie();
+                        } else {
+                            s.qd_login_open = false;
+                        }
+                    })
+                    .build(k),
+                ),
+        );
+
+    Dialog::new("qd-login", "起点登录")
+        .open(s.qd_login_open)
+        .width(640.0)
+        .fit()
+        .on_close(|s: &mut AppState| s.qd_login_open = false)
+        .child(body)
+        .build(k, layer);
+}

@@ -417,7 +417,8 @@ FluScrollablePage {
                 FluProgressRing {
                     id: loading
                     visible: false
-                    Layout.preferredWidth: 120
+                    Layout.preferredWidth: 18
+                     Layout.preferredHeight: 18
                 }
             }
 

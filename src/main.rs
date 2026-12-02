@@ -1,0 +1,124 @@
+#![forbid(unsafe_code)]
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod core;
+mod player;
+mod ui;
+mod worker;
+
+use crate::core::logger;
+use crate::ui::{FONT_MONO_STACK, FONT_SANS_STACK, apply_chinese_fonts};
+use crate::ui::shell;
+use crate::ui::state::{AppState, NavPage};
+use rune::{App, AppSpec, ColorScheme, Titlebar, Tx};
+
+const APP_FONTS: &[&[u8]] = &[include_bytes!("../assets/fonts/LeonSans[wght].ttf")];
+
+fn main() {
+    logger::init();
+    logger::info("main", "========== 有声书下载器（Rust + Rune 液态玻璃版）启动 ==========");
+
+    let mut spec = AppSpec::new("有声书下载器", (1180.0, 760.0), AppState::new, shell::view);
+    spec.fonts = APP_FONTS;
+    spec.families = (FONT_SANS_STACK, FONT_MONO_STACK);
+    spec.min_size = Some((940.0, 600.0));
+    spec.setup = Some(|s: &mut AppState, waker| s.setup(waker));
+    spec.poll = Some(|s: &mut AppState, now: f64, tx: &mut Tx| s.poll(now, tx));
+    spec.scenes = &[
+        ("overview", |s| {
+            s.show_disclaimer_modal = false;
+            s.page = NavPage::Overview;
+            s.appearance = ColorScheme::Dark;
+        }),
+        ("overview-light", |s| {
+            s.show_disclaimer_modal = false;
+            s.page = NavPage::Overview;
+            s.appearance = ColorScheme::Light;
+        }),
+        ("lrts", |s| {
+            s.show_disclaimer_modal = false;
+            s.page = NavPage::Lrts;
+            s.appearance = ColorScheme::Dark;
+        }),
+        ("lrts-light", |s| {
+            s.show_disclaimer_modal = false;
+            s.page = NavPage::Lrts;
+            s.appearance = ColorScheme::Light;
+        }),
+        ("ximalaya", |s| {
+            s.show_disclaimer_modal = false;
+            s.page = NavPage::Ximalaya;
+        }),
+        ("qidian", |s| {
+            s.show_disclaimer_modal = false;
+            s.page = NavPage::Qidian;
+        }),
+        ("wallpaper", |s| {
+            s.show_disclaimer_modal = false;
+            s.page = NavPage::Wallpaper;
+            s.appearance = ColorScheme::Dark;
+        }),
+        ("settings", |s| {
+            s.show_disclaimer_modal = false;
+            s.page = NavPage::Settings;
+        }),
+    ];
+
+    // 无边框自定义标题栏：去除系统原生标题栏，保留 Windows 边缘缩放、圆角与 Aero Snap
+    let app = App::new(spec).titlebar(Titlebar::new(54.0).controls(false));
+    let handle = app.handle();
+    app.on_ready(move |_| {
+        handle.update(move |s, tx| {
+            apply_chinese_fonts(tx);
+            tx.set_color_scheme(s.appearance);
+            tx.instant();
+        });
+    })
+    .run();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rune::{Env, Runtime};
+
+    #[test]
+    fn app_renders_all_pages_and_switches_navigation() {
+        let mut state = AppState::new();
+        state.show_disclaimer_modal = false;
+        let mut rt = Runtime::new(state, shell::view, (1180.0, 760.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert!(rt.find("page-overview").is_some());
+
+        for (nav_key, expected_page, page_key) in [
+            ("nav-lrts", NavPage::Lrts, "page-lrts"),
+            ("nav-ximalaya", NavPage::Ximalaya, "page-ximalaya"),
+            ("nav-qidian", NavPage::Qidian, "page-qidian"),
+            ("nav-wallpaper", NavPage::Wallpaper, "page-wallpaper"),
+            ("nav-settings", NavPage::Settings, "page-settings"),
+        ] {
+            let (x, y) = rt.find(nav_key).unwrap();
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            rt.frame(0.016);
+            assert_eq!(rt.state.page, expected_page);
+            assert!(rt.find(page_key).is_some());
+        }
+    }
+
+    #[test]
+    fn disclaimer_modal_can_be_acknowledged() {
+        let mut state = AppState::new();
+        state.show_disclaimer_modal = true;
+        let mut rt = Runtime::new(state, shell::view, (1180.0, 760.0), Env::new(false, 1.0));
+        rt.frame(0.0);
+        assert!(rt.find("disclaimer-dialog").is_some());
+
+        let (x, y) = rt.find("disclaimer-accept").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.016);
+        assert!(!rt.state.show_disclaimer_modal);
+        assert!(rt.state.config.disclaimer_acked);
+    }
+}

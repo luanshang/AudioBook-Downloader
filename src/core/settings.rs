@@ -1,0 +1,260 @@
+//! 应用设置、认证参数与搜索缓存持久化。
+
+use crate::core::logger;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppConfig {
+    /// 0 = 跟随系统, 1 = 亮色, 2 = 暗色
+    pub dark_mode: i32,
+    pub save_dir: String,
+    pub disclaimer_acked: bool,
+    /// "app" | "wechat" | "web"
+    pub lrts_mode: String,
+    pub lrts_cookie: String,
+    pub lrts_auth: Map<String, Value>,
+    pub qidian_cookie: String,
+    pub ximalaya_cookie: String,
+
+    // 液态玻璃与壁纸个性化配置
+    /// "dynamic" | "image" | "video"
+    pub wallpaper_mode: String,
+    /// 内置动态壁纸预设索引：0=液态流光 1=深海极光 2=紫晶幻境 3=极简纯色
+    pub wallpaper_preset: usize,
+    /// 自定义静态图片路径
+    pub wallpaper_image_path: String,
+    /// 自定义动态视频路径
+    pub wallpaper_video_path: String,
+    /// 玻璃模糊半径 sigma (0.0 .. 36.0)
+    pub glass_blur: f32,
+    /// 玻璃透明度/霜感 (0.04 .. 0.36)
+    pub glass_opacity: f32,
+    /// 背景暗化遮罩 (0.0 .. 0.65)
+    pub wallpaper_dim: f32,
+    /// 强调色预设：0=落日橘(SEDELA) 1=电光蓝(RETRADE) 2=翡翠绿 3=紫罗兰 4=玫瑰粉
+    pub accent_index: usize,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            dark_mode: 2, // 默认深色背景突出液态玻璃质感，用户可随时切换浅色/跟随系统
+            save_dir: String::new(),
+            disclaimer_acked: false,
+            lrts_mode: "app".to_string(),
+            lrts_cookie: String::new(),
+            lrts_auth: Map::new(),
+            qidian_cookie: String::new(),
+            ximalaya_cookie: String::new(),
+            wallpaper_mode: "dynamic".to_string(),
+            wallpaper_preset: 0,
+            wallpaper_image_path: String::new(),
+            wallpaper_video_path: String::new(),
+            glass_blur: 22.0,
+            glass_opacity: 0.12,
+            wallpaper_dim: 0.18,
+            accent_index: 0,
+        }
+    }
+}
+
+pub fn app_root_dir() -> PathBuf {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            // 开发构建位于 target/debug 或 target/release 下，向上回溯到项目根目录
+            if dir.ends_with("debug") || dir.ends_with("release") {
+                if let Some(root) = dir.parent().and_then(|p| p.parent()) {
+                    if root.join("Cargo.toml").is_file() {
+                        return root.to_path_buf();
+                    }
+                }
+            }
+            return dir.to_path_buf();
+        }
+    }
+    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+}
+
+pub fn config_dir() -> PathBuf {
+    let local = app_root_dir().join("config");
+    if local.exists() || std::fs::create_dir_all(&local).is_ok() {
+        return local;
+    }
+    if let Some(base) = dirs::data_local_dir() {
+        let dir = base.join("AudioBookDownloader").join("config");
+        let _ = std::fs::create_dir_all(&dir);
+        return dir;
+    }
+    PathBuf::from("config")
+}
+
+pub fn lrts_auth_file() -> PathBuf {
+    config_dir().join("lrts_app_auth.json")
+}
+
+fn settings_file() -> PathBuf {
+    config_dir().join("settings.json")
+}
+
+fn cache_file() -> PathBuf {
+    config_dir().join("search_cache.json")
+}
+
+pub fn read_lrts_auth_file() -> Option<Map<String, Value>> {
+    let path = lrts_auth_file();
+    let text = std::fs::read_to_string(&path).ok()?;
+    let val: Value = serde_json::from_str(&text).ok()?;
+    val.as_object().cloned()
+}
+
+pub fn write_lrts_auth_file(auth: &Map<String, Value>) {
+    let path = lrts_auth_file();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    match serde_json::to_string_pretty(auth) {
+        Ok(text) => {
+            if let Err(e) = std::fs::write(&path, format!("{text}\n")) {
+                logger::warn("settings", &format!("保存 App 认证文件失败：{e}"));
+            }
+        }
+        Err(e) => logger::warn("settings", &format!("序列化 App 认证参数失败：{e}")),
+    }
+}
+
+pub fn load_config() -> AppConfig {
+    let mut cfg = std::fs::read_to_string(settings_file())
+        .ok()
+        .and_then(|s| serde_json::from_str::<AppConfig>(&s).ok())
+        .unwrap_or_default();
+
+    // 优先同步 config/lrts_app_auth.json（与原 Python 版行为一致）
+    if let Some(file_auth) = read_lrts_auth_file() {
+        if !file_auth.is_empty() {
+            cfg.lrts_auth = file_auth;
+        }
+    }
+    cfg
+}
+
+pub fn save_config(cfg: &AppConfig) {
+    let path = settings_file();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    match serde_json::to_string_pretty(cfg) {
+        Ok(text) => {
+            if let Err(e) = std::fs::write(&path, text) {
+                logger::warn("settings", &format!("保存设置失败：{e}"));
+            }
+        }
+        Err(e) => logger::warn("settings", &format!("序列化设置失败：{e}")),
+    }
+}
+
+pub fn load_search_cache() -> HashMap<String, Value> {
+    std::fs::read_to_string(cache_file())
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_search_cache(cache: &HashMap<String, Value>) {
+    let path = cache_file();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(text) = serde_json::to_string(cache) {
+        let _ = std::fs::write(&path, text);
+    }
+}
+
+/// 解析 Cookie 文本，去掉 `Cookie:` 前缀和换行，规范化为 `k=v; k2=v2`。
+pub fn parse_cookie_parts(cookie_text: &str) -> Vec<(String, String)> {
+    let mut text = cookie_text.trim();
+    if text.len() >= 7 && text[..7].eq_ignore_ascii_case("cookie:") {
+        text = text[7..].trim();
+    }
+    let mut out = Vec::new();
+    let mut seen = HashMap::new();
+    for part in text.replace(['\r', '\n'], ";").split(';') {
+        if let Some((k, v)) = part.split_once('=') {
+            let k = k.trim();
+            let v = v.trim();
+            if !k.is_empty() && !v.is_empty() {
+                if let Some(&idx) = seen.get(k) {
+                    out[idx] = (k.to_string(), v.to_string());
+                } else {
+                    seen.insert(k.to_string(), out.len());
+                    out.push((k.to_string(), v.to_string()));
+                }
+            }
+        }
+    }
+    out
+}
+
+pub fn normalize_cookie(cookie_text: &str) -> String {
+    parse_cookie_parts(cookie_text)
+        .into_iter()
+        .map(|(k, v)| format!("{k}={v}"))
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+pub fn default_save_dir() -> PathBuf {
+    dirs::audio_dir()
+        .or_else(|| dirs::home_dir().map(|h| h.join("Music")))
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("有声书")
+}
+
+pub fn sanitize_name(raw: &str, fallback: &str) -> String {
+    let mut name = raw.trim().to_string();
+    for ch in ['<', '>', ':', '"', '/', '\\', '|', '?', '*'] {
+        name = name.replace(ch, "_");
+    }
+    let trimmed = name.trim_end_matches(['.', ' ']).to_string();
+    if trimmed.is_empty() {
+        fallback.to_string()
+    } else {
+        trimmed
+    }
+}
+
+pub fn resolve_download_dir(save_dir: &str, album_title: &str) -> PathBuf {
+    let root = if save_dir.trim().is_empty() {
+        default_save_dir()
+    } else {
+        PathBuf::from(save_dir.trim())
+    };
+    if album_title.trim().is_empty() {
+        root
+    } else {
+        root.join(sanitize_name(album_title, "未命名专辑"))
+    }
+}
+
+pub fn ensure_dir(path: &Path) {
+    let _ = std::fs::create_dir_all(path);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cookie_normalization_strips_prefix_and_dedups() {
+        let raw = "Cookie: a=1; b=2\nc=3; a=9";
+        assert_eq!(normalize_cookie(raw), "a=9; b=2; c=3");
+    }
+
+    #[test]
+    fn sanitize_replaces_windows_forbidden_chars() {
+        assert_eq!(sanitize_name("  三体:死神永生? / * . ", "未命名"), "三体_死神永生_ _ _");
+    }
+}

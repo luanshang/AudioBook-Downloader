@@ -1,138 +1,76 @@
 #!/usr/bin/env python3
-"""打包便携版（PyInstaller），供开发测试与 Inno Setup 安装包使用。"""
+"""打包 Rust + Rune 便携版目录，供开发测试与 Inno Setup / WiX 安装包使用。"""
 
 from __future__ import annotations
 
 import argparse
-import importlib.util
-import os
 import shutil
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parent.parent.parent
-QRC = ROOT / "app" / "qml" / "resource.qrc"
-QRC_PY = ROOT / "app" / "qml" / "app_qml_rc.py"
 RELEASE_DIR = ROOT / "build" / "output"
 RELEASE_PORTABLE_DIR = RELEASE_DIR / "有声书下载器_便携版"
+CARGO_RELEASE_EXE = ROOT / "target" / "release" / "audiobook-downloader.exe"
+TARGET_EXE_NAME = "有声书下载器.exe"
 
 
-def run(args: list[str], cwd: Path = ROOT, env: dict[str, str] | None = None) -> None:
-    command = [str(sys.executable), *args]
-    print("\n> " + " ".join(f'"{item}"' if " " in item else item for item in command))
-    subprocess.run(command, cwd=cwd, env=env, check=True)
+def build_cargo_release(offline: bool = False) -> Path:
+    cmd = ["cargo", "build", "--release"]
+    if offline:
+        cmd.append("--offline")
+    print("\n> " + " ".join(cmd))
+    subprocess.run(cmd, cwd=ROOT, check=True)
+    if not CARGO_RELEASE_EXE.is_file():
+        raise FileNotFoundError(f"Release 可执行文件不存在: {CARGO_RELEASE_EXE}")
+    return CARGO_RELEASE_EXE
 
 
-def find_rcc() -> Path:
-    spec = importlib.util.find_spec("PySide6")
-    if spec and spec.origin:
-        candidate = Path(spec.origin).parent / "rcc.exe"
+def stage_portable(exe_path: Path) -> Path:
+    print(f"\n[整理便携版] {RELEASE_PORTABLE_DIR}")
+    if RELEASE_PORTABLE_DIR.exists():
+        shutil.rmtree(RELEASE_PORTABLE_DIR)
+    RELEASE_PORTABLE_DIR.mkdir(parents=True, exist_ok=True)
+
+    # 主程序（SVG 图标与字体均已编译内嵌进可执行文件）
+    shutil.copy2(exe_path, RELEASE_PORTABLE_DIR / TARGET_EXE_NAME)
+
+    # 复制认证示例配置（不打包用户个人密钥）
+    example_auth = ROOT / "config" / "lrts_app_auth.example.json"
+    if example_auth.is_file():
+        cfg_dir = RELEASE_PORTABLE_DIR / "config"
+        cfg_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(example_auth, cfg_dir / example_auth.name)
+
+    # 若本地放置了 ffmpeg.exe，一并带入便携版
+    for candidate in (ROOT / "assets" / "ffmpeg.exe", ROOT / "app" / "resources" / "ffmpeg.exe"):
         if candidate.is_file():
-            return candidate
-    candidate = shutil.which("pyside6-rcc") or shutil.which("rcc")
-    if candidate:
-        return Path(candidate)
-    raise FileNotFoundError(
-        "找不到 PySide6 rcc.exe。请确认当前 Python 环境已安装 PySide6。"
-    )
+            assets_dir = RELEASE_PORTABLE_DIR / "assets"
+            assets_dir.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(candidate, assets_dir / "ffmpeg.exe")
+            break
 
-
-def compile_qml_resources() -> None:
-    rcc = find_rcc()
-    print(f"\n[1/2] 编译 QML 资源: {rcc}")
-    subprocess.run(
-        [str(rcc), "--generator", "python", str(QRC), "-o", str(QRC_PY)],
-        cwd=ROOT,
-        check=True,
-    )
-
-
-def build_portable(work_dir: Path) -> Path:
-    print("\n[2/2] 打包便携版")
-    dist_dir = work_dir / "dist"
-    build_dir = work_dir / "build"
-    run([
-        "-m", "PyInstaller", str(ROOT / "build" / "packaging" / "lrts.spec"),
-        "--noconfirm", "--clean",
-        "--distpath", str(dist_dir),
-        "--workpath", str(build_dir),
-    ])
-    portable_dir = dist_dir / "有声书下载器_便携版"
-    exe = portable_dir / "有声书下载器.exe"
-    if not exe.is_file():
-        raise FileNotFoundError(f"便携版主程序不存在: {exe}")
-    return portable_dir
-
-
-def verify_qml_startup() -> None:
-    print("\n[验证] QML 页面启动")
-    script = '''
-import sys
-from PySide6.QtCore import QUrl, QTimer
-from PySide6.QtGui import QGuiApplication
-from PySide6.QtQml import QQmlApplicationEngine
-import app.qml.app_qml_rc
-from FluentUI import FluentUI
-app = QGuiApplication(sys.argv)
-engine = QQmlApplicationEngine()
-FluentUI.registerTypes(engine)
-engine.load(QUrl("qrc:/qml/App.qml"))
-if not engine.rootObjects():
-    raise SystemExit("QML root object failed to load")
-def check_main_window():
-    if not any(window.isVisible() for window in app.topLevelWindows()):
-        print("QML main window failed to become visible", file=sys.stderr)
-        app.exit(1)
-        return
-    app.quit()
-QTimer.singleShot(1000, check_main_window)
-sys.exit(app.exec())
-'''
-    env = os.environ.copy()
-    env["QT_QPA_PLATFORM"] = "offscreen"
-    subprocess.run([str(sys.executable), "-c", script], cwd=ROOT, env=env, check=True)
-
-
-def publish(portable_dir: Path) -> None:
-    print(f"\n[发布] 汇总文件到: {RELEASE_DIR}")
-    RELEASE_DIR.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(portable_dir, RELEASE_PORTABLE_DIR, dirs_exist_ok=True)
+    return RELEASE_PORTABLE_DIR
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(
-        description="打包便携版（PyInstaller），安装包请用 build_all.py 生成 Inno EXE/MSI。"
-    )
-    parser.add_argument(
-        "--skip-qml",
-        action="store_true",
-        help="跳过 QML 资源编译，使用现有 app_qml_rc.py。",
-    )
+    parser = argparse.ArgumentParser(description="构建 Rust + Rune 便携版目录。")
+    parser.add_argument("--skip-cargo", action="store_true", help="跳过 cargo build --release，直接使用已有产物")
+    parser.add_argument("--offline", action="store_true", help="以 --offline 模式运行 cargo")
     args = parser.parse_args()
 
     try:
-        if not args.skip_qml:
-            compile_qml_resources()
-        else:
-            print("\n[1/2] 跳过 QML 资源编译")
-        with tempfile.TemporaryDirectory(prefix="audiobook-build-") as temp_dir:
-            work_dir = Path(temp_dir)
-            portable_dir = build_portable(work_dir)
-            verify_qml_startup()
-            publish(portable_dir)
-    except subprocess.CalledProcessError as exc:
-        print(f"\n打包失败，退出码: {exc.returncode}", file=sys.stderr)
-        return exc.returncode or 1
-    except (FileNotFoundError, OSError) as exc:
-        print(f"\n打包失败: {exc}", file=sys.stderr)
+        exe = CARGO_RELEASE_EXE if args.skip_cargo else build_cargo_release(offline=args.offline)
+        if not exe.is_file():
+            raise FileNotFoundError(f"未找到可执行文件: {exe}")
+        portable = stage_portable(exe)
+        size_mb = (portable / TARGET_EXE_NAME).stat().st_size / (1024 * 1024)
+        print(f"便携版已就绪: {portable / TARGET_EXE_NAME} ({size_mb:.2f} MB)")
+        return 0
+    except Exception as exc:
+        print(f"打包失败: {exc}", file=sys.stderr)
         return 1
-
-    print("\n打包完成:")
-    print(f"  便携版: {RELEASE_PORTABLE_DIR}")
-    return 0
 
 
 if __name__ == "__main__":

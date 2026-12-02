@@ -1,0 +1,599 @@
+//! 懒人听书 API 客户端（Web H5 / 微信小程序 / 移动 App 三合一）。
+
+use crate::core::logger;
+use reqwest::blocking::Client;
+use reqwest::header::{COOKIE, HeaderMap, HeaderName, HeaderValue, REFERER, USER_AGENT};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+use std::collections::HashMap;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+pub const WEB_BASE: &str = "https://m.lrts.me";
+pub const APP_BASE: &str = "https://shapi.mting.info/yyting";
+
+const WEB_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+const WECHAT_UA: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 MicroMessenger/8.0.53(0x1800352f) NetType/4G Language/zh_CN";
+const APP_UA: &str = "Android15/yyting/vivo/V2284A/ch_vivo/8823/Android";
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct LrtsSearchItem {
+    pub title: String,
+    pub subtitle: String,
+    pub book_id: String,
+    pub is_anchor: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct LrtsTrack {
+    pub title: String,
+    pub track_id: String,
+    pub res_id: String,
+    pub section: i64,
+    pub duration_sec: u64,
+    pub size: u64,
+    #[serde(default)]
+    pub checked: bool,
+    #[serde(default)]
+    pub status: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct LrtsSectionReq {
+    pub section: i64,
+    pub res_id: String,
+    pub track_id: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct LrtsListenPath {
+    pub section: i64,
+    pub res_id: String,
+    pub path: String,
+    pub ekey: String,
+    pub quality: i32,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct LrtsAlbumResult {
+    pub album_id: String,
+    pub album_title: String,
+    pub tracks: Vec<LrtsTrack>,
+    pub total_sections: usize,
+}
+
+pub struct LrtsClient {
+    client: Client,
+    pub mode: String,
+    pub cookie: String,
+    pub auth: Map<String, Value>,
+}
+
+impl LrtsClient {
+    pub fn new(cookie: String, mode: String, auth: Map<String, Value>) -> Self {
+        let client = Client::builder()
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(35))
+            .build()
+            .unwrap_or_else(|_| Client::new());
+        Self {
+            client,
+            mode: if mode.is_empty() { "app".into() } else { mode },
+            cookie,
+            auth,
+        }
+    }
+
+    fn web_headers(&self) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        if self.mode == "wechat" {
+            h.insert("Accept", HeaderValue::from_static("application/json"));
+            h.insert("X-Custom-Info", HeaderValue::from_static("weapp"));
+            h.insert(USER_AGENT, HeaderValue::from_static(WECHAT_UA));
+        } else {
+            h.insert("Accept", HeaderValue::from_static("application/json, text/plain, */*"));
+            h.insert("Accept-Language", HeaderValue::from_static("zh-CN,zh;q=0.9,en;q=0.8"));
+            h.insert(USER_AGENT, HeaderValue::from_static(WEB_UA));
+            h.insert(REFERER, HeaderValue::from_static("https://m.lrts.me/"));
+        }
+        if !self.cookie.trim().is_empty() {
+            if let Ok(val) = HeaderValue::from_str(self.cookie.trim()) {
+                h.insert(COOKIE, val);
+            }
+        }
+        h
+    }
+
+    fn web_get(&self, path: &str, params: &[(&str, String)]) -> Result<Value, String> {
+        let url = format!("{WEB_BASE}{path}");
+        let resp = self
+            .client
+            .get(&url)
+            .query(params)
+            .headers(self.web_headers())
+            .send()
+            .map_err(|e| format!("网络请求失败：{e}"))?;
+        let status = resp.status();
+        if !status.is_success() {
+            logger::error("lrts_api", &format!("Web GET 失败 [{status}] {path}"));
+            return Err(format!("HTTP {status}"));
+        }
+        resp.json::<Value>().map_err(|e| format!("解析 JSON 失败：{e}"))
+    }
+
+    fn auth_str(&self, key: &str, default: &str) -> String {
+        self.auth
+            .get(key)
+            .and_then(|v| match v {
+                Value::String(s) => Some(s.clone()),
+                Value::Number(n) => Some(n.to_string()),
+                _ => None,
+            })
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| default.to_string())
+    }
+
+    fn app_base(&self) -> String {
+        let base = self.auth_str("app_base", "");
+        let base = if base.is_empty() { self.auth_str("base_url", "") } else { base };
+        let base = if base.is_empty() {
+            let host = self.auth_str("Host", "");
+            if !host.is_empty() {
+                format!("https://{}/yyting", host.trim())
+            } else {
+                APP_BASE.to_string()
+            }
+        } else {
+            base
+        };
+        base.trim_end_matches('/').to_string()
+    }
+
+    fn now_ms() -> String {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis().to_string())
+            .unwrap_or_else(|_| "0".into())
+    }
+
+    fn app_query(&self, extra: &[(&str, String)]) -> Vec<(String, String)> {
+        let ts_default = Self::now_ms();
+        let mut q = vec![
+            ("token".into(), self.auth_str("token", "")),
+            ("imei".into(), self.auth_str("imei", "")),
+            ("nwt".into(), self.auth_str("nwt", "0")),
+            ("q".into(), self.auth_str("q", "2218")),
+            ("mode".into(), "0".into()),
+            ("lrid".into(), self.auth_str("lrid", "")),
+            ("ostar36".into(), self.auth_str("ostar36", "")),
+            ("ts".into(), self.auth_str("ts", &ts_default)),
+            ("userMode".into(), self.auth_str("userMode", "1097865")),
+            ("duId".into(), self.auth_str("duId", "")),
+            ("sc".into(), self.auth_str("sc", "")),
+        ];
+        for (k, v) in extra {
+            if let Some(slot) = q.iter_mut().find(|(ek, _)| ek == k) {
+                slot.1 = v.clone();
+            } else {
+                q.push(((*k).to_string(), v.clone()));
+            }
+        }
+        q
+    }
+
+    fn app_headers(&self) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        h.insert(USER_AGENT, HeaderValue::from_static(APP_UA));
+        h.insert(REFERER, HeaderValue::from_static("yytingting.com"));
+        h.insert("ClientVersion", HeaderValue::from_static("8.8.23"));
+
+        let ts_default = Self::now_ms();
+        let ts = self.auth_str("ts", &ts_default);
+        let qimei = {
+            let v = self.auth_str("qimei36", "");
+            if v.is_empty() { self.auth_str("ostar36", "") } else { v }
+        };
+        let model = self.auth_str("model", "V2284A");
+        let shield_ver = self.auth_str("shield_version", "1_20250708");
+
+        for (k, v) in [
+            ("timestamp", ts),
+            ("qimei36", qimei),
+            ("model", model),
+            ("shield_version", shield_ver),
+        ] {
+            if let (Ok(name), Ok(val)) = (HeaderName::from_bytes(k.as_bytes()), HeaderValue::from_str(&v)) {
+                h.insert(name, val);
+            }
+        }
+
+        let nonce = self.auth_str("nonce", "");
+        if !nonce.is_empty() {
+            if let Ok(val) = HeaderValue::from_str(&nonce) {
+                h.insert("nonce", val);
+            }
+        }
+        for key in ["shield_token", "Content-Type"] {
+            let v = self.auth_str(key, "");
+            if !v.is_empty() {
+                if let (Ok(name), Ok(val)) = (HeaderName::from_bytes(key.as_bytes()), HeaderValue::from_str(&v)) {
+                    h.insert(name, val);
+                }
+            }
+        }
+        h
+    }
+
+    fn app_get(&self, path: &str, params: &[(&str, String)]) -> Result<Value, String> {
+        let url = format!("{}{}", self.app_base(), path);
+        let resp = self
+            .client
+            .get(&url)
+            .query(&self.app_query(params))
+            .headers(self.app_headers())
+            .send()
+            .map_err(|e| format!("App GET 失败：{e}"))?;
+        let status = resp.status();
+        if !status.is_success() {
+            logger::error("lrts_api", &format!("App GET 失败 [{status}] {path}"));
+            return Err(format!("HTTP {status}"));
+        }
+        let data = resp.json::<Value>().map_err(|e| format!("解析 JSON 失败：{e}"))?;
+        let api_status = data.get("apiStatus").and_then(Value::as_i64);
+        if let Some(code) = api_status {
+            if code != 0 {
+                logger::warn(
+                    "lrts_api",
+                    &format!("App GET apiStatus={code} msg={} path={path}", val_str(data.get("msg"))),
+                );
+            }
+        }
+        Ok(data)
+    }
+
+    fn app_post(&self, path: &str, body: &Value) -> Result<Value, String> {
+        let url = format!("{}{}", self.app_base(), path);
+        let mut headers = self.app_headers();
+        headers.insert(
+            "Content-Type",
+            HeaderValue::from_static("application/json;charset=utf-8"),
+        );
+        let resp = self
+            .client
+            .post(&url)
+            .query(&self.app_query(&[]))
+            .headers(headers)
+            .json(body)
+            .send()
+            .map_err(|e| format!("App POST 失败：{e}"))?;
+        let status = resp.status();
+        if !status.is_success() {
+            logger::error("lrts_api", &format!("App POST 失败 [{status}] {path}"));
+            return Err(format!("HTTP {status}"));
+        }
+        let data = resp.json::<Value>().map_err(|e| format!("解析 JSON 失败：{e}"))?;
+        let api_status = data.get("apiStatus").and_then(Value::as_i64);
+        if let Some(code) = api_status {
+            if code != 0 {
+                logger::warn(
+                    "lrts_api",
+                    &format!("App POST apiStatus={code} msg={} path={path}", val_str(data.get("msg"))),
+                );
+            }
+        }
+        Ok(data)
+    }
+
+    // ------------------------------------------------------------------ //
+    // 搜索与专辑
+    // ------------------------------------------------------------------ //
+    pub fn search(&self, keyword: &str, page_size: usize) -> Result<Vec<LrtsSearchItem>, String> {
+        let data = self.web_get(
+            "/ajax/search",
+            &[
+                ("pageSize", page_size.to_string()),
+                ("pageNum", "1".into()),
+                ("searchOption", "1,2,4".into()),
+                ("keyWord", keyword.to_string()),
+            ],
+        )?;
+        let d = data.get("data").unwrap_or(&Value::Null);
+        let mut items = Vec::new();
+        if let Some(books) = d.get("bookResult").and_then(|b| b.get("list")).and_then(Value::as_array) {
+            for b in books {
+                items.push(LrtsSearchItem {
+                    title: val_str(b.get("name")),
+                    subtitle: val_str(b.get("subTitle")),
+                    book_id: val_id(b.get("id")),
+                    is_anchor: false,
+                });
+            }
+        }
+        if let Some(anchors) = d.get("announcerResult").and_then(|a| a.get("list")).and_then(Value::as_array) {
+            for a in anchors {
+                items.push(LrtsSearchItem {
+                    title: val_str(a.get("name")),
+                    subtitle: val_str(a.get("description")),
+                    book_id: val_id(a.get("userId")),
+                    is_anchor: true,
+                });
+            }
+        }
+        Ok(items)
+    }
+
+    pub fn album_detail(&self, book_id: &str) -> Result<Value, String> {
+        self.web_get("/ajax/getBookDetail", &[("bookId", book_id.to_string())])
+    }
+
+    pub fn album_menu(&self, book_id: &str, page: usize, page_size: usize) -> Result<Value, String> {
+        self.web_get(
+            "/ajax/getBookMenu",
+            &[
+                ("pageNum", page.to_string()),
+                ("pageSize", page_size.to_string()),
+                ("sortType", "0".into()),
+                ("bookId", book_id.to_string()),
+            ],
+        )
+    }
+
+    pub fn load_album(&self, book_id: &str, load_all: bool) -> Result<LrtsAlbumResult, String> {
+        let detail = self.album_detail(book_id).unwrap_or(Value::Null);
+        let album_title = detail
+            .pointer("/data/bookDetail/name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+
+        let mut raw_tracks = Vec::new();
+        let mut total_sections;
+        let mut page = 1usize;
+        loop {
+            let menu = self.album_menu(book_id, page, 60)?;
+            total_sections = menu.get("sections").and_then(Value::as_u64).unwrap_or(0) as usize;
+            let list = menu.get("list").and_then(Value::as_array).cloned().unwrap_or_default();
+            let count = list.len();
+            raw_tracks.extend(list);
+            if !load_all || count < 60 || (total_sections > 0 && raw_tracks.len() >= total_sections) {
+                break;
+            }
+            page += 1;
+        }
+
+        let tracks = raw_tracks
+            .iter()
+            .enumerate()
+            .map(|(idx, t)| {
+                let id = val_id(t.get("id"));
+                let section_id = val_id(t.get("sectionId"));
+                let tme_id = val_id(t.get("tmeId"));
+                let res_id = if !id.is_empty() { id.clone() } else { section_id };
+                let track_id = if !tme_id.is_empty() { tme_id } else { res_id.clone() };
+                let section = t.get("section").and_then(Value::as_i64).unwrap_or((idx + 1) as i64);
+                let title = val_str(t.get("name"));
+                let duration_sec = t.get("length").and_then(Value::as_u64).unwrap_or(0);
+                let size = t.get("size").and_then(Value::as_u64).unwrap_or(0);
+                LrtsTrack {
+                    title,
+                    track_id,
+                    res_id,
+                    section,
+                    duration_sec,
+                    size,
+                    checked: false,
+                    status: String::new(),
+                }
+            })
+            .collect();
+
+        Ok(LrtsAlbumResult {
+            album_id: book_id.to_string(),
+            album_title,
+            tracks,
+            total_sections,
+        })
+    }
+
+    // ------------------------------------------------------------------ //
+    // 播放 / 下载地址
+    // ------------------------------------------------------------------ //
+    pub fn get_listen_path(
+        &self,
+        section: &str,
+        entity_id: &str,
+        entity_type: i32,
+        quality: i32,
+    ) -> Result<String, String> {
+        if !section.chars().all(|c| c.is_ascii_digit()) || section.parse::<i64>().unwrap_or(0) <= 0 {
+            return Err("音频 ID 为空或无效，请重新加载专辑".into());
+        }
+        if !entity_id.chars().all(|c| c.is_ascii_digit()) || entity_id.parse::<i64>().unwrap_or(0) <= 0 {
+            return Err("专辑 ID 为空或无效，请重新加载专辑".into());
+        }
+        logger::info(
+            "lrts_api",
+            &format!("获取 Web 播放地址：mode={} entityId={entity_id} section={section} quality={quality}", self.mode),
+        );
+        let q = quality.clamp(1, 3);
+        let data = self.web_get(
+            "/ajax/getListenPath",
+            &[
+                ("type", "0".into()),
+                ("section", section.into()),
+                ("opType", "1".into()),
+                ("entityType", entity_type.to_string()),
+                ("sections", format!("[{section}]")),
+                ("entityId", entity_id.into()),
+                ("quality", q.to_string()),
+            ],
+        )?;
+        let status = data.get("status").and_then(Value::as_i64).unwrap_or(-1);
+        if status == 200 {
+            if let Some(path) = data.pointer("/data/path").and_then(Value::as_str) {
+                if !path.is_empty() {
+                    return Ok(path.to_string());
+                }
+            }
+        }
+        let mut msg = val_str(data.get("msg"));
+        if msg.is_empty() {
+            msg = "获取播放地址失败".into();
+        }
+        if (status == 1 || status == 5) && msg == "参数错误" {
+            msg = "Web 登录会话无效或已过期，请重新登录并应用 Cookie".into();
+        }
+        Err(msg)
+    }
+
+    pub fn app_chapter_list(&self, book_id: &str, page: usize, page_size: usize) -> Result<Value, String> {
+        self.app_get(
+            "/bookclient/ClientGetBookResource.action",
+            &[
+                ("bookId", book_id.to_string()),
+                ("isUp", "0".into()),
+                ("pageNum", page.to_string()),
+                ("pageSize", page_size.to_string()),
+                ("sortType", "0".into()),
+            ],
+        )
+    }
+
+    pub fn app_batch_listen_path(
+        &self,
+        entity_id: &str,
+        sections: &[LrtsSectionReq],
+        quality: i32,
+        scene: i32,
+    ) -> Result<Vec<LrtsListenPath>, String> {
+        let entity_num = entity_id
+            .parse::<i64>()
+            .map_err(|_| "专辑 ID 无效".to_string())?;
+        let mut pending: Vec<&LrtsSectionReq> = sections.iter().collect();
+        let mut resolved: HashMap<i64, LrtsListenPath> = HashMap::new();
+        let mut last_error: Option<String> = None;
+
+        for requested_quality in (1..=quality.clamp(1, 3)).rev() {
+            if pending.is_empty() {
+                break;
+            }
+            let sections_str = pending
+                .iter()
+                .map(|s| format!("{}_{}", s.section, s.res_id))
+                .collect::<Vec<_>>()
+                .join(",");
+            let track_ids = pending
+                .iter()
+                .map(|s| s.track_id.clone())
+                .collect::<Vec<_>>()
+                .join(",");
+
+            let body = json!({
+                "costInfo": "1791343473156-1791343475178-0",
+                "effect": 0,
+                "entityId": entity_num,
+                "entityType": 1,
+                "opType": 0,
+                "quality": requested_quality,
+                "scene": scene,
+                "sections": sections_str,
+                "trackIds": track_ids,
+                "vid": "",
+            });
+
+            let resp = match self.app_post("/v3/gateway/batchGetListenPath", &body) {
+                Ok(v) => v,
+                Err(e) => {
+                    last_error = Some(e);
+                    continue;
+                }
+            };
+            let api_status = resp.get("apiStatus").and_then(Value::as_i64).unwrap_or(-1);
+            if api_status != 0 {
+                last_error = Some(format!(
+                    "batchGetListenPath status={api_status} msg={}",
+                    val_str(resp.get("msg"))
+                ));
+                continue;
+            }
+
+            if let Some(list) = resp.pointer("/data/pathList").and_then(Value::as_array) {
+                for item in list {
+                    let path = val_str(item.get("path"));
+                    if !path.is_empty() {
+                        let sec = item.get("section").and_then(Value::as_i64).unwrap_or(0);
+                        resolved.insert(
+                            sec,
+                            LrtsListenPath {
+                                section: sec,
+                                res_id: val_id(item.get("resId")),
+                                path,
+                                ekey: val_str(item.get("ekey")),
+                                quality: item
+                                    .get("quality")
+                                    .and_then(Value::as_i64)
+                                    .unwrap_or(requested_quality as i64)
+                                    as i32,
+                            },
+                        );
+                    }
+                }
+            }
+            pending.retain(|s| !resolved.contains_key(&s.section));
+        }
+
+        if !pending.is_empty() && resolved.is_empty() {
+            if let Some(err) = last_error {
+                return Err(err);
+            }
+        }
+        Ok(sections
+            .iter()
+            .filter_map(|s| resolved.get(&s.section).cloned())
+            .collect())
+    }
+
+    pub fn get_user_info(&self) -> Result<Value, String> {
+        self.web_get("/ajax/getUserInfo", &[])
+    }
+
+    pub fn check_login(&self) -> Result<String, String> {
+        if self.mode == "app" {
+            let resp = self.app_chapter_list("68504304", 1, 1)?;
+            let api_status = resp.get("apiStatus").and_then(Value::as_i64).unwrap_or(-1);
+            let has_list = resp
+                .get("list")
+                .and_then(Value::as_array)
+                .map(|a| !a.is_empty())
+                .unwrap_or(false);
+            if api_status == 0 && has_list {
+                return Ok("登录成功：(App 签名)".into());
+            }
+            return Err(format!("签名无效（apiStatus={api_status}）"));
+        }
+        let info = self.get_user_info()?;
+        let user_id = info.pointer("/data/userId").and_then(Value::as_i64).unwrap_or(0);
+        if user_id > 0 {
+            let nick = info
+                .pointer("/data/nickname")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            Ok(format!("登录成功：{nick}"))
+        } else {
+            let status = info.get("status").and_then(Value::as_i64).unwrap_or(-1);
+            Err(format!("会话无效（status={status}，请重新登录并应用 Cookie）"))
+        }
+    }
+}
+
+fn val_str(v: Option<&Value>) -> String {
+    v.and_then(Value::as_str).unwrap_or("").to_string()
+}
+
+fn val_id(v: Option<&Value>) -> String {
+    match v {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Number(n)) => n.to_string(),
+        _ => String::new(),
+    }
+}

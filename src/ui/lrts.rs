@@ -1,0 +1,672 @@
+//! 懒人听书液态玻璃页面与登录弹窗。
+
+use crate::ui::glass::{GlassTheme, glass_badge, glass_card, glass_pill, glass_row};
+use crate::ui::state::{AppState, LrtsLoginMode, OpenSelect};
+use crate::ui::{fmt_duration, player_bar, scrollable_box};
+use rune::{Color, Cursor, El, TextStyle, Tx, col, el, row, text};
+use rune_kit::{
+    Button, ButtonVariant, Checkbox, ControlSize, Dialog, Divider, Kit, RadioItem, Select,
+    SelectAppearance, Spinner, TextArea, TextInput,
+};
+
+const LRTS_QUALITIES: [&str; 3] = [
+    "标准（约 1.6 MB）",
+    "高清（约 6.2 MB）",
+    "极致（约 9.0 MB）",
+];
+
+pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
+    let mode_label = match s.config.lrts_mode.as_str() {
+        "wechat" => "微信模式",
+        "web" => "网页模式",
+        _ => "App 模式",
+    };
+
+    // 顶部玻璃工具条
+    let q_idx = (s.lrts_quality.clamp(1, 3) - 1) as usize;
+    let quality_select = Select::new("lrts-quality", &LRTS_QUALITIES)
+        .label("音质选择")
+        .appearance(SelectAppearance::Field)
+        .width(152.0)
+        .current(Some(LRTS_QUALITIES[q_idx]))
+        .open(s.open_select == Some(OpenSelect::LrtsQuality))
+        .on_toggle(|s: &mut AppState| {
+            s.open_select = if s.open_select == Some(OpenSelect::LrtsQuality) {
+                None
+            } else {
+                Some(OpenSelect::LrtsQuality)
+            };
+        })
+        .on_close(|s: &mut AppState| s.open_select = None)
+        .on_choose(|s: &mut AppState, val: &str, _: &mut Tx| {
+            if let Some(pos) = LRTS_QUALITIES.iter().position(|&x| x == val) {
+                s.lrts_quality = (pos + 1) as i32;
+            }
+            s.open_select = None;
+        })
+        .build(k, layer);
+
+    let toolbar_card = glass_card(g)
+        .key("lrts-toolbar")
+        .w_full()
+        .py(10.0)
+        .px(14.0)
+        .gap(8.0)
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(8.0)
+                .child(
+                    text("懒人听书")
+                        .font(TextStyle::new(16.0, 600.0))
+                        .color(g.text_primary),
+                )
+                .child(glass_badge(g, mode_label, Some(g.accent)))
+                .child(
+                    glass_pill(g, false)
+                        .key("lrts-login-btn")
+                        .h(30.0)
+                        .px(12.0)
+                        .on_press(|s: &mut AppState| s.lrts_login_open = true)
+                        .child(text("用户登录").font(TextStyle::new(12.0, 500.0)).color(g.text_primary)),
+                )
+                .child(
+                    glass_pill(g, false)
+                        .key("lrts-open-dir")
+                        .h(30.0)
+                        .px(12.0)
+                        .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
+                            let title = s.lrts_album_title.clone();
+                            s.open_download_dir(&title, tx);
+                        })
+                        .child(text("打开下载目录").font(TextStyle::new(12.0, 500.0)).color(g.text_primary)),
+                )
+                .child(el().grow(1.0))
+                .child(quality_select)
+                .child(
+                    TextInput::new(&s.lrts_range_start)
+                        .label("起始集")
+                        .placeholder("起始集")
+                        .width(Some(64.0))
+                        .on_edit(|s: &mut AppState| &mut s.lrts_range_start)
+                        .build(k)
+                        .key("lrts-range-start"),
+                )
+                .child(text("-").font(k.ty.ui).color(g.text_muted))
+                .child(
+                    TextInput::new(&s.lrts_range_end)
+                        .label("结束集")
+                        .placeholder("结束集")
+                        .width(Some(64.0))
+                        .on_edit(|s: &mut AppState| &mut s.lrts_range_end)
+                        .build(k)
+                        .key("lrts-range-end"),
+                )
+                .child(
+                    glass_pill(g, false)
+                        .key("lrts-download-range")
+                        .h(30.0)
+                        .px(12.0)
+                        .on_press(|s: &mut AppState| s.lrts_download_range())
+                        .child(text("分区下载").font(TextStyle::new(12.0, 500.0)).color(g.text_primary)),
+                )
+                .child(
+                    glass_pill(g, true)
+                        .key("lrts-download-all")
+                        .h(30.0)
+                        .px(12.0)
+                        .on_press(|s: &mut AppState| s.lrts_download_all())
+                        .child(text("全部下载").font(TextStyle::new(12.0, 600.0)).color(Color::WHITE)),
+                ),
+        )
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(8.0)
+                .child(
+                    TextInput::new(&s.lrts_search_input)
+                        .label("搜索关键字")
+                        .placeholder("输入书名、演播者或关键词搜索懒人听书...")
+                        .width(None)
+                        .on_edit(|s: &mut AppState| &mut s.lrts_search_input)
+                        .on_submit(|s: &mut AppState, _| s.lrts_do_search(false))
+                        .build(k)
+                        .grow(1.0)
+                        .key("lrts-search-input"),
+                )
+                .child(
+                    glass_pill(g, true)
+                        .key("lrts-search-btn")
+                        .h(32.0)
+                        .px(16.0)
+                        .on_press(|s: &mut AppState| s.lrts_do_search(false))
+                        .child(text("搜索").font(TextStyle::new(12.5, 600.0)).color(Color::WHITE)),
+                )
+                .child(
+                    glass_pill(g, false)
+                        .key("lrts-refresh-btn")
+                        .h(32.0)
+                        .px(14.0)
+                        .on_press(|s: &mut AppState| s.lrts_do_search(true))
+                        .child(text("刷新").font(TextStyle::new(12.5, 500.0)).color(g.text_primary)),
+                ),
+        );
+
+    // 左侧：搜索结果列表（内嵌液态玻璃行）
+    let mut results_col = col().w_full().gap(6.0);
+    if s.lrts_results.is_empty() {
+        results_col = results_col.child(
+            glass_row(g, false)
+                .padding(12.0)
+                .child(
+                    text("输入关键词搜索有声书或主播")
+                        .font(TextStyle::new(12.5, 400.0))
+                        .color(g.text_muted),
+                ),
+        );
+    } else {
+        for (idx, item) in s.lrts_results.iter().enumerate() {
+            let selected = s.lrts_selected_result == Some(idx);
+            let tag = if item.is_anchor { "主播" } else { "专辑" };
+            let row_el = glass_row(g, selected)
+                .key(format!("lrts-res-{idx}"))
+                .px(10.0)
+                .py(8.0)
+                .gap(8.0)
+                .center_y()
+                .cursor(Cursor::Pointer)
+                .on_press(move |s: &mut AppState| s.lrts_select_book(idx))
+                .child(glass_badge(g, tag, if selected { Some(g.accent) } else { None }))
+                .child(
+                    col()
+                        .grow(1.0)
+                        .gap(2.0)
+                        .child(
+                            text(&item.title)
+                                .font(TextStyle::new(13.0, 500.0))
+                                .color(g.text_primary)
+                                .w_full()
+                                .truncate(),
+                        )
+                        .child(
+                            text(&item.subtitle)
+                                .font(TextStyle::new(11.0, 400.0))
+                                .color(g.text_muted)
+                                .w_full()
+                                .truncate(),
+                        ),
+                );
+            results_col = results_col.child(row_el);
+        }
+    }
+
+    let left_panel = glass_card(g)
+        .key("lrts-results-panel")
+        .grow(1.0)
+        .h_full()
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(8.0)
+                .child(
+                    text("搜索结果")
+                        .font(TextStyle::new(14.0, 600.0))
+                        .color(g.text_primary),
+                )
+                .child(if s.lrts_searching {
+                    Spinner::new().size(14.0).build(k)
+                } else {
+                    el()
+                })
+                .child(el().grow(1.0))
+                .child(if s.lrts_results.is_empty() {
+                    el()
+                } else {
+                    glass_badge(g, &format!("{} 条", s.lrts_results.len()), None)
+                }),
+        )
+        .child(scrollable_box("lrts-results-scroll", k, results_col));
+
+    // 右侧：曲目列表（每页 50 集）
+    let page_range = s.lrts_page_range();
+    let total_pages = s.lrts_total_pages();
+    let mut tracks_col = col().w_full().gap(5.0);
+    if s.lrts_tracks.is_empty() {
+        tracks_col = tracks_col.child(
+            glass_row(g, false)
+                .padding(12.0)
+                .child(
+                    text("点击左侧专辑加载曲目列表")
+                        .font(TextStyle::new(12.5, 400.0))
+                        .color(g.text_muted),
+                ),
+        );
+    } else {
+        for idx in page_range {
+            let t = &s.lrts_tracks[idx];
+            let selected = s.lrts_current_track == Some(idx);
+            let status_color = match t.status.as_str() {
+                "无权限" => Some(g.danger),
+                "下载中" => Some(g.warning),
+                "已完成" => Some(g.success),
+                _ => None,
+            };
+            let track_row = glass_row(g, selected)
+                .key(format!("lrts-track-{idx}"))
+                .h(40.0)
+                .px(10.0)
+                .gap(8.0)
+                .center_y()
+                .child(
+                    Checkbox::new(t.checked)
+                        .on_toggle(move |s: &mut AppState| {
+                            if let Some(tr) = s.lrts_tracks.get_mut(idx) {
+                                tr.checked = !tr.checked;
+                            }
+                        })
+                        .build(k)
+                        .key(format!("lrts-chk-{idx}")),
+                )
+                .child(
+                    row()
+                        .grow(1.0)
+                        .h_full()
+                        .center_y()
+                        .gap(8.0)
+                        .cursor(Cursor::Pointer)
+                        .on_press(move |s: &mut AppState| s.lrts_play_track(idx))
+                        .child(
+                            text(format!("{:03}", idx + 1))
+                                .font(TextStyle::new(11.5, 500.0).features("'tnum' 1"))
+                                .color(g.text_muted)
+                                .w(34.0),
+                        )
+                        .child(
+                            text(&t.title)
+                                .font(TextStyle::new(13.0, if selected { 600.0 } else { 400.0 }))
+                                .color(g.text_primary)
+                                .grow(1.0)
+                                .truncate(),
+                        )
+                        .child(
+                            text(fmt_duration(t.duration_sec))
+                                .font(TextStyle::new(11.5, 400.0).features("'tnum' 1"))
+                                .color(g.text_muted),
+                        )
+                        .child(if t.status.is_empty() {
+                            el().w(54.0)
+                        } else {
+                            glass_badge(g, &t.status, status_color)
+                        }),
+                );
+            tracks_col = tracks_col.child(track_row);
+        }
+    }
+
+    let page_options: Vec<String> = (1..=total_pages).map(|i| i.to_string()).collect();
+    let cur_page_str = s.lrts_page.to_string();
+    let page_select = Select::new("lrts-page-select", &page_options)
+        .label("页码选择")
+        .appearance(SelectAppearance::Field)
+        .width(68.0)
+        .current(Some(cur_page_str.as_str()))
+        .open(s.open_select == Some(OpenSelect::LrtsPage))
+        .on_toggle(|s: &mut AppState| {
+            s.open_select = if s.open_select == Some(OpenSelect::LrtsPage) {
+                None
+            } else {
+                Some(OpenSelect::LrtsPage)
+            };
+        })
+        .on_close(|s: &mut AppState| s.open_select = None)
+        .on_choose(|s: &mut AppState, val: &str, _: &mut Tx| {
+            if let Ok(p) = val.parse::<usize>() {
+                s.lrts_page = p.clamp(1, s.lrts_total_pages());
+            }
+            s.open_select = None;
+        })
+        .build(k, layer);
+
+    let right_panel = glass_card(g)
+        .key("lrts-tracks-panel")
+        .grow(2.0)
+        .h_full()
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(8.0)
+                .child(
+                    text(if s.lrts_album_title.is_empty() {
+                        "曲目列表".to_string()
+                    } else {
+                        format!("曲目列表 — {}", s.lrts_album_title)
+                    })
+                    .font(TextStyle::new(14.0, 600.0))
+                    .color(g.text_primary)
+                    .truncate(),
+                )
+                .child(el().grow(1.0))
+                .child(if s.lrts_loading_album {
+                    Spinner::new().size(14.0).build(k)
+                } else {
+                    el()
+                })
+                .child(if s.lrts_tracks.is_empty() {
+                    el()
+                } else {
+                    glass_badge(g, &format!("共 {} 集", s.lrts_tracks.len()), Some(g.accent))
+                }),
+        )
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(10.0)
+                .child(
+                    Checkbox::new(s.lrts_is_page_all_checked())
+                        .label("全选本页")
+                        .on_toggle(|s: &mut AppState| s.lrts_toggle_page_checked())
+                        .build(k)
+                        .key("lrts-select-page-all"),
+                )
+                .child(
+                    text("每页 50 集 · 点击行即可试听")
+                        .font(TextStyle::new(11.5, 400.0))
+                        .color(g.text_muted),
+                ),
+        )
+        .child(scrollable_box("lrts-tracks-scroll", k, tracks_col))
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(8.0)
+                .child(
+                    Button::new("上一页")
+                        .variant(ButtonVariant::Outline)
+                        .control_size(ControlSize::Regular)
+                        .disabled(s.lrts_page <= 1)
+                        .on_press(|s: &mut AppState| {
+                            if s.lrts_page > 1 {
+                                s.lrts_page -= 1;
+                            }
+                        })
+                        .build(k)
+                        .key("lrts-prev-page"),
+                )
+                .child(page_select)
+                .child(
+                    text(format!("/ {total_pages}"))
+                        .font(TextStyle::new(12.0, 500.0))
+                        .color(g.text_muted),
+                )
+                .child(
+                    Button::new("下一页")
+                        .variant(ButtonVariant::Outline)
+                        .control_size(ControlSize::Regular)
+                        .disabled(s.lrts_page >= total_pages)
+                        .on_press(|s: &mut AppState| {
+                            if s.lrts_page < s.lrts_total_pages() {
+                                s.lrts_page += 1;
+                            }
+                        })
+                        .build(k)
+                        .key("lrts-next-page"),
+                )
+                .child(el().grow(1.0))
+                .child(
+                    glass_pill(g, true)
+                        .key("lrts-download-selected")
+                        .h(30.0)
+                        .px(14.0)
+                        .on_press(|s: &mut AppState| s.lrts_download_selected())
+                        .child(text("下载选中").font(TextStyle::new(12.0, 600.0)).color(Color::WHITE)),
+                )
+                .child(
+                    glass_pill(g, false)
+                        .key("lrts-load-all")
+                        .h(30.0)
+                        .px(14.0)
+                        .on_press(|s: &mut AppState| {
+                            if !s.lrts_loading_album {
+                                s.lrts_load_all();
+                            }
+                        })
+                        .child(
+                            text(if s.lrts_loading_album { "加载中..." } else { "加载全部" })
+                                .font(TextStyle::new(12.0, 500.0))
+                                .color(g.text_primary),
+                        ),
+                ),
+        );
+
+    build_login_dialog(s, k, layer);
+
+    let bar = player_bar(
+        s,
+        k,
+        g,
+        &s.lrts_status,
+        |s| s.lrts_play_relative(-1),
+        |s| {
+            if s.player.is_playing {
+                s.player.toggle();
+            } else if let Some(idx) = s.lrts_current_track {
+                if s.player.platform == Some(crate::worker::Platform::Lrts)
+                    && s.player.track_index == Some(idx)
+                {
+                    s.player.toggle();
+                } else {
+                    s.lrts_play_track(idx);
+                }
+            } else if !s.lrts_tracks.is_empty() {
+                s.lrts_play_track(0);
+            } else {
+                s.lrts_status = "请先选择曲目".into();
+            }
+        },
+        |s| s.lrts_play_relative(1),
+    );
+
+    col()
+        .key("page-lrts")
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .gap(12.0)
+        .child(toolbar_card)
+        .child(
+            row()
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .gap(12.0)
+                .child(left_panel)
+                .child(right_panel),
+        )
+        .child(bar)
+}
+
+fn build_login_dialog(s: &AppState, k: &Kit, layer: &mut Vec<El>) {
+    let mode_list = col()
+        .w(150.0)
+        .gap(10.0)
+        .child(
+            RadioItem::new("移动端 App", s.lrts_login_mode == LrtsLoginMode::App)
+                .on_select(|s: &mut AppState| {
+                    s.lrts_login_mode = LrtsLoginMode::App;
+                    s.config.lrts_mode = "app".into();
+                })
+                .build(k),
+        )
+        .child(
+            RadioItem::new("微信小程序", s.lrts_login_mode == LrtsLoginMode::Wechat)
+                .on_select(|s: &mut AppState| {
+                    s.lrts_login_mode = LrtsLoginMode::Wechat;
+                    s.config.lrts_mode = "wechat".into();
+                })
+                .build(k),
+        )
+        .child(
+            RadioItem::new("Web 网页", s.lrts_login_mode == LrtsLoginMode::Web)
+                .on_select(|s: &mut AppState| {
+                    s.lrts_login_mode = LrtsLoginMode::Web;
+                    s.config.lrts_mode = "web".into();
+                })
+                .build(k),
+        );
+
+    let detail = match s.lrts_login_mode {
+        LrtsLoginMode::App => col()
+            .grow(1.0)
+            .gap(8.0)
+            .child(
+                text("粘贴抓包导出的 App 认证 JSON（自动同步 config/lrts_app_auth.json）：")
+                    .font(k.ty.text_small)
+                    .color(k.c.text_muted)
+                    .wrap()
+                    .w_full(),
+            )
+            .child(
+                TextArea::new(&s.lrts_auth_edit)
+                    .label("App 认证 JSON")
+                    .placeholder("{\"token\": \"...\", \"sc\": \"...\", ...}")
+                    .width(None)
+                    .on_edit(|s: &mut AppState| &mut s.lrts_auth_edit)
+                    .build(k)
+                    .w_full()
+                    .h(180.0),
+            )
+            .child(
+                row().gap(8.0).child(
+                    Button::new("检测登录状态")
+                        .variant(ButtonVariant::Outline)
+                        .on_press(|s: &mut AppState| {
+                            s.lrts_status = "正在检测 App 签名...".into();
+                            s.worker.check_lrts_login(s.config.clone());
+                        })
+                        .build(k),
+                ),
+            ),
+        LrtsLoginMode::Wechat => col()
+            .grow(1.0)
+            .gap(8.0)
+            .child(
+                row()
+                    .gap(8.0)
+                    .child(
+                        Button::new("在浏览器打开 H5 登录")
+                            .variant(ButtonVariant::Neutral)
+                            .on_press_tx(|_: &mut AppState, tx: &mut Tx| {
+                                let _ = tx.open_url("https://m.lrts.me/login?redirectUrl=%2Fuser");
+                            })
+                            .build(k),
+                    )
+                    .child(
+                        Button::new("检测登录状态")
+                            .variant(ButtonVariant::Outline)
+                            .on_press(|s: &mut AppState| {
+                                s.lrts_status = "正在检测会话...".into();
+                                s.worker.check_lrts_login(s.config.clone());
+                            })
+                            .build(k),
+                    ),
+            )
+            .child(
+                text("完成登录后复制 m.lrts.me 的 Cookie 粘贴到下方：")
+                    .font(k.ty.text_small)
+                    .color(k.c.text_muted),
+            )
+            .child(
+                TextInput::new(&s.lrts_wechat_cookie_edit)
+                    .label("微信 H5 Cookie")
+                    .placeholder("粘贴 Cookie")
+                    .width(None)
+                    .on_edit(|s: &mut AppState| &mut s.lrts_wechat_cookie_edit)
+                    .build(k)
+                    .w_full(),
+            ),
+        LrtsLoginMode::Web => col()
+            .grow(1.0)
+            .gap(8.0)
+            .child(
+                row()
+                    .gap(8.0)
+                    .child(
+                        Button::new("在浏览器打开 Web 登录")
+                            .variant(ButtonVariant::Neutral)
+                            .on_press_tx(|_: &mut AppState, tx: &mut Tx| {
+                                let _ = tx.open_url("https://m.lrts.me/login?redirectUrl=%2Fuser");
+                            })
+                            .build(k),
+                    )
+                    .child(
+                        Button::new("检测登录状态")
+                            .variant(ButtonVariant::Outline)
+                            .on_press(|s: &mut AppState| {
+                                s.lrts_status = "正在检测会话...".into();
+                                s.worker.check_lrts_login(s.config.clone());
+                            })
+                            .build(k),
+                    ),
+            )
+            .child(
+                text("粘贴从浏览器请求中获取的 Web Cookie：")
+                    .font(k.ty.text_small)
+                    .color(k.c.text_muted),
+            )
+            .child(
+                TextInput::new(&s.lrts_web_cookie_edit)
+                    .label("Web Cookie")
+                    .placeholder("粘贴 Web Cookie")
+                    .width(None)
+                    .on_edit(|s: &mut AppState| &mut s.lrts_web_cookie_edit)
+                    .build(k)
+                    .w_full(),
+            ),
+    };
+
+    let body = col()
+        .w_full()
+        .px(20.0)
+        .pb(20.0)
+        .gap(16.0)
+        .child(
+            row()
+                .w_full()
+                .gap(16.0)
+                .child(mode_list)
+                .child(Divider::vertical().build(k))
+                .child(detail),
+        )
+        .child(
+            row()
+                .w_full()
+                .justify_end()
+                .gap(8.0)
+                .child(
+                    Button::new("取消")
+                        .variant(ButtonVariant::Outline)
+                        .on_press(|s: &mut AppState| s.lrts_login_open = false)
+                        .build(k),
+                )
+                .child(
+                    Button::new("应用")
+                        .variant(ButtonVariant::Contrast)
+                        .on_press(|s: &mut AppState| s.lrts_apply_login())
+                        .build(k),
+                ),
+        );
+
+    Dialog::new("lrts-login", "懒人听书登录配置")
+        .open(s.lrts_login_open)
+        .width(680.0)
+        .fit()
+        .on_close(|s: &mut AppState| s.lrts_login_open = false)
+        .child(body)
+        .build(k, layer);
+}

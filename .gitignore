@@ -1,3 +1,6 @@
+# Rust
+target/
+
 # Python
 __pycache__/
 *.py[cod]
@@ -8,6 +11,8 @@ __pycache__/
 lrts_app_auth.json
 **/*auth.json
 **/*auth*.json
+config/settings.json
+config/search_cache.json
 *.cookie
 *.cookies
 .env

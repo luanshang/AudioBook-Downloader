@@ -1,92 +1,74 @@
-# 有声书下载器
+# 有声书下载器（Rust + Rune）
 
-基于 PySide6 + QML FluentUI 的多平台有声内容检索、试听与下载工具。
-
-[English README](README_EN.md)
+基于 **Rust + Rune** 原生 GPU 渲染 UI 框架的多平台有声内容检索、试听与下载工具。
 
 > 请仅在拥有合法授权的范围内使用本项目。下载内容的版权归原权利人所有，使用者应遵守相关法律法规、平台规则和版权要求。
 
 ## 功能
 
-- **懒人听书**：搜索专辑、加载章节、试听、按选中/范围/全部批量下载。
-- **喜马拉雅**：通过专辑 URL 或 ID 解析专辑和音频。
-- **起点畅听**：搜索书籍、加载章节并试听。
-- 本地搜索和详情缓存，支持刷新强制重新请求。
-- 下载根目录下按专辑名自动创建子目录。
-- FluentUI 深色/浅色主题、日志查看、版权与免责声明页面。
+- **懒人听书**：支持移动端 App / 微信小程序 / Web 三种登录模式，搜索专辑与主播、分页加载章节（每页 50 集，支持加载全部）、原生试听、按选中 / 集数范围 / 全部批量下载（断点续传）。
+- **喜马拉雅**：通过专辑网址或 ID 解析曲目列表、内置加密音频链接解密（`get_sound_crypt_link`）、试听与批量下载。
+- **起点听书**：搜索书籍、加载章节、试听及独立 Cookie 配置。
+- **本地缓存与设置**：持久化搜索与专辑缓存（支持刷新强制重新请求）、下载根目录按专辑名自动建文件夹、深色/浅色/跟随系统主题切换、日志查看、版权与免责声明。
+- **音频格式转换**：设置页内置 FFmpeg 批量转换工具，支持 M4A/M4B/AAC 转 MP3（码率与倍速可调）。
 
 ## 运行环境
 
-- Windows 10/11（其他平台需要自行验证）
-- Python 3.10+
-- PySide6、requests、qasync、keyboard、qrcode、Pillow
-- 音频格式转换需要 `ffmpeg.exe`：从 [gyan.dev](https://www.gyan.dev/ffmpeg/builds/) 下载后放入 `app/resources/`，或将其所在目录加入 PATH
+- Windows 10/11
+- Rust 工具链（Edition 2024）
+- 本地 Rune 依赖目录：`E:\AI\Chat\WorkSpace\第三方库\Rust\rune`（通过 `Cargo.toml` 相对路径引用）
+- 音频格式转换可选依赖 `ffmpeg.exe`（放入 `assets/`、`app/resources/` 或系统 `PATH`）
 
-## 开发运行
+## 构建与运行
 
-```bash
-python -m venv .venv
-.venv\Scripts\activate
-pip install -r requirements.txt
-uv run python main.py
+```powershell
+# 开发运行
+cargo run
+
+# 运行单元测试与 Rune 无头界面测试
+cargo test
+
+# 发布版构建
+cargo build --release
 ```
 
-如果修改了 QML 资源，重新生成资源文件：
+### Rune 无头渲染截图调试
 
-```bash
-.venv\Scripts\pyside6-rcc.exe app/qml/resource.qrc -o app/qml/app_qml_rc.py
+```powershell
+cargo run -- --snap lrts.png --scene lrts
+cargo run -- --snap ximalaya.png --scene ximalaya
+cargo run -- --snap qidian.png --scene qidian
+cargo run -- --snap settings.png --scene settings
 ```
-
-## 登录与本地认证文件
-
-- Web/小程序登录通过内置登录页或 Cookie 完成。
-- 懒人听书 App 模式需要从授权的测试设备抓取认证参数，在“用户登录”中粘贴 JSON。
-- 起点和其他平台的 Cookie 只保存在本机设置中。
-- 认证参数、Cookie、Token、设备标识和临时音频地址均属于敏感信息，不要提交到 GitHub。
-
-示例文件：[examples/lrts_app_auth.example.json](examples/lrts_app_auth.example.json)。复制示例后，在本地创建 `lrts_app_auth.json` 并填写自己的授权参数；真实文件已加入忽略规则。
-
-## 抓包调试
-
-授权会话诊断、HTTPS 证书、Reqable 过滤、脱敏和故障排查请参阅 [Skill/authorized-session-diagnostics/README.md](Skill/authorized-session-diagnostics/README.md)。不得利用抓包绕过付费、访问控制或数字版权保护。
 
 ## 项目结构
 
 ```text
-app/bridge/       Python 与 QML 的桥接层
-app/core/         平台 API、下载器、转换器
-app/qml/          FluentUI 页面和资源
-examples/         可公开提交的配置示例
-_archive/         历史资料，不代表当前实现
-_tools/           打包和安装工具
-```
-
-## 打包
-
-便携版（PyInstaller，依赖库与 exe 同目录）：
-
-```bash
-uv run python build/scripts/build_release.py
-```
-
-一键产出便携版 ZIP + EXE 安装包 + MSI：
-
-```bash
-uv run python build/packaging/build_all.py
-```
-
-产物输出到 `build/output/`，同时生成 `.sha256` 校验文件和更新清单 `latest.json`。
-
-### 下载与合并（分卷压缩包）
-
-便携版 ZIP 超过 Gitee 单文件 100MB 限制，Release 中以**分卷压缩包**形式发布（如 7-Zip / WinRAR 分卷）。请下载**全部分卷**到同一目录，然后解压**第一卷**即可自动合并（或使用 `copy /b` 手动合并）。
-
-合并后可用 `.sha256` 校验完整性：
-
-```bash
-certutil -hashfile "AudioBook Downloader-v0.0.1-portable.zip" SHA256
+Cargo.toml               Rust 工程与本地 Rune / [patch.crates-io] 配置
+assets/                  应用 SVG 图标与资源
+config/                  本地认证与运行配置（lrts_app_auth.json 已加入忽略）
+src/
+  main.rs                Rune 应用入口、场景与无头测试
+  player.rs              基于 rune::Player::audio 的原生音频播放封装
+  worker.rs              后台线程池 + rune::Waker 异步事件通道
+  core/
+    lrts_api.rs          懒人听书 API（Web / 微信 / App 三模式）
+    ximalaya_api.rs      喜马拉雅专辑解析与曲目接口
+    qidian_api.rs        起点听书搜索、章节与播放接口
+    decrypt.rs           喜马拉雅加密音频链接解密
+    downloader.rs        流式断点续传下载器（Range + .part）
+    converter.rs         FFmpeg M4A→MP3 批量转换器
+    settings.rs          设置、认证文件与搜索缓存持久化
+    logger.rs            文件与控制台日志（logs/app.log）
+  ui/
+    shell.rs             主壳层、可折叠侧边栏与首次启动免责声明
+    state.rs             应用全局状态与后台事件处理
+    lrts.rs              懒人听书页面与登录弹窗
+    ximalaya.rs          喜马拉雅页面与登录弹窗
+    qidian.rs            起点听书页面与登录弹窗
+    settings.rs          通用设置、转码工具、免责声明与关于页面
 ```
 
 ## 许可证与免责声明
 
-本仓库中的代码、依赖和归档资料分别受其对应许可证约束。使用第三方平台服务时请遵守其服务条款。项目不保证第三方接口持续可用，也不对用户下载、保存、传播或使用内容产生的后果负责。
+请遵守相关法律法规及第三方平台服务条款，仅在拥有合法授权的范围内使用本项目。

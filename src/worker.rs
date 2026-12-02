@@ -1,0 +1,762 @@
+//! 后台工作线程池 + `rune::Waker` 事件通道。
+//! 所有网络请求、文件下载、缓存读写、FFmpeg 转码均在后台线程执行，绝不阻塞 UI 线程。
+
+use crate::core::converter::Converter;
+use crate::core::downloader::{download_file, file_exists_non_empty};
+use crate::core::logger;
+use crate::core::lrts_api::{LrtsAlbumResult, LrtsClient, LrtsSearchItem, LrtsSectionReq};
+use crate::core::qidian_api::{QidianBook, QidianBookResult, QidianClient};
+use crate::core::settings::{
+    self, AppConfig, load_search_cache, resolve_download_dir, sanitize_name, save_search_cache,
+};
+use crate::core::ximalaya_api::{XimalayaAlbumResult, XimalayaClient};
+use rune::Waker;
+use serde_json::Value;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
+use std::thread;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Platform {
+    Lrts,
+    Ximalaya,
+    Qidian,
+}
+
+#[derive(Debug)]
+pub enum WorkerEvent {
+    LrtsSearchDone(Result<(Vec<LrtsSearchItem>, bool), String>),
+    LrtsAlbumLoaded(Result<(LrtsAlbumResult, bool), String>),
+    LrtsTrackStatus { section: i64, status: String },
+    LrtsDownloadFinished(String),
+    LrtsLoginStatus(String),
+
+    XimalayaAlbumLoaded(Result<(XimalayaAlbumResult, bool), String>),
+    XimalayaTrackStatus { track_id: String, status: String },
+    XimalayaDownloadFinished(String),
+
+    QidianSearchDone(Result<(Vec<QidianBook>, bool), String>),
+    QidianBookLoaded(Result<(QidianBookResult, bool), String>),
+
+    PlayUrlReady {
+        platform: Platform,
+        track_index: usize,
+        title: String,
+        quality: i32,
+        result: Result<String, String>,
+    },
+
+    ConvertProgress(String),
+    ConvertFinished(String),
+
+    LocalLibraryScanned {
+        file_count: usize,
+        total_bytes: u64,
+        cache_entries: usize,
+        recent_files: Vec<(String, String, u64)>, // (name, album_folder, size_bytes)
+    },
+}
+
+pub struct Worker {
+    tx: Sender<WorkerEvent>,
+    rx: Receiver<WorkerEvent>,
+    waker: Arc<Mutex<Option<Waker>>>,
+    cache: Arc<Mutex<HashMap<String, Value>>>,
+}
+
+impl Worker {
+    pub fn new() -> Self {
+        let (tx, rx) = channel();
+        let cache = Arc::new(Mutex::new(load_search_cache()));
+        Self {
+            tx,
+            rx,
+            waker: Arc::new(Mutex::new(None)),
+            cache,
+        }
+    }
+
+    pub fn set_waker(&self, waker: Waker) {
+        if let Ok(mut guard) = self.waker.lock() {
+            *guard = Some(waker);
+        }
+    }
+
+    pub fn drain(&self) -> Vec<WorkerEvent> {
+        let mut events = Vec::new();
+        while let Ok(ev) = self.rx.try_recv() {
+            events.push(ev);
+        }
+        events
+    }
+
+    fn emit(tx: &Sender<WorkerEvent>, waker: &Arc<Mutex<Option<Waker>>>, ev: WorkerEvent) {
+        let _ = tx.send(ev);
+        if let Ok(guard) = waker.lock() {
+            if let Some(w) = guard.as_ref() {
+                (w)();
+            }
+        }
+    }
+
+    fn spawn<F>(&self, f: F)
+    where
+        F: FnOnce(Sender<WorkerEvent>, Arc<Mutex<Option<Waker>>>, Arc<Mutex<HashMap<String, Value>>>)
+            + Send
+            + 'static,
+    {
+        let tx = self.tx.clone();
+        let waker = Arc::clone(&self.waker);
+        let cache = Arc::clone(&self.cache);
+        thread::spawn(move || f(tx, waker, cache));
+    }
+
+    pub fn save_config_async(&self, cfg: AppConfig) {
+        thread::spawn(move || settings::save_config(&cfg));
+    }
+
+    // ------------------------------------------------------------------ //
+    // 懒人听书
+    // ------------------------------------------------------------------ //
+    pub fn search_lrts(&self, cfg: AppConfig, keyword: String, force_refresh: bool) {
+        let cache_key = format!("lrts\x1f{}", keyword.trim().to_lowercase());
+        self.spawn(move |tx, waker, cache| {
+            if force_refresh {
+                if let Ok(mut c) = cache.lock() {
+                    c.remove(&cache_key);
+                    save_search_cache(&c);
+                }
+            } else if let Ok(c) = cache.lock() {
+                if let Some(val) = c.get(&cache_key) {
+                    if let Ok(items) = serde_json::from_value::<Vec<LrtsSearchItem>>(val.clone()) {
+                        Self::emit(&tx, &waker, WorkerEvent::LrtsSearchDone(Ok((items, true))));
+                        return;
+                    }
+                }
+            }
+
+            let client = LrtsClient::new(cfg.lrts_cookie, cfg.lrts_mode, cfg.lrts_auth);
+            let res = client.search(&keyword, 40);
+            if let Ok(ref items) = res {
+                if let (Ok(mut c), Ok(v)) = (cache.lock(), serde_json::to_value(items)) {
+                    c.insert(cache_key, v);
+                    save_search_cache(&c);
+                }
+            }
+            Self::emit(&tx, &waker, WorkerEvent::LrtsSearchDone(res.map(|items| (items, false))));
+        });
+    }
+
+    pub fn load_album_lrts(&self, cfg: AppConfig, book_id: String, load_all: bool) {
+        let cache_key = format!("lrts_album\x1f{}", book_id.trim());
+        self.spawn(move |tx, waker, cache| {
+            if !load_all {
+                if let Ok(c) = cache.lock() {
+                    if let Some(val) = c.get(&cache_key) {
+                        if let Ok(mut album) = serde_json::from_value::<LrtsAlbumResult>(val.clone()) {
+                            if !album.tracks.is_empty() {
+                                album.tracks.truncate(60);
+                                Self::emit(&tx, &waker, WorkerEvent::LrtsAlbumLoaded(Ok((album, true))));
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
+
+            let client = LrtsClient::new(cfg.lrts_cookie, cfg.lrts_mode, cfg.lrts_auth);
+            let res = client.load_album(&book_id, load_all);
+            if let Ok(ref album) = res {
+                if let (Ok(mut c), Ok(v)) = (cache.lock(), serde_json::to_value(album)) {
+                    c.insert(cache_key, v);
+                    save_search_cache(&c);
+                }
+            }
+            Self::emit(&tx, &waker, WorkerEvent::LrtsAlbumLoaded(res.map(|a| (a, false))));
+        });
+    }
+
+    pub fn get_play_url_lrts(
+        &self,
+        cfg: AppConfig,
+        track_id: String,
+        res_id: String,
+        section: i64,
+        album_id: String,
+        title: String,
+        quality: i32,
+        track_index: usize,
+    ) {
+        self.spawn(move |tx, waker, _| {
+            let mode = cfg.lrts_mode.clone();
+            let client = LrtsClient::new(cfg.lrts_cookie, cfg.lrts_mode, cfg.lrts_auth);
+            let (result, resolved_q) = if mode == "app" {
+                let req = LrtsSectionReq {
+                    section,
+                    res_id,
+                    track_id,
+                    name: title.clone(),
+                };
+                match client.app_batch_listen_path(&album_id, &[req], quality, 1) {
+                    Ok(paths) if !paths.is_empty() && !paths[0].path.is_empty() => {
+                        (Ok(paths[0].path.clone()), paths[0].quality)
+                    }
+                    Ok(_) => (Err("该章节没有可用的音质播放地址".into()), quality),
+                    Err(e) => (Err(e), quality),
+                }
+            } else {
+                (client.get_listen_path(&track_id, &album_id, 1, quality), quality)
+            };
+
+            let result = result.map_err(|mut err| {
+                let lower = err.to_lowercase();
+                if err.contains("status=118") || err.contains("请验证") {
+                    err = "服务端返回 118：需要验证（不等同于 Token 过期）。请前往懒人听书 App 完成验证并刷新 App 认证参数。".into();
+                } else if lower.contains("token expired")
+                    || err.contains("token 过期")
+                    || err.contains("token失效")
+                    || err.contains("令牌过期")
+                {
+                    err = "Token 已过期或失效，请前往懒人听书 App 重新认证并更新 App 认证参数。".into();
+                }
+                if quality >= 2 {
+                    err.push_str("；当前为高清/极致音质，可能是 MGG 加密或认证过期，请刷新 App 认证或切换标准音质。");
+                }
+                err
+            });
+
+            Self::emit(
+                &tx,
+                &waker,
+                WorkerEvent::PlayUrlReady {
+                    platform: Platform::Lrts,
+                    track_index,
+                    title,
+                    quality: resolved_q,
+                    result,
+                },
+            );
+        });
+    }
+
+    pub fn download_batch_lrts(
+        &self,
+        cfg: AppConfig,
+        album_id: String,
+        album_title: String,
+        sections: Vec<LrtsSectionReq>,
+        quality: i32,
+    ) {
+        self.spawn(move |tx, waker, _| {
+            if cfg.lrts_mode != "app" {
+                Self::emit(
+                    &tx,
+                    &waker,
+                    WorkerEvent::LrtsDownloadFinished("批量下载需要移动端 App 登录模式".into()),
+                );
+                return;
+            }
+            if sections.is_empty() {
+                Self::emit(&tx, &waker, WorkerEvent::LrtsDownloadFinished("章节列表为空".into()));
+                return;
+            }
+
+            let folder_title = if album_title.trim().is_empty() {
+                album_id.clone()
+            } else {
+                album_title.clone()
+            };
+            let download_dir = resolve_download_dir(&cfg.save_dir, &folder_title);
+            let _ = std::fs::create_dir_all(&download_dir);
+
+            let client = LrtsClient::new(cfg.lrts_cookie, cfg.lrts_mode, cfg.lrts_auth);
+            let total = sections.len();
+            let mut ok_count = 0usize;
+            let mut failed_sections = Vec::new();
+
+            for chunk in sections.chunks(5) {
+                let mut pending = Vec::new();
+                for s in chunk {
+                    let prefix = format!("{:04}", s.section);
+                    let already = find_existing_with_prefix(&download_dir, &prefix, &s.name);
+                    if already {
+                        Self::emit(
+                            &tx,
+                            &waker,
+                            WorkerEvent::LrtsTrackStatus {
+                                section: s.section,
+                                status: "已完成".into(),
+                            },
+                        );
+                        ok_count += 1;
+                    } else {
+                        Self::emit(
+                            &tx,
+                            &waker,
+                            WorkerEvent::LrtsTrackStatus {
+                                section: s.section,
+                                status: "下载中".into(),
+                            },
+                        );
+                        pending.push(s.clone());
+                    }
+                }
+                if pending.is_empty() {
+                    continue;
+                }
+
+                let paths = match client.app_batch_listen_path(&album_id, &pending, quality, 1) {
+                    Ok(p) => p,
+                    Err(e) => {
+                        logger::warn("worker", &format!("[批量下载] 获取地址失败：{e}"));
+                        for s in &pending {
+                            Self::emit(
+                                &tx,
+                                &waker,
+                                WorkerEvent::LrtsTrackStatus {
+                                    section: s.section,
+                                    status: "无权限".into(),
+                                },
+                            );
+                            failed_sections.push(s.section);
+                        }
+                        continue;
+                    }
+                };
+
+                for s in &pending {
+                    let Some(p) = paths.iter().find(|item| item.section == s.section) else {
+                        Self::emit(
+                            &tx,
+                            &waker,
+                            WorkerEvent::LrtsTrackStatus {
+                                section: s.section,
+                                status: "无权限".into(),
+                            },
+                        );
+                        failed_sections.push(s.section);
+                        continue;
+                    };
+
+                    let ext = if !p.ekey.is_empty() {
+                        ".mgg"
+                    } else if p.path.contains(".m4a") {
+                        ".m4a"
+                    } else {
+                        ".mp3"
+                    };
+                    let clean_name = sanitize_name(&s.name, "");
+                    let fname = if clean_name.is_empty() {
+                        format!("{:04}{ext}", p.section)
+                    } else {
+                        format!("{:04} {clean_name}{ext}", p.section)
+                    };
+                    let dest = download_dir.join(fname);
+                    if file_exists_non_empty(&dest) {
+                        Self::emit(
+                            &tx,
+                            &waker,
+                            WorkerEvent::LrtsTrackStatus {
+                                section: p.section,
+                                status: "已完成".into(),
+                            },
+                        );
+                        ok_count += 1;
+                        continue;
+                    }
+
+                    match download_file(&p.path, &dest, &[], None, None) {
+                        Ok(_) => {
+                            ok_count += 1;
+                            Self::emit(
+                                &tx,
+                                &waker,
+                                WorkerEvent::LrtsTrackStatus {
+                                    section: p.section,
+                                    status: "已完成".into(),
+                                },
+                            );
+                        }
+                        Err(e) => {
+                            logger::warn("worker", &format!("下载第 {} 集失败：{e}", p.section));
+                            failed_sections.push(p.section);
+                            Self::emit(
+                                &tx,
+                                &waker,
+                                WorkerEvent::LrtsTrackStatus {
+                                    section: p.section,
+                                    status: "无权限".into(),
+                                },
+                            );
+                        }
+                    }
+                }
+            }
+
+            let q_name = match quality {
+                2 => "高清",
+                3 => "极致",
+                _ => "标准",
+            };
+            let mut msg = format!("批量下载完成：{ok_count}/{total} 集（{q_name}音质）");
+            if !failed_sections.is_empty() {
+                let sample = failed_sections
+                    .iter()
+                    .take(8)
+                    .map(|n| n.to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                msg.push_str(&format!("；失败集数：{sample}"));
+                if quality >= 2 {
+                    msg.push_str("。高清/极致音频可能为 MGG 加密格式，请刷新 App 认证或改用标准音质。");
+                }
+            }
+            Self::emit(&tx, &waker, WorkerEvent::LrtsDownloadFinished(msg));
+        });
+    }
+
+    pub fn check_lrts_login(&self, cfg: AppConfig) {
+        self.spawn(move |tx, waker, _| {
+            let client = LrtsClient::new(cfg.lrts_cookie, cfg.lrts_mode, cfg.lrts_auth);
+            let msg = match client.check_login() {
+                Ok(m) => m,
+                Err(e) => format!("尚未检测到登录：{e}"),
+            };
+            Self::emit(&tx, &waker, WorkerEvent::LrtsLoginStatus(msg));
+        });
+    }
+
+    // ------------------------------------------------------------------ //
+    // 喜马拉雅
+    // ------------------------------------------------------------------ //
+    pub fn parse_ximalaya_album(&self, cfg: AppConfig, url_or_id: String, force_refresh: bool) {
+        let cache_key = format!("ximalaya\x1f{}", url_or_id.trim().to_lowercase());
+        self.spawn(move |tx, waker, cache| {
+            if force_refresh {
+                if let Ok(mut c) = cache.lock() {
+                    c.remove(&cache_key);
+                    save_search_cache(&c);
+                }
+            } else if let Ok(c) = cache.lock() {
+                if let Some(val) = c.get(&cache_key) {
+                    if let Ok(album) = serde_json::from_value::<XimalayaAlbumResult>(val.clone()) {
+                        Self::emit(&tx, &waker, WorkerEvent::XimalayaAlbumLoaded(Ok((album, true))));
+                        return;
+                    }
+                }
+            }
+
+            let client = XimalayaClient::new(cfg.ximalaya_cookie);
+            let res = client.parse_album(&url_or_id);
+            if let Ok(ref album) = res {
+                if let (Ok(mut c), Ok(v)) = (cache.lock(), serde_json::to_value(album)) {
+                    c.insert(cache_key, v);
+                    save_search_cache(&c);
+                }
+            }
+            Self::emit(&tx, &waker, WorkerEvent::XimalayaAlbumLoaded(res.map(|a| (a, false))));
+        });
+    }
+
+    pub fn get_play_url_ximalaya(
+        &self,
+        cfg: AppConfig,
+        track_id: String,
+        title: String,
+        quality: i32,
+        track_index: usize,
+    ) {
+        self.spawn(move |tx, waker, _| {
+            let client = XimalayaClient::new(cfg.ximalaya_cookie);
+            let result = client.get_track_url(&track_id, quality);
+            Self::emit(
+                &tx,
+                &waker,
+                WorkerEvent::PlayUrlReady {
+                    platform: Platform::Ximalaya,
+                    track_index,
+                    title,
+                    quality,
+                    result,
+                },
+            );
+        });
+    }
+
+    pub fn download_ximalaya_tracks(
+        &self,
+        cfg: AppConfig,
+        album_title: String,
+        tracks: Vec<(usize, String, String)>, // (index_1based, track_id, title)
+        quality: i32,
+    ) {
+        self.spawn(move |tx, waker, _| {
+            let download_dir = resolve_download_dir(&cfg.save_dir, &album_title);
+            let _ = std::fs::create_dir_all(&download_dir);
+            let client = XimalayaClient::new(cfg.ximalaya_cookie);
+            let total = tracks.len();
+            let mut ok = 0usize;
+
+            for (idx, track_id, title) in tracks {
+                Self::emit(
+                    &tx,
+                    &waker,
+                    WorkerEvent::XimalayaTrackStatus {
+                        track_id: track_id.clone(),
+                        status: "下载中".into(),
+                    },
+                );
+                let url = match client.get_track_url(&track_id, quality) {
+                    Ok(u) => u,
+                    Err(e) => {
+                        logger::warn("worker", &format!("喜马拉雅获取链接失败 {track_id}：{e}"));
+                        Self::emit(
+                            &tx,
+                            &waker,
+                            WorkerEvent::XimalayaTrackStatus {
+                                track_id,
+                                status: "失败".into(),
+                            },
+                        );
+                        continue;
+                    }
+                };
+                let ext = if url.contains(".mp3") { ".mp3" } else { ".m4a" };
+                let clean = sanitize_name(&title, &track_id);
+                let dest = download_dir.join(format!("{idx:04} {clean}{ext}"));
+                if file_exists_non_empty(&dest) {
+                    ok += 1;
+                    Self::emit(
+                        &tx,
+                        &waker,
+                        WorkerEvent::XimalayaTrackStatus {
+                            track_id,
+                            status: "已完成".into(),
+                        },
+                    );
+                    continue;
+                }
+                match download_file(&url, &dest, &[], None, None) {
+                    Ok(_) => {
+                        ok += 1;
+                        Self::emit(
+                            &tx,
+                            &waker,
+                            WorkerEvent::XimalayaTrackStatus {
+                                track_id,
+                                status: "已完成".into(),
+                            },
+                        );
+                    }
+                    Err(e) => {
+                        logger::warn("worker", &format!("喜马拉雅下载失败 {track_id}：{e}"));
+                        Self::emit(
+                            &tx,
+                            &waker,
+                            WorkerEvent::XimalayaTrackStatus {
+                                track_id,
+                                status: "失败".into(),
+                            },
+                        );
+                    }
+                }
+            }
+            Self::emit(
+                &tx,
+                &waker,
+                WorkerEvent::XimalayaDownloadFinished(format!("喜马拉雅下载完成：{ok}/{total} 集")),
+            );
+        });
+    }
+
+    // ------------------------------------------------------------------ //
+    // 起点听书
+    // ------------------------------------------------------------------ //
+    pub fn search_qidian(&self, cfg: AppConfig, keyword: String, force_refresh: bool) {
+        let cache_key = format!("qidian\x1f{}", keyword.trim().to_lowercase());
+        self.spawn(move |tx, waker, cache| {
+            if force_refresh {
+                if let Ok(mut c) = cache.lock() {
+                    c.remove(&cache_key);
+                    save_search_cache(&c);
+                }
+            } else if let Ok(c) = cache.lock() {
+                if let Some(val) = c.get(&cache_key) {
+                    if let Ok(books) = serde_json::from_value::<Vec<QidianBook>>(val.clone()) {
+                        Self::emit(&tx, &waker, WorkerEvent::QidianSearchDone(Ok((books, true))));
+                        return;
+                    }
+                }
+            }
+
+            let client = QidianClient::new(cfg.qidian_cookie);
+            let res = client.search(&keyword, 1, 50);
+            if let Ok(ref books) = res {
+                if let (Ok(mut c), Ok(v)) = (cache.lock(), serde_json::to_value(books)) {
+                    c.insert(cache_key, v);
+                    save_search_cache(&c);
+                }
+            }
+            Self::emit(&tx, &waker, WorkerEvent::QidianSearchDone(res.map(|b| (b, false))));
+        });
+    }
+
+    pub fn load_book_qidian(&self, cfg: AppConfig, adid: String) {
+        let cache_key = format!("qidian_book\x1f{}", adid.trim());
+        self.spawn(move |tx, waker, cache| {
+            if let Ok(c) = cache.lock() {
+                if let Some(val) = c.get(&cache_key) {
+                    if let Ok(book) = serde_json::from_value::<QidianBookResult>(val.clone()) {
+                        Self::emit(&tx, &waker, WorkerEvent::QidianBookLoaded(Ok((book, true))));
+                        return;
+                    }
+                }
+            }
+
+            let client = QidianClient::new(cfg.qidian_cookie);
+            let res = client.load_book(&adid);
+            if let Ok(ref book) = res {
+                if let (Ok(mut c), Ok(v)) = (cache.lock(), serde_json::to_value(book)) {
+                    c.insert(cache_key, v);
+                    save_search_cache(&c);
+                }
+            }
+            Self::emit(&tx, &waker, WorkerEvent::QidianBookLoaded(res.map(|b| (b, false))));
+        });
+    }
+
+    pub fn get_play_url_qidian(
+        &self,
+        cfg: AppConfig,
+        adid: String,
+        acid: String,
+        title: String,
+        chapter_index: usize,
+    ) {
+        self.spawn(move |tx, waker, _| {
+            let client = QidianClient::new(cfg.qidian_cookie);
+            let result = client.play_url(&adid, &acid);
+            Self::emit(
+                &tx,
+                &waker,
+                WorkerEvent::PlayUrlReady {
+                    platform: Platform::Qidian,
+                    track_index: chapter_index,
+                    title,
+                    quality: 1,
+                    result,
+                },
+            );
+        });
+    }
+
+    // ------------------------------------------------------------------ //
+    // FFmpeg 音频格式转换
+    // ------------------------------------------------------------------ //
+    pub fn convert_folder(&self, folder: PathBuf, bitrate: String, speed: String) {
+        self.spawn(move |tx, waker, _| {
+            let conv = Converter::new(&bitrate, &speed);
+            let mut cb = |msg: &str| {
+                Self::emit(&tx, &waker, WorkerEvent::ConvertProgress(msg.to_string()));
+            };
+            let (ok, skipped, failed) = conv.convert_folder(&folder, Some(&mut cb));
+            Self::emit(
+                &tx,
+                &waker,
+                WorkerEvent::ConvertFinished(format!(
+                    "转换完成：成功 {ok} 个，跳过 {skipped} 个，失败 {failed} 个"
+                )),
+            );
+        });
+    }
+
+    pub fn scan_local_library(&self, save_dir: String) {
+        self.spawn(move |tx, waker, cache| {
+            let root = resolve_download_dir(&save_dir, "");
+            let mut file_count = 0usize;
+            let mut total_bytes = 0u64;
+            let mut items: Vec<(std::time::SystemTime, String, String, u64)> = Vec::new();
+
+            fn walk(
+                dir: &std::path::Path,
+                root: &std::path::Path,
+                depth: usize,
+                file_count: &mut usize,
+                total_bytes: &mut u64,
+                items: &mut Vec<(std::time::SystemTime, String, String, u64)>,
+            ) {
+                if depth > 3 {
+                    return;
+                }
+                let Ok(rd) = std::fs::read_dir(dir) else { return };
+                for entry in rd.flatten() {
+                    let p = entry.path();
+                    if p.is_dir() {
+                        walk(&p, root, depth + 1, file_count, total_bytes, items);
+                    } else if p.is_file() {
+                        let ext = p
+                            .extension()
+                            .and_then(|e| e.to_str())
+                            .unwrap_or("")
+                            .to_ascii_lowercase();
+                        if matches!(ext.as_str(), "mp3" | "m4a" | "m4b" | "aac" | "mgg" | "wav" | "flac" | "ogg") {
+                            if let Ok(meta) = entry.metadata() {
+                                let len = meta.len();
+                                let mtime = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+                                *file_count += 1;
+                                *total_bytes += len;
+                                let album = dir
+                                    .strip_prefix(root)
+                                    .ok()
+                                    .and_then(|r| r.to_str())
+                                    .filter(|s| !s.is_empty())
+                                    .unwrap_or("默认目录")
+                                    .to_string();
+                                let name = entry.file_name().to_string_lossy().to_string();
+                                items.push((mtime, name, album, len));
+                            }
+                        }
+                    }
+                }
+            }
+
+            walk(&root, &root, 0, &mut file_count, &mut total_bytes, &mut items);
+            items.sort_by(|a, b| b.0.cmp(&a.0));
+            let recent_files = items
+                .into_iter()
+                .take(12)
+                .map(|(_, name, album, len)| (name, album, len))
+                .collect();
+            let cache_entries = cache.lock().map(|c| c.len()).unwrap_or(0);
+            Self::emit(
+                &tx,
+                &waker,
+                WorkerEvent::LocalLibraryScanned {
+                    file_count,
+                    total_bytes,
+                    cache_entries,
+                    recent_files,
+                },
+            );
+        });
+    }
+}
+
+fn find_existing_with_prefix(dir: &PathBuf, prefix: &str, name: &str) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !file_exists_non_empty(&path) {
+            continue;
+        }
+        let fname = entry.file_name().to_string_lossy().to_string();
+        if fname.starts_with(prefix) && (name.is_empty() || fname.contains(name)) {
+            return true;
+        }
+    }
+    false
+}

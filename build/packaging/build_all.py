@@ -35,7 +35,7 @@ PORTABLE_EXE = PORTABLE_DIR / "有声书下载器.exe"
 
 APP_NAME = "有声书下载器"
 APP_SLUG = "AudioBook Downloader"   # 发行文件名中的 slug
-APP_VERSION = "0.0.1"
+APP_VERSION = "0.2.0"
 
 
 def configure_version(version: str) -> None:

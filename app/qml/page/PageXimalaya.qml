@@ -101,8 +101,8 @@ FluScrollablePage {
                 FluProgressRing {
                     id: xmLoading
                     visible: false
-                    Layout.preferredWidth: 20
-                    Layout.preferredHeight: 20
+Layout.preferredWidth: 18
+                     Layout.preferredHeight: 18
                 }
                 Label { id: xmStatus; color: "#888" }
             }

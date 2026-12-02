@@ -1,0 +1,176 @@
+//! 起点听书客户端：搜索书籍、加载详情与章节列表、获取播放地址。
+
+use reqwest::blocking::Client;
+use reqwest::header::{COOKIE, HeaderMap, HeaderValue, REFERER, USER_AGENT};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::time::Duration;
+
+const QDCG_BASE: &str = "https://qdcg.qidian.com";
+const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36";
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct QidianBook {
+    pub title: String,
+    pub author: String,
+    pub adid: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct QidianChapter {
+    pub title: String,
+    pub adid: String,
+    pub acid: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct QidianBookResult {
+    pub adid: String,
+    pub title: String,
+    pub chapters: Vec<QidianChapter>,
+}
+
+pub struct QidianClient {
+    client: Client,
+    cookie: String,
+}
+
+impl QidianClient {
+    pub fn new(cookie: String) -> Self {
+        let client = Client::builder()
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(20))
+            .build()
+            .unwrap_or_else(|_| Client::new());
+        Self { client, cookie }
+    }
+
+    fn headers(&self) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        h.insert(USER_AGENT, HeaderValue::from_static(UA));
+        h.insert("Accept", HeaderValue::from_static("*/*"));
+        h.insert(REFERER, HeaderValue::from_static("https://my.qidian.com/"));
+        if !self.cookie.trim().is_empty() {
+            if let Ok(v) = HeaderValue::from_str(self.cookie.trim()) {
+                h.insert(COOKIE, v);
+            }
+        }
+        h
+    }
+
+    fn get(&self, path: &str, params: &[(&str, String)]) -> Result<Value, String> {
+        let url = format!("{QDCG_BASE}{path}");
+        let resp = self
+            .client
+            .get(&url)
+            .query(params)
+            .headers(self.headers())
+            .send()
+            .map_err(|e| format!("网络请求失败：{e}"))?;
+        if !resp.status().is_success() {
+            return Err(format!("HTTP {}", resp.status()));
+        }
+        resp.json::<Value>().map_err(|e| format!("解析 JSON 失败：{e}"))
+    }
+
+    pub fn search(&self, keyword: &str, page: usize, page_size: usize) -> Result<Vec<QidianBook>, String> {
+        let data = self.get(
+            "/api/search/list",
+            &[
+                ("pageIndex", page.to_string()),
+                ("pageSize", page_size.to_string()),
+                ("site", "3".into()),
+                ("model", "1".into()),
+                ("key", keyword.to_string()),
+            ],
+        )?;
+        let list = data
+            .get("list")
+            .or_else(|| data.get("items"))
+            .or_else(|| data.get("data"))
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+
+        Ok(list
+            .iter()
+            .map(|b| QidianBook {
+                title: str_any(b, &["title", "bookName"]),
+                author: str_any(b, &["author"]),
+                adid: id_any(b, &["adid", "id"]),
+            })
+            .collect())
+    }
+
+    pub fn load_book(&self, adid: &str) -> Result<QidianBookResult, String> {
+        let detail_raw = self.get("/api/audio/detail", &[("adid", adid.to_string())])?;
+        let detail = detail_raw.get("data").unwrap_or(&detail_raw);
+        let book_title = str_any(detail, &["title", "bookName"]);
+        let resolved_adid = {
+            let d = id_any(detail, &["adid", "id"]);
+            if d.is_empty() { adid.to_string() } else { d }
+        };
+
+        let ch_raw = self.get(
+            "/api/audio/chapter-list",
+            &[("page", "1".into()), ("adid", adid.to_string())],
+        )?;
+        let items = ch_raw
+            .get("Items")
+            .or_else(|| ch_raw.get("items"))
+            .or_else(|| ch_raw.get("list"))
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+
+        let chapters = items
+            .iter()
+            .map(|c| QidianChapter {
+                title: str_any(c, &["title", "chapterName"]),
+                adid: resolved_adid.clone(),
+                acid: id_any(c, &["acid", "id"]),
+            })
+            .collect();
+
+        Ok(QidianBookResult {
+            adid: resolved_adid,
+            title: book_title,
+            chapters,
+        })
+    }
+
+    pub fn play_url(&self, adid: &str, acid: &str) -> Result<String, String> {
+        let data = self.get(
+            "/api/audio/play",
+            &[("adid", adid.to_string()), ("acid", acid.to_string())],
+        )?;
+        let url = str_any(&data, &["url", "playUrl", "audioUrl"]);
+        if url.is_empty() {
+            Err("未返回有效播放地址（可能需要配置起点 Cookie）".into())
+        } else {
+            Ok(url)
+        }
+    }
+}
+
+fn str_any(v: &Value, keys: &[&str]) -> String {
+    for k in keys {
+        if let Some(s) = v.get(*k).and_then(Value::as_str) {
+            if !s.is_empty() {
+                return s.to_string();
+            }
+        }
+    }
+    String::new()
+}
+
+fn id_any(v: &Value, keys: &[&str]) -> String {
+    for k in keys {
+        match v.get(*k) {
+            Some(Value::String(s)) if !s.is_empty() => return s.clone(),
+            Some(Value::Number(n)) => return n.to_string(),
+            _ => {}
+        }
+    }
+    String::new()
+}
