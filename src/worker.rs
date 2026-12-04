@@ -324,6 +324,7 @@ impl Worker {
             }
 
             let mode = cfg.lrts_mode.clone();
+            let delay_mode = cfg.download_delay.clone();
             let folder_title = if album_title.trim().is_empty() {
                 album_id.clone()
             } else {
@@ -335,9 +336,12 @@ impl Worker {
             let client = LrtsClient::new(cfg.lrts_cookie, cfg.lrts_mode, cfg.lrts_auth);
             let total = sections.len();
             let mut ok_count = 0usize;
+            let mut attempted = 0usize;
             let mut failed_sections = Vec::new();
+            let has_delay = !delay_mode.is_empty() && delay_mode != "0";
+            let chunk_size = if mode != "app" && has_delay { 1 } else { 5 };
 
-            for chunk in sections.chunks(5) {
+            for chunk in sections.chunks(chunk_size) {
                 let mut pending = Vec::new();
                 for s in chunk {
                     let prefix = format!("{:04}", s.section);
@@ -366,6 +370,9 @@ impl Worker {
                 }
                 if pending.is_empty() {
                     continue;
+                }
+                if attempted > 0 && has_delay {
+                    sleep_download_delay(&delay_mode, attempted);
                 }
 
                 let paths = if mode == "app" {
@@ -411,7 +418,7 @@ impl Worker {
                     resolved
                 };
 
-                for s in &pending {
+                for (idx_in_chunk, s) in pending.iter().enumerate() {
                     let Some(p) = paths.iter().find(|item| item.section == s.section) else {
                         Self::emit(
                             &tx,
@@ -422,6 +429,7 @@ impl Worker {
                             },
                         );
                         failed_sections.push(s.section);
+                        attempted += 1;
                         continue;
                     };
 
@@ -452,6 +460,10 @@ impl Worker {
                         continue;
                     }
 
+                    if idx_in_chunk > 0 && mode == "app" && has_delay {
+                        sleep_download_delay(&delay_mode, attempted);
+                    }
+                    attempted += 1;
                     match download_file(&p.path, &dest, &[], None, None) {
                         Ok(_) => {
                             ok_count += 1;
@@ -567,13 +579,19 @@ impl Worker {
         quality: i32,
     ) {
         self.spawn(move |tx, waker, _| {
+            let delay_mode = cfg.download_delay.clone();
+            let has_delay = !delay_mode.is_empty() && delay_mode != "0";
             let download_dir = resolve_download_dir(&cfg.save_dir, &album_title);
             let _ = std::fs::create_dir_all(&download_dir);
             let client = XimalayaClient::new(cfg.ximalaya_cookie);
             let total = tracks.len();
             let mut ok = 0usize;
+            let mut attempted = 0usize;
 
             for (idx, track_id, title) in tracks {
+                if attempted > 0 && has_delay {
+                    sleep_download_delay(&delay_mode, attempted);
+                }
                 Self::emit(
                     &tx,
                     &waker,
@@ -612,6 +630,7 @@ impl Worker {
                     );
                     continue;
                 }
+                attempted += 1;
                 match download_file(&url, &dest, &[], None, None) {
                     Ok(_) => {
                         ok += 1;
@@ -833,4 +852,22 @@ fn find_existing_with_prefix(dir: &PathBuf, prefix: &str, name: &str) -> bool {
         }
     }
     false
+}
+
+fn sleep_download_delay(mode: &str, step_index: usize) {
+    let ms: u64 = match mode {
+        "1" => 1000,
+        "2" => 2000,
+        "3" => 3000,
+        "random" => {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.subsec_nanos() as u64)
+                .unwrap_or(0);
+            let mixed = nanos.wrapping_mul(6364136223846793005).wrapping_add(step_index as u64 * 1442695040888963407);
+            1000 + (mixed % 2001)
+        }
+        _ => return,
+    };
+    std::thread::sleep(std::time::Duration::from_millis(ms));
 }

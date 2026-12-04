@@ -211,6 +211,59 @@ fn general_view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> E
                 ),
         )
         .child(
+            col()
+                .w_full()
+                .gap(6.0)
+                .child(
+                    row()
+                        .w_full()
+                        .center_y()
+                        .gap(8.0)
+                        .child(
+                            text("下载间隔")
+                                .font(TextStyle::new(13.0, 500.0))
+                                .color(g.text_primary)
+                                .w(110.0),
+                        )
+                        .children(
+                            [
+                                ("0", "无间隔"),
+                                ("1", "1 秒"),
+                                ("2", "2 秒"),
+                                ("3", "3 秒"),
+                                ("random", "随机 1~3 秒"),
+                            ]
+                            .into_iter()
+                            .map(|(val, label)| {
+                                let active = s.config.download_delay == val
+                                    || (s.config.download_delay.is_empty() && val == "0");
+                                let val_owned = val.to_string();
+                                let label_owned = label.to_string();
+                                glass_pill(g, active)
+                                    .key(format!("settings-dl-delay-{val}"))
+                                    .h(30.0)
+                                    .px(12.0)
+                                    .on_press(move |s: &mut AppState| {
+                                        s.config.download_delay = val_owned.clone();
+                                        s.worker.save_config_async(s.config.clone());
+                                        s.settings_status = format!("下载间隔已设为：{label_owned}");
+                                    })
+                                    .child(
+                                        text(label)
+                                            .font(TextStyle::new(12.0, if active { 600.0 } else { 500.0 }))
+                                            .color(if active { Color::WHITE } else { g.text_primary }),
+                                    )
+                            }),
+                        ),
+                )
+                .child(
+                    text("大批量下载时建议设置 1~3 秒或随机间隔（按单集串行依次请求），可显著降低平台风控概率")
+                        .font(TextStyle::new(11.5, 400.0))
+                        .color(g.text_muted)
+                        .pl(118.0),
+                ),
+        )
+        .child(
             row()
                 .w_full()
                 .center_y()

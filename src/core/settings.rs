@@ -37,6 +37,8 @@ pub struct AppConfig {
     pub playback_rate: f32,
     /// 记忆的各曲目播放进度（key -> 秒）
     pub playback_positions: HashMap<String, f64>,
+    /// 批量下载每集间隔："0" | "1" | "2" | "3" | "random"(1~3秒)
+    pub download_delay: String,
 
     // 液态玻璃与壁纸个性化配置
     /// "dynamic" | "image" | "video"
@@ -71,6 +73,7 @@ impl Default for AppConfig {
             bookshelf: Vec::new(),
             playback_rate: 1.0,
             playback_positions: HashMap::new(),
+            download_delay: "0".to_string(),
             wallpaper_mode: "dynamic".to_string(),
             wallpaper_preset: 0,
             wallpaper_image_path: String::new(),
