@@ -2,7 +2,7 @@
 r"""编译并打包 Windows 安装程序（Inno Setup EXE）到 Release 目录。
 
 用法:
-    python build\packaging\build_all.py [--version 0.0.2] [--skip-cargo] [--offline]
+    python build\packaging\build_all.py [--version 0.0.3] [--skip-cargo] [--offline]
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ STAGING_DIR = ROOT / "build" / "staging"
 ISS_FILE = ROOT / "build" / "packaging" / "installer.iss"
 
 APP_SLUG = "AudioBook Downloader"
-APP_VERSION = "0.0.2"
+APP_VERSION = "0.0.3"
 
 ISCC_FALLBACKS = [
     Path(r"C:\Program Files (x86)\Inno Setup 6\ISCC.exe"),
@@ -41,14 +41,21 @@ def find_iscc() -> str | None:
     return None
 
 
-def clean_previous_builds() -> None:
+def clean_previous_builds(version: str) -> None:
     for target in (LEGACY_OUTPUT_DIR, STAGING_DIR):
         if target.exists():
             shutil.rmtree(target)
     RELEASE_DIR.mkdir(parents=True, exist_ok=True)
-    # 清理 Release 目录中旧的安装包/压缩包，保留 更新内容_*.md
+    # 仅清理当前待打包版本的同名安装包及附属杂项，保留历史版本的 *-setup.exe 与 更新内容_*.md
+    current_exe = f"{APP_SLUG}-v{version}-setup.exe"
     for item in RELEASE_DIR.iterdir():
-        if item.is_file() and item.suffix.lower() in (".exe", ".zip", ".msi", ".sha256") or item.name == "latest.json":
+        if not item.is_file():
+            continue
+        if (
+            item.name == current_exe
+            or item.suffix.lower() in (".zip", ".msi", ".sha256")
+            or item.name == "latest.json"
+        ):
             item.unlink()
 
 
@@ -72,7 +79,7 @@ def build_installer(iscc: str, version: str) -> Path:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="编译并打包 Windows 安装程序到 Release 目录（仅输出 setup.exe）")
-    parser.add_argument("--version", default=APP_VERSION, help="发行版本号（默认 0.0.2）")
+    parser.add_argument("--version", default=APP_VERSION, help="发行版本号（默认 0.0.3）")
     parser.add_argument("--skip-cargo", action="store_true", help="跳过 cargo build --release，直接使用已有产物")
     parser.add_argument("--offline", action="store_true", help="以 --offline 模式运行 cargo")
     args = parser.parse_args()
@@ -82,7 +89,7 @@ def main() -> int:
         print("未找到 ISCC.exe，请安装 Inno Setup 6/7。", file=sys.stderr)
         return 1
 
-    clean_previous_builds()
+    clean_previous_builds(args.version)
     try:
         run_stage(skip_cargo=args.skip_cargo, offline=args.offline)
         out_exe = build_installer(iscc, args.version)

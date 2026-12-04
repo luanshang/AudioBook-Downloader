@@ -1,11 +1,11 @@
 ; 有声书下载器 EXE 安装程序（Inno Setup 6 / 7）
-; 编译：ISCC.exe /DMyAppVersion=0.0.2 installer.iss
-; 产物：Release\AudioBook Downloader-v0.0.2-setup.exe
+; 编译：ISCC.exe /DMyAppVersion=0.0.3 installer.iss
+; 产物：Release\AudioBook Downloader-v0.0.3-setup.exe
 
 #define MyAppName "有声书下载器"
 #define MyAppSlug "AudioBook Downloader"
 #ifndef MyAppVersion
-#define MyAppVersion "0.0.2"
+#define MyAppVersion "0.0.3"
 #endif
 #define MyAppInstallDir "AudioBook Downloader"
 #define MyAppPublisher "AudioBook Downloader"
