@@ -139,17 +139,47 @@ impl QidianClient {
         })
     }
 
-    pub fn play_url(&self, adid: &str, acid: &str) -> Result<String, String> {
+    pub fn play_url(&self, adid: &str, acid: &str, auto_downgrade: bool) -> Result<String, String> {
         let data = self.get(
             "/api/audio/play",
             &[("adid", adid.to_string()), ("acid", acid.to_string())],
         )?;
         let url = str_any(&data, &["url", "playUrl", "audioUrl"]);
-        if url.is_empty() {
-            Err("未返回有效播放地址（可能需要配置起点 Cookie）".into())
-        } else {
-            Ok(url)
+        let ekey = str_any(&data, &["ekey", "eKey"]);
+        let is_encrypted = |u: &str, ek: &str| {
+            let l = u.to_ascii_lowercase();
+            !ek.trim().is_empty() || l.contains(".mgg") || l.contains(".qmc") || l.contains(".xm")
+        };
+        if !url.is_empty() && !is_encrypted(&url, &ekey) {
+            return Ok(url);
         }
+        if !url.is_empty() && is_encrypted(&url, &ekey) {
+            if !auto_downgrade {
+                return Err("该音频为加密格式（可在设置中开启自动降级）".into());
+            }
+            // 优先尝试响应内的低音质/标准明文字段
+            let fallback = str_any(&data, &["standardUrl", "lowUrl", "mp3Url", "freeUrl"]);
+            if !fallback.is_empty() && !is_encrypted(&fallback, "") {
+                return Ok(fallback);
+            }
+            // 尝试以标准音质重新请求
+            if let Ok(low_data) = self.get(
+                "/api/audio/play",
+                &[
+                    ("adid", adid.to_string()),
+                    ("acid", acid.to_string()),
+                    ("quality", "1".into()),
+                ],
+            ) {
+                let low_url = str_any(&low_data, &["url", "playUrl", "audioUrl"]);
+                let low_ekey = str_any(&low_data, &["ekey", "eKey"]);
+                if !low_url.is_empty() && !is_encrypted(&low_url, &low_ekey) {
+                    return Ok(low_url);
+                }
+            }
+            return Err("该音频为加密格式，自动降级后仍无可用明文音质".into());
+        }
+        Err("未返回有效播放地址（可能需要配置起点 Cookie）".into())
     }
 }
 

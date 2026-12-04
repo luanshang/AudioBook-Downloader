@@ -254,6 +254,7 @@ impl Worker {
     ) {
         self.spawn(move |tx, waker, _| {
             let mode = cfg.lrts_mode.clone();
+            let auto_downgrade = cfg.auto_downgrade_encrypted;
             let client = LrtsClient::new(cfg.lrts_cookie, cfg.lrts_mode, cfg.lrts_auth);
             let (result, resolved_q) = if mode == "app" {
                 let req = LrtsSectionReq {
@@ -262,7 +263,7 @@ impl Worker {
                     track_id,
                     name: title.clone(),
                 };
-                match client.app_batch_listen_path(&album_id, &[req], quality, 1) {
+                match client.app_batch_listen_path(&album_id, &[req], quality, 1, auto_downgrade) {
                     Ok(paths) if !paths.is_empty() && !paths[0].path.is_empty() => {
                         (Ok(paths[0].path.clone()), paths[0].quality)
                     }
@@ -271,7 +272,7 @@ impl Worker {
                 }
             } else if mode == "wechat" {
                 (
-                    client.weapp_get_listen_path(&album_id, &res_id, section, &track_id, quality),
+                    client.weapp_get_listen_path(&album_id, &res_id, section, &track_id, quality, auto_downgrade),
                     quality,
                 )
             } else {
@@ -325,6 +326,7 @@ impl Worker {
 
             let mode = cfg.lrts_mode.clone();
             let delay_mode = cfg.download_delay.clone();
+            let auto_downgrade = cfg.auto_downgrade_encrypted;
             let folder_title = if album_title.trim().is_empty() {
                 album_id.clone()
             } else {
@@ -376,7 +378,7 @@ impl Worker {
                 }
 
                 let paths = if mode == "app" {
-                    match client.app_batch_listen_path(&album_id, &pending, quality, 1) {
+                    match client.app_batch_listen_path(&album_id, &pending, quality, 1, auto_downgrade) {
                         Ok(p) => p,
                         Err(e) => {
                             logger::warn("worker", &format!("[批量下载] 获取地址失败：{e}"));
@@ -398,7 +400,7 @@ impl Worker {
                     let mut resolved = Vec::new();
                     for s in &pending {
                         let url_res = if mode == "wechat" {
-                            client.weapp_get_listen_path(&album_id, &s.res_id, s.section, &s.track_id, quality)
+                            client.weapp_get_listen_path(&album_id, &s.res_id, s.section, &s.track_id, quality, auto_downgrade)
                         } else {
                             client.get_listen_path(&s.track_id, &album_id, 1, quality)
                         };
@@ -556,7 +558,7 @@ impl Worker {
     ) {
         self.spawn(move |tx, waker, _| {
             let client = XimalayaClient::new(cfg.ximalaya_cookie);
-            let result = client.get_track_url(&track_id, quality);
+            let result = client.get_track_url(&track_id, quality, cfg.auto_downgrade_encrypted);
             Self::emit(
                 &tx,
                 &waker,
@@ -580,6 +582,7 @@ impl Worker {
     ) {
         self.spawn(move |tx, waker, _| {
             let delay_mode = cfg.download_delay.clone();
+            let auto_downgrade = cfg.auto_downgrade_encrypted;
             let has_delay = !delay_mode.is_empty() && delay_mode != "0";
             let download_dir = resolve_download_dir(&cfg.save_dir, &album_title);
             let _ = std::fs::create_dir_all(&download_dir);
@@ -600,7 +603,7 @@ impl Worker {
                         status: "下载中".into(),
                     },
                 );
-                let url = match client.get_track_url(&track_id, quality) {
+                let url = match client.get_track_url(&track_id, quality, auto_downgrade) {
                     Ok(u) => u,
                     Err(e) => {
                         logger::warn("worker", &format!("喜马拉雅获取链接失败 {track_id}：{e}"));
@@ -730,7 +733,7 @@ impl Worker {
     ) {
         self.spawn(move |tx, waker, _| {
             let client = QidianClient::new(cfg.qidian_cookie);
-            let result = client.play_url(&adid, &acid);
+            let result = client.play_url(&adid, &acid, cfg.auto_downgrade_encrypted);
             Self::emit(
                 &tx,
                 &waker,

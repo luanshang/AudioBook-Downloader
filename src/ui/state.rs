@@ -159,6 +159,9 @@ pub struct AppState {
     pub lrts_login_mode: LrtsLoginMode,
     pub lrts_auth_edit: TextEdit,
     pub lrts_wechat_cookie_edit: TextEdit,
+    // 懒人听书全部下载音质确认弹窗
+    pub lrts_download_all_open: bool,
+    pub lrts_download_all_quality: i32,
 
     // 喜马拉雅状态
     pub xm_url_input: TextEdit,
@@ -283,6 +286,8 @@ impl AppState {
             lrts_login_mode,
             lrts_auth_edit: TextEdit::new(&lrts_auth_text),
             lrts_wechat_cookie_edit: TextEdit::new(&lrts_cookie),
+            lrts_download_all_open: false,
+            lrts_download_all_quality: 1,
 
             xm_url_input: TextEdit::new(""),
             xm_quality: 1,
@@ -774,6 +779,15 @@ impl AppState {
             sections,
             self.lrts_quality,
         );
+    }
+
+    pub fn lrts_open_download_all_dialog(&mut self) {
+        if self.lrts_tracks.is_empty() {
+            self.lrts_status = "请先搜索并加载专辑".into();
+            return;
+        }
+        self.lrts_download_all_quality = self.lrts_quality.clamp(1, 3);
+        self.lrts_download_all_open = true;
     }
 
     pub fn lrts_download_all(&mut self) {

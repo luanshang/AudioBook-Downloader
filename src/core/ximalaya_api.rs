@@ -171,7 +171,7 @@ impl XimalayaClient {
         }
     }
 
-    pub fn get_track_url(&self, track_id: &str, quality: i32) -> Result<String, String> {
+    pub fn get_track_url(&self, track_id: &str, quality: i32, auto_downgrade: bool) -> Result<String, String> {
         let url = format!("{WWW_BASE}/mobile-playpage/track/v3/baseInfo/{track_id}");
         let resp = self
             .client
@@ -191,22 +191,56 @@ impl XimalayaClient {
             return Err("未找到播放路径".into());
         }
 
-        let chosen = play_paths
-            .iter()
-            .find(|p| p.get("quality").and_then(Value::as_i64) == Some(quality as i64))
-            .unwrap_or(&play_paths[0]);
-
-        let raw_url = chosen.get("url").and_then(Value::as_str).unwrap_or("");
-        if raw_url.starts_with("http") {
-            return Ok(raw_url.to_string());
-        }
-        if !raw_url.is_empty() {
-            let dec = get_sound_crypt_link(raw_url);
-            if !dec.is_empty() {
-                return Ok(dec);
+        let mut candidates: Vec<&Value> = Vec::new();
+        if auto_downgrade {
+            // 优先匹配目标音质，若为加密或无法解密则按音质由高到低自动降级
+            let mut lower_or_eq: Vec<&Value> = play_paths
+                .iter()
+                .filter(|p| p.get("quality").and_then(Value::as_i64).unwrap_or(0) <= quality as i64)
+                .collect();
+            lower_or_eq.sort_by(|a, b| {
+                let qa = a.get("quality").and_then(Value::as_i64).unwrap_or(0);
+                let qb = b.get("quality").and_then(Value::as_i64).unwrap_or(0);
+                qb.cmp(&qa)
+            });
+            candidates.extend(lower_or_eq);
+            for p in play_paths {
+                if p.get("quality").and_then(Value::as_i64).unwrap_or(0) > quality as i64 {
+                    candidates.push(p);
+                }
             }
+        } else {
+            let chosen = play_paths
+                .iter()
+                .find(|p| p.get("quality").and_then(Value::as_i64) == Some(quality as i64))
+                .unwrap_or(&play_paths[0]);
+            candidates.push(chosen);
         }
-        Err("音频链接解密失败".into())
+
+        for chosen in candidates {
+            let raw_url = chosen.get("url").and_then(Value::as_str).unwrap_or("");
+            if raw_url.is_empty() {
+                continue;
+            }
+            let resolved = if raw_url.starts_with("http") {
+                raw_url.to_string()
+            } else {
+                get_sound_crypt_link(raw_url)
+            };
+            if resolved.is_empty() {
+                continue;
+            }
+            let lower = resolved.to_ascii_lowercase();
+            let is_encrypted = lower.contains(".xm") || lower.contains(".mgg") || lower.contains(".qmc");
+            if is_encrypted {
+                if auto_downgrade {
+                    continue;
+                }
+                return Err("该音质为加密音频（可在设置中开启自动降级）".into());
+            }
+            return Ok(resolved);
+        }
+        Err("音频链接解密失败或均为加密音频".into())
     }
 }
 

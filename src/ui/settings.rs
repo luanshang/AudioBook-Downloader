@@ -264,6 +264,63 @@ fn general_view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> E
                 ),
         )
         .child(
+            col()
+                .w_full()
+                .gap(6.0)
+                .child(
+                    row()
+                        .w_full()
+                        .center_y()
+                        .gap(8.0)
+                        .child(
+                            text("加密音频降级")
+                                .font(TextStyle::new(13.0, 500.0))
+                                .color(g.text_primary)
+                                .w(110.0),
+                        )
+                        .child({
+                            let active = s.config.auto_downgrade_encrypted;
+                            glass_pill(g, active)
+                                .key("settings-auto-downgrade-on")
+                                .h(30.0)
+                                .px(14.0)
+                                .on_press(|s: &mut AppState| {
+                                    s.config.auto_downgrade_encrypted = true;
+                                    s.worker.save_config_async(s.config.clone());
+                                    s.settings_status = "已开启加密音频自动降级".into();
+                                })
+                                .child(
+                                    text("自动降级")
+                                        .font(TextStyle::new(12.0, if active { 600.0 } else { 500.0 }))
+                                        .color(if active { Color::WHITE } else { g.text_primary }),
+                                )
+                        })
+                        .child({
+                            let active = !s.config.auto_downgrade_encrypted;
+                            glass_pill(g, active)
+                                .key("settings-auto-downgrade-off")
+                                .h(30.0)
+                                .px(14.0)
+                                .on_press(|s: &mut AppState| {
+                                    s.config.auto_downgrade_encrypted = false;
+                                    s.worker.save_config_async(s.config.clone());
+                                    s.settings_status = "已关闭加密音频自动降级".into();
+                                })
+                                .child(
+                                    text("不降级")
+                                        .font(TextStyle::new(12.0, if active { 600.0 } else { 500.0 }))
+                                        .color(if active { Color::WHITE } else { g.text_primary }),
+                                )
+                        }),
+                )
+                .child(
+                    text("当高清/极致等音质返回加密音频（如 .mgg/.xm）或无权限时，自动降级获取低一档普通音质（懒人听书 / 喜马拉雅 / 起点听书通用）")
+                        .font(TextStyle::new(11.5, 400.0))
+                        .color(g.text_muted)
+                        .pl(118.0),
+                ),
+        )
+        .child(
             row()
                 .w_full()
                 .center_y()

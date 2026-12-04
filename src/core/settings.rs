@@ -39,6 +39,8 @@ pub struct AppConfig {
     pub playback_positions: HashMap<String, f64>,
     /// 批量下载每集间隔："0" | "1" | "2" | "3" | "random"(1~3秒)
     pub download_delay: String,
+    /// 获取到加密音频时是否自动降级到低一档普通音质（全平台生效，默认开启）
+    pub auto_downgrade_encrypted: bool,
 
     // 液态玻璃与壁纸个性化配置
     /// "dynamic" | "image" | "video"
@@ -74,6 +76,7 @@ impl Default for AppConfig {
             playback_rate: 1.0,
             playback_positions: HashMap::new(),
             download_delay: "0".to_string(),
+            auto_downgrade_encrypted: true,
             wallpaper_mode: "dynamic".to_string(),
             wallpaper_preset: 0,
             wallpaper_image_path: String::new(),

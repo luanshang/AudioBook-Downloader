@@ -382,13 +382,78 @@ impl LrtsClient {
             .to_string();
 
         let mut raw_tracks = Vec::new();
-        let mut total_sections;
+        let mut total_sections = 0usize;
         let mut page = start_page.max(1);
         let base_offset = (page - 1) * 60;
         loop {
-            let menu = self.album_menu(book_id, page, 60)?;
-            total_sections = menu.get("sections").and_then(Value::as_u64).unwrap_or(0) as usize;
-            let list = menu.get("list").and_then(Value::as_array).cloned().unwrap_or_default();
+            if load_all && page > start_page.max(1) {
+                std::thread::sleep(Duration::from_millis(180));
+            }
+            let mut page_list: Option<Vec<Value>> = None;
+            let mut last_err = String::new();
+            for attempt in 0..5u32 {
+                if attempt > 0 {
+                    let wait_ms = 600u64 * (1u64 << (attempt - 1).min(3));
+                    logger::warn(
+                        "lrts_api",
+                        &format!("专辑 {book_id} 第 {page} 页重试（第 {attempt} 次，等待 {wait_ms}ms）：{last_err}"),
+                    );
+                    std::thread::sleep(Duration::from_millis(wait_ms));
+                }
+                let menu = match self.album_menu(book_id, page, 60) {
+                    Ok(m) => m,
+                    Err(e) => {
+                        last_err = e;
+                        continue;
+                    }
+                };
+                let status_ok = match menu.get("status") {
+                    Some(Value::Number(n)) => matches!(n.as_i64(), Some(0) | Some(200)),
+                    Some(Value::String(s)) => s == "0" || s == "200",
+                    None => true,
+                    _ => false,
+                };
+                if !status_ok {
+                    let st = menu.get("status").map(|v| v.to_string()).unwrap_or_default();
+                    let msg = val_str(menu.get("msg"));
+                    last_err = format!("getBookMenu status={st} msg={msg}");
+                    continue;
+                }
+                if let Some(sec) = menu.get("sections").and_then(Value::as_u64) {
+                    if sec > 0 {
+                        total_sections = sec as usize;
+                    }
+                }
+                let list = menu
+                    .get("list")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                if list.is_empty()
+                    && total_sections > 0
+                    && base_offset + raw_tracks.len() < total_sections
+                {
+                    last_err = format!(
+                        "第 {page} 页返回空列表（已拉取 {}/{total_sections}）",
+                        base_offset + raw_tracks.len()
+                    );
+                    continue;
+                }
+                page_list = Some(list);
+                break;
+            }
+
+            let Some(list) = page_list else {
+                if raw_tracks.is_empty() {
+                    return Err(format!("获取专辑目录失败（第 {page} 页）：{last_err}"));
+                }
+                logger::warn(
+                    "lrts_api",
+                    &format!("专辑 {book_id} 第 {page} 页多次重试仍失败，已保留前 {} 集：{last_err}", raw_tracks.len()),
+                );
+                break;
+            };
+
             let count = list.len();
             raw_tracks.extend(list);
             if !load_all
@@ -496,43 +561,78 @@ impl LrtsClient {
         section: i64,
         track_id: &str,
         quality: i32,
+        auto_downgrade: bool,
     ) -> Result<String, String> {
         let q = quality.clamp(1, 3);
-        let mut params = vec![
-            ("entityId", entity_id.to_string()),
-            ("entityType", "1".into()),
-            ("section", section.to_string()),
-            ("opType", "0".into()),
-            ("quality", q.to_string()),
-        ];
-        if !res_id.is_empty() {
-            params.push(("resId", res_id.to_string()));
-        }
-        if !track_id.is_empty() {
-            params.push(("trackId", track_id.to_string()));
-        }
-        logger::info(
-            "lrts_api",
-            &format!("获取小程序播放地址：entityId={entity_id} section={section} trackId={track_id} quality={q}"),
-        );
-        let data = self.web_get("/ajax/getListenPath", &params)?;
-        let status = data.get("status").and_then(Value::as_i64).unwrap_or(-1);
-        let api_status = data.get("apiStatus").and_then(Value::as_i64).unwrap_or(status);
-        if status == 0 || status == 200 || api_status == 0 {
-            if let Some(path) = data.pointer("/data/path").and_then(Value::as_str) {
+        let qualities: Vec<i32> = if auto_downgrade {
+            (1..=q).rev().collect()
+        } else {
+            vec![q]
+        };
+        let mut last_err = String::new();
+        let mut encrypted_fallback: Option<String> = None;
+
+        for req_q in qualities {
+            let mut params = vec![
+                ("entityId", entity_id.to_string()),
+                ("entityType", "1".into()),
+                ("section", section.to_string()),
+                ("opType", "0".into()),
+                ("quality", req_q.to_string()),
+            ];
+            if !res_id.is_empty() {
+                params.push(("resId", res_id.to_string()));
+            }
+            if !track_id.is_empty() {
+                params.push(("trackId", track_id.to_string()));
+            }
+            logger::info(
+                "lrts_api",
+                &format!("获取小程序播放地址：entityId={entity_id} section={section} trackId={track_id} quality={req_q}"),
+            );
+            let data = match self.web_get("/ajax/getListenPath", &params) {
+                Ok(d) => d,
+                Err(e) => {
+                    last_err = e;
+                    continue;
+                }
+            };
+            let status = data.get("status").and_then(Value::as_i64).unwrap_or(-1);
+            let api_status = data.get("apiStatus").and_then(Value::as_i64).unwrap_or(status);
+            if status == 0 || status == 200 || api_status == 0 {
+                let path = data.pointer("/data/path").and_then(Value::as_str).unwrap_or("");
+                let ekey = val_str(data.pointer("/data/ekey"));
                 if !path.is_empty() {
+                    if is_encrypted_audio(path, &ekey) && auto_downgrade && req_q > 1 {
+                        logger::info(
+                            "lrts_api",
+                            &format!("第{section}集 quality={req_q} 返回加密音频，自动降级尝试更低音质"),
+                        );
+                        if encrypted_fallback.is_none() {
+                            encrypted_fallback = Some(path.to_string());
+                        }
+                        continue;
+                    }
                     return Ok(path.to_string());
                 }
             }
+            let mut msg = val_str(data.get("msg"));
+            if msg.is_empty() {
+                msg = format!("获取小程序音频地址失败（status={status}）");
+            }
+            if status == 485 || api_status == 485 {
+                msg = format!("{msg}（请在微信中登录懒人听书小程序并复制最新 Cookie）");
+            }
+            last_err = msg;
         }
-        let mut msg = val_str(data.get("msg"));
-        if msg.is_empty() {
-            msg = format!("获取小程序音频地址失败（status={status}）");
+        if let Some(fb) = encrypted_fallback {
+            return Ok(fb);
         }
-        if status == 485 || api_status == 485 {
-            msg = format!("{msg}（请在微信中登录懒人听书小程序并复制最新 Cookie）");
-        }
-        Err(msg)
+        Err(if last_err.is_empty() {
+            "获取小程序音频地址失败".into()
+        } else {
+            last_err
+        })
     }
 
     pub fn app_chapter_list(&self, book_id: &str, page: usize, page_size: usize) -> Result<Value, String> {
@@ -554,15 +654,24 @@ impl LrtsClient {
         sections: &[LrtsSectionReq],
         quality: i32,
         scene: i32,
+        auto_downgrade: bool,
     ) -> Result<Vec<LrtsListenPath>, String> {
         let entity_num = entity_id
             .parse::<i64>()
             .map_err(|_| "专辑 ID 无效".to_string())?;
         let mut pending: Vec<&LrtsSectionReq> = sections.iter().collect();
         let mut resolved: HashMap<i64, LrtsListenPath> = HashMap::new();
+        let mut encrypted_fallbacks: HashMap<i64, LrtsListenPath> = HashMap::new();
         let mut last_error: Option<String> = None;
 
-        for requested_quality in (1..=quality.clamp(1, 3)).rev() {
+        let q = quality.clamp(1, 3);
+        let qualities: Vec<i32> = if auto_downgrade {
+            (1..=q).rev().collect()
+        } else {
+            vec![q]
+        };
+
+        for requested_quality in qualities {
             if pending.is_empty() {
                 break;
             }
@@ -611,24 +720,35 @@ impl LrtsClient {
                     let path = val_str(item.get("path"));
                     if !path.is_empty() {
                         let sec = item.get("section").and_then(Value::as_i64).unwrap_or(0);
-                        resolved.insert(
-                            sec,
-                            LrtsListenPath {
-                                section: sec,
-                                res_id: val_id(item.get("resId")),
-                                path,
-                                ekey: val_str(item.get("ekey")),
-                                quality: item
-                                    .get("quality")
-                                    .and_then(Value::as_i64)
-                                    .unwrap_or(requested_quality as i64)
-                                    as i32,
-                            },
-                        );
+                        let ekey = val_str(item.get("ekey"));
+                        let lp = LrtsListenPath {
+                            section: sec,
+                            res_id: val_id(item.get("resId")),
+                            path,
+                            ekey,
+                            quality: item
+                                .get("quality")
+                                .and_then(Value::as_i64)
+                                .unwrap_or(requested_quality as i64)
+                                as i32,
+                        };
+                        if auto_downgrade && requested_quality > 1 && is_encrypted_audio(&lp.path, &lp.ekey) {
+                            logger::info(
+                                "lrts_api",
+                                &format!("第{sec}集 quality={requested_quality} 为加密音频，自动降级尝试更低音质"),
+                            );
+                            encrypted_fallbacks.entry(sec).or_insert(lp);
+                            continue;
+                        }
+                        resolved.insert(sec, lp);
                     }
                 }
             }
             pending.retain(|s| !resolved.contains_key(&s.section));
+        }
+
+        for (sec, lp) in encrypted_fallbacks {
+            resolved.entry(sec).or_insert(lp);
         }
 
         if !pending.is_empty() && resolved.is_empty() {
@@ -641,6 +761,14 @@ impl LrtsClient {
             .filter_map(|s| resolved.get(&s.section).cloned())
             .collect())
     }
+}
+
+fn is_encrypted_audio(url: &str, ekey: &str) -> bool {
+    if !ekey.trim().is_empty() {
+        return true;
+    }
+    let lower = url.to_ascii_lowercase();
+    lower.contains(".mgg") || lower.contains(".qmc") || lower.contains(".xm")
 }
 
 fn val_str(v: Option<&Value>) -> String {

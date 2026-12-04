@@ -116,7 +116,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                         .key("lrts-download-all")
                         .h(30.0)
                         .px(12.0)
-                        .on_press(|s: &mut AppState| s.lrts_download_all())
+                        .on_press(|s: &mut AppState| s.lrts_open_download_all_dialog())
                         .child(text("全部下载").font(TextStyle::new(12.0, 600.0)).color(Color::WHITE)),
                 ),
         )
@@ -489,6 +489,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
         );
 
     build_login_dialog(s, k, layer);
+    build_download_all_dialog(s, k, g, layer);
 
     let bar = player_bar(
         s,
@@ -654,6 +655,78 @@ fn build_login_dialog(s: &AppState, k: &Kit, layer: &mut Vec<El>) {
         .width(680.0)
         .fit()
         .on_close(|s: &mut AppState| s.lrts_login_open = false)
+        .child(body)
+        .build(k, layer);
+}
+
+fn build_download_all_dialog(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) {
+    let downgrade_note = if s.config.auto_downgrade_encrypted {
+        "当前已开启「加密音频自动降级」：若所选音质返回加密音频，将自动降级获取普通音质。"
+    } else {
+        "当前已关闭「加密音频自动降级」：若所选音质为加密格式将按原样保留（可在设置中修改）。"
+    };
+
+    let body = col()
+        .w_full()
+        .px(20.0)
+        .pb(20.0)
+        .gap(14.0)
+        .child(
+            text(format!(
+                "即将下载当前专辑全部 {} 集，请确认默认下载音质：",
+                s.lrts_tracks.len()
+            ))
+            .font(TextStyle::new(13.0, 500.0))
+            .color(g.text_primary)
+            .wrap()
+            .w_full(),
+        )
+        .child(
+            col()
+                .w_full()
+                .gap(8.0)
+                .children(LRTS_QUALITIES.iter().enumerate().map(|(i, label)| {
+                    let q = (i + 1) as i32;
+                    RadioItem::new(*label, s.lrts_download_all_quality == q)
+                        .on_select(move |s: &mut AppState| s.lrts_download_all_quality = q)
+                        .build(k)
+                })),
+        )
+        .child(
+            text(downgrade_note)
+                .font(TextStyle::new(11.5, 400.0))
+                .color(g.text_muted)
+                .wrap()
+                .w_full(),
+        )
+        .child(
+            row()
+                .w_full()
+                .justify_end()
+                .gap(8.0)
+                .child(
+                    Button::new("取消")
+                        .variant(ButtonVariant::Outline)
+                        .on_press(|s: &mut AppState| s.lrts_download_all_open = false)
+                        .build(k),
+                )
+                .child(
+                    Button::new("开始全部下载")
+                        .variant(ButtonVariant::Contrast)
+                        .on_press(|s: &mut AppState| {
+                            s.lrts_quality = s.lrts_download_all_quality.clamp(1, 3);
+                            s.lrts_download_all_open = false;
+                            s.lrts_download_all();
+                        })
+                        .build(k),
+                ),
+        );
+
+    Dialog::new("lrts-download-all-dialog", "全部下载 — 选择默认音质")
+        .open(s.lrts_download_all_open)
+        .width(420.0)
+        .fit()
+        .on_close(|s: &mut AppState| s.lrts_download_all_open = false)
         .child(body)
         .build(k, layer);
 }
