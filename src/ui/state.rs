@@ -5,12 +5,12 @@ use crate::core::logger;
 use crate::core::lrts_api::{LrtsSearchItem, LrtsSectionReq, LrtsTrack};
 use crate::core::qidian_api::{QidianBook, QidianChapter};
 use crate::core::settings::{
-    self, AppConfig, ensure_dir, normalize_cookie, parse_cookie_parts, resolve_download_dir,
+    self, AppConfig, BookshelfItem, ensure_dir, normalize_cookie, resolve_download_dir,
     write_lrts_auth_file,
 };
 use crate::core::ximalaya_api::XimalayaTrack;
 use crate::player::AudioPlayer;
-use crate::worker::{Platform, Worker, WorkerEvent};
+use crate::worker::{LrtsLoadMode, Platform, Worker, WorkerEvent};
 use rune::{ColorScheme, Image, ImageCache, Player, TextEdit, Tx, Waker};
 use serde_json::Value;
 use std::time::Duration;
@@ -18,10 +18,10 @@ use std::time::Duration;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NavPage {
     Overview,
+    Bookshelf,
     Lrts,
     Ximalaya,
     Qidian,
-    Wallpaper,
     Settings,
 }
 
@@ -35,15 +35,15 @@ pub enum OverviewTab {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsCategory {
     General,
+    Wallpaper,
     Disclaimer,
     About,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LrtsLoginMode {
-    App,
     Wechat,
-    Web,
+    App,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,8 +62,18 @@ pub enum OpenSelect {
     ConvertSpeed,
 }
 
+#[derive(Clone, Debug)]
+pub struct ToastItem {
+    pub id: u64,
+    pub message: String,
+    pub is_error: bool,
+    pub expires_at: f64,
+    pub copied: bool,
+}
+
 pub struct AppIcons {
     pub cache: ImageCache,
+    pub app_icon: Image,
     pub lrts: Image,
     pub ximalaya: Image,
     pub qidian: Image,
@@ -74,6 +84,7 @@ pub struct AppIcons {
 impl AppIcons {
     pub fn load(waker: Waker) -> Self {
         let cache = ImageCache::new(waker);
+        let app_icon = cache.load(include_bytes!("../../assets/app_icon.png").as_slice());
         let lrts = cache.svg(include_bytes!("../../assets/platform-lrts.svg").as_slice(), 24.0, 2.0);
         let ximalaya = cache.svg(include_bytes!("../../assets/platform-ximalaya.svg").as_slice(), 24.0, 2.0);
         let qidian = cache.svg(include_bytes!("../../assets/platform-qidian.svg").as_slice(), 24.0, 2.0);
@@ -81,6 +92,7 @@ impl AppIcons {
         let about = cache.svg(include_bytes!("../../assets/about.svg").as_slice(), 24.0, 2.0);
         Self {
             cache,
+            app_icon,
             lrts,
             ximalaya,
             qidian,
@@ -99,9 +111,20 @@ pub struct AppState {
     // 导航与主题
     pub page: NavPage,
     pub overview_tab: OverviewTab,
+    pub bookshelf_filter: String,
     pub appearance: ColorScheme,
     pub show_disclaimer_modal: bool,
     pub open_select: Option<OpenSelect>,
+
+    // 左下角自动消失且可复制的消息弹窗
+    pub toast: Option<ToastItem>,
+    toast_seq: u64,
+    last_now: f64,
+    last_progress_save: f64,
+    last_lrts_status: String,
+    last_xm_status: String,
+    last_qd_status: String,
+    last_player_err: Option<String>,
 
     // 液态玻璃 & 动态/静态壁纸状态
     pub bg_phase: f64,
@@ -136,7 +159,6 @@ pub struct AppState {
     pub lrts_login_mode: LrtsLoginMode,
     pub lrts_auth_edit: TextEdit,
     pub lrts_wechat_cookie_edit: TextEdit,
-    pub lrts_web_cookie_edit: TextEdit,
 
     // 喜马拉雅状态
     pub xm_url_input: TextEdit,
@@ -183,7 +205,10 @@ pub struct AppState {
 
 impl AppState {
     pub fn new() -> Self {
-        let config = settings::load_config();
+        let mut config = settings::load_config();
+        if config.lrts_mode == "web" {
+            config.lrts_mode = "wechat".into();
+        }
         let appearance = match config.dark_mode {
             1 => ColorScheme::Light,
             2 => ColorScheme::Dark,
@@ -195,9 +220,8 @@ impl AppState {
             serde_json::to_string_pretty(&config.lrts_auth).unwrap_or_default()
         };
         let lrts_login_mode = match config.lrts_mode.as_str() {
-            "wechat" => LrtsLoginMode::Wechat,
-            "web" => LrtsLoginMode::Web,
-            _ => LrtsLoginMode::App,
+            "app" => LrtsLoginMode::App,
+            _ => LrtsLoginMode::Wechat,
         };
         let save_dir = config.save_dir.clone();
         let lrts_cookie = config.lrts_cookie.clone();
@@ -205,17 +229,30 @@ impl AppState {
         let qd_cookie = config.qidian_cookie.clone();
         let show_disclaimer_modal = !config.disclaimer_acked;
 
+        let mut player = AudioPlayer::new();
+        player.set_rate(config.playback_rate);
+
         Self {
             config,
             worker: Worker::new(),
-            player: AudioPlayer::new(),
+            player,
             icons: None,
 
             page: NavPage::Overview,
             overview_tab: OverviewTab::Recent,
+            bookshelf_filter: String::new(),
             appearance,
             show_disclaimer_modal,
             open_select: None,
+
+            toast: None,
+            toast_seq: 0,
+            last_now: 0.0,
+            last_progress_save: 0.0,
+            last_lrts_status: "就绪".into(),
+            last_xm_status: "就绪".into(),
+            last_qd_status: "就绪".into(),
+            last_player_err: None,
 
             bg_phase: 0.0,
             custom_bg_image: None,
@@ -246,7 +283,6 @@ impl AppState {
             lrts_login_mode,
             lrts_auth_edit: TextEdit::new(&lrts_auth_text),
             lrts_wechat_cookie_edit: TextEdit::new(&lrts_cookie),
-            lrts_web_cookie_edit: TextEdit::new(&lrts_cookie),
 
             xm_url_input: TextEdit::new(""),
             xm_quality: 1,
@@ -399,6 +435,213 @@ impl AppState {
         self.worker.save_config_async(self.config.clone());
     }
 
+    pub fn push_toast(&mut self, message: impl Into<String>, now: f64) {
+        let msg = message.into();
+        let trimmed = msg.trim();
+        if trimmed.is_empty() || trimmed == "就绪" {
+            return;
+        }
+        let is_error = trimmed.contains("失败")
+            || trimmed.contains("无效")
+            || trimmed.contains("错误")
+            || trimmed.contains("异常")
+            || trimmed.contains("未找到")
+            || trimmed.contains("尚未");
+        self.toast_seq = self.toast_seq.wrapping_add(1);
+        let duration = if is_error { 7.0 } else { 4.5 };
+        self.toast = Some(ToastItem {
+            id: self.toast_seq,
+            message: trimmed.to_string(),
+            is_error,
+            expires_at: now + duration,
+            copied: false,
+        });
+    }
+
+    pub fn copy_toast(&mut self, tx: &mut Tx) {
+        if let Some(t) = self.toast.as_mut() {
+            tx.copy(t.message.clone());
+            t.copied = true;
+            t.expires_at = self.last_now + 2.5;
+        }
+    }
+
+    pub fn dismiss_toast(&mut self) {
+        self.toast = None;
+    }
+
+    pub fn push_toast_now(&mut self, message: impl Into<String>) {
+        let now = self.last_now;
+        self.push_toast(message, now);
+    }
+
+    pub fn track_key_for(&self, platform: Platform, track_index: usize) -> String {
+        match platform {
+            Platform::Lrts => {
+                if let Some(t) = self.lrts_tracks.get(track_index) {
+                    format!("lrts:{}:{}", self.lrts_album_id, t.section)
+                } else {
+                    format!("lrts:{}:{track_index}", self.lrts_album_id)
+                }
+            }
+            Platform::Ximalaya => {
+                if let Some(t) = self.xm_tracks.get(track_index) {
+                    format!("ximalaya:{}:{}", self.xm_album_id, t.id)
+                } else {
+                    format!("ximalaya:{}:{track_index}", self.xm_album_id)
+                }
+            }
+            Platform::Qidian => {
+                if let Some(ch) = self.qd_chapters.get(track_index) {
+                    format!("qidian:{}:{}", self.qd_current_adid, ch.acid)
+                } else {
+                    format!("qidian:{}:{track_index}", self.qd_current_adid)
+                }
+            }
+        }
+    }
+
+    pub fn save_current_playback_progress(&mut self, force: bool) {
+        if self.player.track_key.is_empty() {
+            return;
+        }
+        let pos = self.player.position_sec;
+        if pos < 1.0 {
+            return;
+        }
+        if !force && (self.last_now - self.last_progress_save).abs() < 5.0 {
+            return;
+        }
+        let prev = self
+            .config
+            .playback_positions
+            .get(&self.player.track_key)
+            .copied()
+            .unwrap_or(-1.0);
+        if !force && (pos - prev).abs() < 2.0 {
+            return;
+        }
+        self.last_progress_save = self.last_now;
+        self.config
+            .playback_positions
+            .insert(self.player.track_key.clone(), pos);
+        if self.config.playback_positions.len() > 300 {
+            if let Some(oldest_key) = self
+                .config
+                .playback_positions
+                .keys()
+                .find(|k| k.as_str() != self.player.track_key.as_str())
+                .cloned()
+            {
+                self.config.playback_positions.remove(&oldest_key);
+            }
+        }
+        self.worker.save_config_async(self.config.clone());
+    }
+
+    // ------------------------------------------------------------------ //
+    // 书架操作
+    // ------------------------------------------------------------------ //
+    pub fn is_in_bookshelf(&self, platform: &str, album_id: &str) -> bool {
+        !album_id.is_empty()
+            && self
+                .config
+                .bookshelf
+                .iter()
+                .any(|b| b.platform == platform && b.album_id == album_id)
+    }
+
+    pub fn toggle_bookshelf(
+        &mut self,
+        platform: &str,
+        album_id: String,
+        title: String,
+        subtitle: String,
+    ) {
+        if album_id.trim().is_empty() {
+            self.push_toast_now("请先打开要收藏的专辑");
+            return;
+        }
+        if let Some(pos) = self
+            .config
+            .bookshelf
+            .iter()
+            .position(|b| b.platform == platform && b.album_id == album_id)
+        {
+            let removed = self.config.bookshelf.remove(pos);
+            self.worker.save_config_async(self.config.clone());
+            self.push_toast_now(format!("已从书架移除：{}", removed.title));
+        } else {
+            let added_at = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
+            let display_title = if title.trim().is_empty() {
+                album_id.clone()
+            } else {
+                title
+            };
+            self.config.bookshelf.insert(
+                0,
+                BookshelfItem {
+                    platform: platform.to_string(),
+                    album_id,
+                    title: display_title.clone(),
+                    subtitle,
+                    added_at,
+                },
+            );
+            self.worker.save_config_async(self.config.clone());
+            self.push_toast_now(format!("已加入书架：{display_title}"));
+        }
+    }
+
+    pub fn remove_from_bookshelf(&mut self, platform: &str, album_id: &str) {
+        if let Some(pos) = self
+            .config
+            .bookshelf
+            .iter()
+            .position(|b| b.platform == platform && b.album_id == album_id)
+        {
+            let removed = self.config.bookshelf.remove(pos);
+            self.worker.save_config_async(self.config.clone());
+            self.push_toast_now(format!("已从书架移除：{}", removed.title));
+        }
+    }
+
+    pub fn open_bookshelf_item(&mut self, idx: usize) {
+        let Some(item) = self.config.bookshelf.get(idx).cloned() else {
+            return;
+        };
+        match item.platform.as_str() {
+            "lrts" => {
+                self.page = NavPage::Lrts;
+                self.lrts_tracks.clear();
+                self.lrts_current_track = None;
+                self.lrts_album_id = item.album_id.clone();
+                self.lrts_album_title = item.title.clone();
+                self.lrts_loading_album = true;
+                self.lrts_status = format!("正在加载书架专辑：{}...", item.title);
+                self.worker
+                    .load_album_lrts(self.config.clone(), item.album_id, LrtsLoadMode::Cached);
+            }
+            "ximalaya" => {
+                self.page = NavPage::Ximalaya;
+                self.xm_url_input = TextEdit::new(&item.album_id);
+                self.xm_do_parse(false);
+            }
+            "qidian" => {
+                self.page = NavPage::Qidian;
+                self.qd_current_adid = item.album_id.clone();
+                self.qd_current_title = item.title.clone();
+                self.qd_chapters.clear();
+                self.qd_current_chapter = None;
+                self.qd_loading_book = true;
+                self.qd_status = format!("正在加载书架书籍：{}...", item.title);
+                self.worker
+                    .load_book_qidian(self.config.clone(), item.album_id);
+            }
+            _ => {}
+        }
+    }
+
     // ------------------------------------------------------------------ //
     // 懒人听书操作
     // ------------------------------------------------------------------ //
@@ -417,21 +660,41 @@ impl AppState {
         let Some(item) = self.lrts_results.get(idx) else { return };
         self.lrts_selected_result = Some(idx);
         let book_id = item.book_id.clone();
+        self.lrts_album_id = book_id.clone();
+        self.lrts_album_title = item.title.clone();
         self.lrts_tracks.clear();
         self.lrts_current_track = None;
         self.lrts_loading_album = true;
         self.lrts_status = "正在加载曲目...".into();
-        self.worker.load_album_lrts(self.config.clone(), book_id, false);
+        self.worker.load_album_lrts(self.config.clone(), book_id, LrtsLoadMode::Cached);
     }
 
-    pub fn lrts_load_all(&mut self) {
+    pub fn lrts_update_episodes(&mut self) {
         if self.lrts_album_id.is_empty() {
             self.lrts_status = "请先搜索并选择专辑".into();
             return;
         }
         self.lrts_loading_album = true;
-        self.lrts_status = "正在加载全部曲目...".into();
-        self.worker.load_album_lrts(self.config.clone(), self.lrts_album_id.clone(), true);
+        self.lrts_status = "正在基于缓存更新集数...".into();
+        self.worker.load_album_lrts(
+            self.config.clone(),
+            self.lrts_album_id.clone(),
+            LrtsLoadMode::UpdateEpisodes,
+        );
+    }
+
+    pub fn lrts_refetch_all(&mut self) {
+        if self.lrts_album_id.is_empty() {
+            self.lrts_status = "请先搜索并选择专辑".into();
+            return;
+        }
+        self.lrts_loading_album = true;
+        self.lrts_status = "正在全量重新获取全部集数...".into();
+        self.worker.load_album_lrts(
+            self.config.clone(),
+            self.lrts_album_id.clone(),
+            LrtsLoadMode::RefetchAll,
+        );
     }
 
     pub fn lrts_total_pages(&self) -> usize {
@@ -607,25 +870,17 @@ impl AppState {
                     Err(e) => self.lrts_status = format!("认证 JSON 解析失败：{e}"),
                 }
             }
-            LrtsLoginMode::Wechat | LrtsLoginMode::Web => {
-                let raw = if self.lrts_login_mode == LrtsLoginMode::Wechat {
-                    self.lrts_wechat_cookie_edit.text.trim()
-                } else {
-                    self.lrts_web_cookie_edit.text.trim()
-                };
+            LrtsLoginMode::Wechat => {
+                let raw = self.lrts_wechat_cookie_edit.text.trim();
                 if raw.is_empty() {
-                    self.lrts_status = "请输入对应模式的 Cookie".into();
+                    self.lrts_status = "请输入微信小程序 Cookie".into();
                     return;
                 }
                 let normalized = normalize_cookie(raw);
                 self.config.lrts_cookie = normalized;
-                self.config.lrts_mode = if self.lrts_login_mode == LrtsLoginMode::Wechat {
-                    "wechat".into()
-                } else {
-                    "web".into()
-                };
+                self.config.lrts_mode = "wechat".into();
                 self.worker.save_config_async(self.config.clone());
-                self.lrts_status = "Cookie 已应用并保存，可点击检测登录状态".into();
+                self.lrts_status = "微信小程序 Cookie 已应用并保存".into();
                 self.lrts_login_open = false;
             }
         }
@@ -747,19 +1002,9 @@ impl AppState {
         let normalized = normalize_cookie(raw);
         self.config.qidian_cookie = normalized;
         self.worker.save_config_async(self.config.clone());
-        self.qd_login_status = "起点 Cookie 已应用并保存，可点击检测登录状态".into();
+        self.qd_login_status = "起点 Cookie 已应用并保存".into();
         self.qd_status = self.qd_login_status.clone();
         self.qd_login_open = false;
-    }
-
-    pub fn qd_check_login(&mut self) {
-        if self.config.qidian_cookie.trim().is_empty() {
-            self.qd_login_status = "起点登录检测失败：尚未应用起点 Cookie".into();
-        } else {
-            let n = parse_cookie_parts(&self.config.qidian_cookie).len();
-            self.qd_login_status = format!("已配置起点 Cookie（{n} 项）；账号及章节权限以实际播放结果为准");
-        }
-        self.qd_status = self.qd_login_status.clone();
     }
 
     // ------------------------------------------------------------------ //
@@ -788,7 +1033,16 @@ impl AppState {
     // 后台事件轮询（在 Rune poll 中调用）
     // ------------------------------------------------------------------ //
     pub fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
+        self.last_now = now;
         let mut changed = self.player.poll(tx);
+
+        if let Some(ended_key) = self.player.ended_track_key.take() {
+            if self.config.playback_positions.remove(&ended_key).is_some() {
+                self.worker.save_config_async(self.config.clone());
+            }
+        } else if self.player.is_playing {
+            self.save_current_playback_progress(false);
+        }
 
         // 动态壁纸与音频律动条平滑驱动（仅在动态壁纸或播放音频时以 30fps 更新，静止时零开销）
         let needs_anim = self.player.is_playing
@@ -823,16 +1077,23 @@ impl AppState {
                 WorkerEvent::LrtsAlbumLoaded(res) => {
                     self.lrts_loading_album = false;
                     match res {
-                        Ok((album, cached)) => {
-                            self.lrts_album_id = album.album_id;
-                            self.lrts_album_title = album.album_title;
+                        Ok((album, tag)) => {
+                            self.lrts_album_id = album.album_id.clone();
+                            if !album.album_title.trim().is_empty() {
+                                self.lrts_album_title = album.album_title;
+                            } else if let Some(found) = self
+                                .lrts_results
+                                .iter()
+                                .find(|r| r.book_id == album.album_id)
+                            {
+                                self.lrts_album_title = found.title.clone();
+                            }
                             let count = album.tracks.len();
                             self.lrts_tracks = album.tracks;
-                            self.lrts_page = 1;
+                            self.lrts_page = self.lrts_page.min(self.lrts_total_pages()).max(1);
                             self.lrts_status = format!(
-                                "分析完成：{} 共 {count} 集{}",
-                                self.lrts_album_title,
-                                if cached { "（缓存）" } else { "" }
+                                "加载完成：{} 共 {count} 集{tag}",
+                                self.lrts_album_title
                             );
                         }
                         Err(e) => self.lrts_status = format!("加载专辑失败：{e}"),
@@ -844,9 +1105,6 @@ impl AppState {
                     }
                 }
                 WorkerEvent::LrtsDownloadFinished(msg) => {
-                    self.lrts_status = msg;
-                }
-                WorkerEvent::LrtsLoginStatus(msg) => {
                     self.lrts_status = msg;
                 }
                 WorkerEvent::XimalayaAlbumLoaded(res) => {
@@ -917,7 +1175,28 @@ impl AppState {
                     result,
                 } => match result {
                     Ok(url) => {
-                        self.player.play_url(platform, track_index, title.clone(), url, quality);
+                        self.save_current_playback_progress(true);
+                        let track_key = self.track_key_for(platform, track_index);
+                        let resume_sec = self
+                            .config
+                            .playback_positions
+                            .get(&track_key)
+                            .copied()
+                            .unwrap_or(0.0);
+                        self.player.play_url(
+                            platform,
+                            track_index,
+                            track_key,
+                            title.clone(),
+                            url,
+                            quality,
+                            resume_sec,
+                        );
+                        let resume_note = if resume_sec > 2.0 {
+                            format!(" · 续播 {}", crate::player::format_seconds(resume_sec))
+                        } else {
+                            String::new()
+                        };
                         let q_name = match quality {
                             2 => "高清",
                             3 => "极致",
@@ -925,13 +1204,14 @@ impl AppState {
                         };
                         match platform {
                             Platform::Lrts => {
-                                self.lrts_status = format!("正在播放：{title}（{q_name}音质）");
+                                self.lrts_status =
+                                    format!("正在播放：{title}（{q_name}音质{resume_note}）");
                             }
                             Platform::Ximalaya => {
-                                self.xm_status = format!("正在播放：{title}");
+                                self.xm_status = format!("正在播放：{title}{resume_note}");
                             }
                             Platform::Qidian => {
-                                self.qd_status = format!("正在播放：{title}");
+                                self.qd_status = format!("正在播放：{title}{resume_note}");
                             }
                         }
                     }
@@ -974,6 +1254,44 @@ impl AppState {
                 }
             }
         }
+
+        // 监听各页面状态与播放错误变化，弹出左下角可复制自动消失弹窗
+        if self.player.error_message != self.last_player_err {
+            self.last_player_err = self.player.error_message.clone();
+            if let Some(err) = self.last_player_err.clone() {
+                self.push_toast(format!("播放失败：{err}"), now);
+                changed = true;
+            }
+        }
+        if self.lrts_status != self.last_lrts_status {
+            let msg = self.lrts_status.clone();
+            self.last_lrts_status = msg.clone();
+            self.push_toast(msg, now);
+            changed = true;
+        }
+        if self.xm_status != self.last_xm_status {
+            let msg = self.xm_status.clone();
+            self.last_xm_status = msg.clone();
+            self.push_toast(msg, now);
+            changed = true;
+        }
+        if self.qd_status != self.last_qd_status {
+            let msg = self.qd_status.clone();
+            self.last_qd_status = msg.clone();
+            self.push_toast(msg, now);
+            changed = true;
+        }
+
+        if let Some(t) = &self.toast {
+            if now >= t.expires_at {
+                self.toast = None;
+                changed = true;
+            } else {
+                let remain_ms = ((t.expires_at - now) * 1000.0).clamp(50.0, 400.0) as u64;
+                tx.wake_after(Duration::from_millis(remain_ms));
+            }
+        }
+
         changed
     }
 }

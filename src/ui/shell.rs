@@ -7,8 +7,7 @@
 use crate::ui::glass::{GlassTheme, glass_squircle};
 use crate::ui::state::{AppState, NavPage};
 use crate::ui::{
-    DISCLAIMER_SHORT, lrts, overview, qidian, settings, svg_icon, wallpaper, wallpaper_page,
-    ximalaya,
+    DISCLAIMER_SHORT, bookshelf, lrts, overview, qidian, settings, svg_icon, wallpaper, ximalaya,
 };
 use rune::tok::motion;
 use rune::{
@@ -37,21 +36,29 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let mut layer = Vec::new();
     let icons = s.icons.as_ref();
 
-    // 1. 左侧品牌徽标
+    // 1. 左侧品牌徽标（使用与安装程序一致的应用图标）
+    let brand_icon = if let Some(icon) = icons.map(|i| &i.app_icon) {
+        el().size(30.0, 30.0)
+            .radius(8.0)
+            .shadow(3.0, 10.0, g.shadow_card)
+            .motion(motion::SNAPPY)
+            .pixels(icon.pixels())
+    } else {
+        el().size(30.0, 30.0)
+            .radius(8.0)
+            .center()
+            .fill(g.accent)
+            .border_gradient(1.0, Color::WHITE.alpha(0.45), g.accent.alpha(0.25))
+            .shadow(3.0, 12.0, g.shadow_glow)
+            .motion(motion::SNAPPY)
+            .child(text("♪").font(TextStyle::new(15.0, 700.0)).color(Color::WHITE))
+    };
+
     let brand = row()
         .key("brand")
         .center_y()
         .gap(10.0)
-        .child(
-            el().size(30.0, 30.0)
-                .radius(10.0)
-                .center()
-                .fill(g.accent)
-                .border_gradient(1.0, Color::WHITE.alpha(0.45), g.accent.alpha(0.25))
-                .shadow(3.0, 12.0, g.shadow_glow)
-                .motion(motion::SNAPPY)
-                .child(text("♪").font(TextStyle::new(15.0, 700.0)).color(Color::WHITE)),
-        )
+        .child(brand_icon)
         .child(
             text("有声书下载器")
                 .font(TextStyle::new(14.5, 600.0))
@@ -61,10 +68,10 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     // 2. 中央悬浮液态玻璃导航条（带物理弹簧滑行选中胶囊）
     let active_idx = match s.page {
         NavPage::Overview => 0,
-        NavPage::Lrts => 1,
-        NavPage::Ximalaya => 2,
-        NavPage::Qidian => 3,
-        NavPage::Wallpaper => 4,
+        NavPage::Bookshelf => 1,
+        NavPage::Lrts => 2,
+        NavPage::Ximalaya => 3,
+        NavPage::Qidian => 4,
         NavPage::Settings => 5,
     };
 
@@ -82,6 +89,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let nav_items = row()
         .center_y()
         .child(nav_seg(s, &g, &k, NavPage::Overview, "概览", None, "✦", "nav-overview"))
+        .child(nav_seg(s, &g, &k, NavPage::Bookshelf, "书架", None, "★", "nav-bookshelf"))
         .child(nav_seg(
             s,
             &g,
@@ -112,7 +120,6 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             "起",
             "nav-qidian",
         ))
-        .child(nav_seg(s, &g, &k, NavPage::Wallpaper, "壁纸", None, "◐", "nav-wallpaper"))
         .child(nav_seg(
             s,
             &g,
@@ -169,23 +176,36 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let win_controls = row()
         .key("win-controls")
         .center_y()
-        .gap(4.0)
-        .pl(8.0)
-        .border_sides([0.0, 0.0, 0.0, 1.0], g.rim_subtle)
-        .child(win_btn(&g, "win-minimize", "─", "最小化", false, |_, tx| {
-            tx.minimize();
-        }))
+        .padding(3.0)
+        .gap(2.0)
+        .radius(15.0)
+        .backdrop_blur(g.blur)
+        .fill(g.surface_card)
+        .border_gradient(1.0, g.rim_top, g.rim_bottom)
+        .child(win_btn(
+            &g,
+            "win-minimize",
+            win_icon_minimize(&g),
+            "最小化",
+            false,
+            |_, tx| tx.minimize(),
+        ))
         .child(win_btn(
             &g,
             "win-maximize",
-            if maximized { "❐" } else { "□" },
+            win_icon_maximize(&g, maximized),
             if maximized { "还原" } else { "最大化" },
             false,
             |_, tx| tx.toggle_maximized(),
         ))
-        .child(win_btn(&g, "win-close", "✕", "关闭窗口", true, |_, tx| {
-            tx.close_window();
-        }));
+        .child(win_btn(
+            &g,
+            "win-close",
+            win_icon_close(&g),
+            "关闭窗口",
+            true,
+            |_, tx| tx.close_window(),
+        ));
 
     let titlebar = row()
         .key("frameless-titlebar")
@@ -202,10 +222,10 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     // 4. 当前页面内容（带 macOS 模糊缩放切换动效）
     let page_el = match s.page {
         NavPage::Overview => overview::view(s, &k, &g),
+        NavPage::Bookshelf => bookshelf::view(s, &k, &g),
         NavPage::Lrts => lrts::view(s, &k, &g, &mut layer),
         NavPage::Ximalaya => ximalaya::view(s, &k, &g, &mut layer),
         NavPage::Qidian => qidian::view(s, &k, &g, &mut layer),
-        NavPage::Wallpaper => wallpaper_page::view(s, &k, &g),
         NavPage::Settings => settings::view(s, &k, &g, &mut layer),
     }
     .transition(Transition::blur_replace());
@@ -255,6 +275,83 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             .build(&k, &mut layer);
     }
 
+    // 5.5 左下角自动消失且可复制的液态玻璃消息弹窗
+    if let Some(toast) = &s.toast {
+        let dot_color = if toast.is_error { g.danger } else { g.accent };
+        let bg = if dark {
+            Color { r: 0.11, g: 0.12, b: 0.15, a: 0.86 }
+        } else {
+            Color { r: 1.0, g: 1.0, b: 1.0, a: 0.88 }
+        };
+        let border_top = if toast.is_error {
+            g.danger.alpha(0.65)
+        } else {
+            g.rim_top
+        };
+        let copy_label = if toast.copied { "✓ 已复制" } else { "复制" };
+        let toast_el = row()
+            .key(format!("toast-{}", toast.id))
+            .pin(Some(20.0), None, None, Some(72.0))
+            .w(460.0)
+            .px(14.0)
+            .py(10.0)
+            .gap(10.0)
+            .center_y()
+            .radius(14.0)
+            .backdrop_blur(g.blur)
+            .fill(bg)
+            .border_gradient(1.0, border_top, g.rim_bottom)
+            .shadow(8.0, 24.0, g.shadow_card)
+            .transition(Transition::slide())
+            .child(el().size(8.0, 8.0).radius(4.0).fill(dot_color))
+            .child(
+                text(&toast.message)
+                    .font(TextStyle::new(12.5, 500.0))
+                    .color(g.text_primary)
+                    .selectable(true)
+                    .wrap()
+                    .grow(1.0)
+                    .min_w(0.0),
+            )
+            .child(
+                row()
+                    .key("toast-copy")
+                    .role("button")
+                    .label("复制消息内容")
+                    .h(26.0)
+                    .px(10.0)
+                    .center()
+                    .radius(13.0)
+                    .fill(if toast.copied { g.accent } else { g.surface_row })
+                    .hover(if toast.copied { g.accent } else { g.surface_row_hover })
+                    .border(1.0, g.rim_subtle)
+                    .cursor(Cursor::Pointer)
+                    .motion(motion::SNAPPY)
+                    .on_press_tx(|s: &mut AppState, tx: &mut Tx| s.copy_toast(tx))
+                    .child(
+                        text(copy_label)
+                            .font(TextStyle::new(11.5, 600.0))
+                            .color(if toast.copied { Color::WHITE } else { g.text_primary }),
+                    ),
+            )
+            .child(
+                row()
+                    .key("toast-close")
+                    .role("button")
+                    .label("关闭提示")
+                    .size(24.0, 24.0)
+                    .center()
+                    .radius(12.0)
+                    .fill(Color::TRANSPARENT)
+                    .hover(g.surface_row_hover)
+                    .cursor(Cursor::Pointer)
+                    .motion(motion::SNAPPY)
+                    .on_press(|s: &mut AppState| s.dismiss_toast())
+                    .child(text("✕").font(TextStyle::new(11.0, 500.0)).color(g.text_muted)),
+            );
+        layer.push(toast_el);
+    }
+
     // 6. 组合：底层全屏动态/静态壁纸 + 顶层无边框液态玻璃内容壳
     let foreground = col()
         .key("glass-shell")
@@ -284,21 +381,57 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     rune_kit::root(root_canvas, layer)
 }
 
+fn win_icon_minimize(g: &GlassTheme) -> El {
+    el().size(11.0, 1.5)
+        .radius(0.75)
+        .fill(g.text_primary.alpha(0.88))
+}
+
+fn win_icon_maximize(g: &GlassTheme, maximized: bool) -> El {
+    let stroke = g.text_primary.alpha(0.88);
+    if maximized {
+        el().size(12.0, 12.0)
+            .child(
+                el().size(8.5, 8.5)
+                    .pin(None, Some(0.0), Some(0.0), None)
+                    .radius(2.2)
+                    .border(1.3, stroke.alpha(0.72)),
+            )
+            .child(
+                el().size(8.5, 8.5)
+                    .pin(Some(0.0), None, None, Some(0.0))
+                    .radius(2.2)
+                    .fill(g.surface_card)
+                    .border(1.35, stroke),
+            )
+    } else {
+        el().size(10.0, 10.0)
+            .radius(2.5)
+            .border(1.4, stroke)
+    }
+}
+
+fn win_icon_close(g: &GlassTheme) -> El {
+    text("×")
+        .font(TextStyle::new(17.0, 400.0))
+        .color(g.text_primary.alpha(0.90))
+}
+
 fn win_btn(
     g: &GlassTheme,
     key: &'static str,
-    glyph: &'static str,
+    icon_el: El,
     label: &'static str,
     danger: bool,
     on_press: fn(&mut AppState, &mut Tx),
 ) -> El {
     let hover_bg = if danger {
-        Color { r: 0.91, g: 0.07, b: 0.14, a: 0.90 }
+        Color { r: 0.91, g: 0.14, b: 0.20, a: 0.92 }
     } else {
         g.surface_row_hover
     };
     let press_bg = if danger {
-        Color { r: 0.78, g: 0.05, b: 0.11, a: 0.95 }
+        Color { r: 0.78, g: 0.09, b: 0.14, a: 0.96 }
     } else {
         g.accent.alpha(0.25)
     };
@@ -306,20 +439,16 @@ fn win_btn(
         .key(key)
         .role("button")
         .label(label)
-        .size(34.0, 30.0)
+        .size(32.0, 26.0)
         .center()
-        .radius(9.0)
+        .radius(12.0)
         .fill(Color::TRANSPARENT)
         .hover(hover_bg)
         .press(press_bg)
         .cursor(Cursor::Pointer)
         .motion(motion::SNAPPY)
         .on_press_tx(on_press)
-        .child(
-            text(glyph)
-                .font(TextStyle::new(12.5, 500.0))
-                .color(g.text_primary),
-        )
+        .child(icon_el)
 }
 
 #[allow(clippy::too_many_arguments)]

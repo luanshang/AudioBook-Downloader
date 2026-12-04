@@ -1,12 +1,12 @@
 [package]
 name = "audiobook-downloader"
-version = "0.2.0"
+version = "0.0.2"
 edition = "2024"
 description = "多平台有声书检索、试听与下载工具（Rust + Rune）"
 
 [dependencies]
-rune = { path = "../../第三方库/Rust/rune/crates/rune", features = ["native-file-dialog"] }
-rune-kit = { path = "../../第三方库/Rust/rune/crates/rune-kit" }
+rune = { path = "third_party/rune/crates/rune", features = ["native-file-dialog"] }
+rune-kit = { path = "third_party/rune/crates/rune-kit" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "gzip", "deflate", "native-tls"] }
@@ -17,15 +17,15 @@ chrono = "0.4"
 dirs = "6"
 
 [patch.crates-io]
-wgpu-hal = { path = "../../第三方库/Rust/rune/vendor/wgpu-hal" }
-naga = { path = "../../第三方库/Rust/rune/vendor/naga" }
-winit = { path = "../../第三方库/Rust/rune/vendor/winit" }
-sctk-adwaita = { path = "../../第三方库/Rust/rune/vendor/sctk-adwaita" }
-parley_engine = { path = "../../第三方库/Rust/rune/vendor/parley_engine" }
-accesskit_windows = { path = "../../第三方库/Rust/rune/vendor/accesskit_windows" }
-accesskit_atspi_common = { path = "../../第三方库/Rust/rune/vendor/accesskit_atspi_common" }
-accesskit_unix = { path = "../../第三方库/Rust/rune/vendor/accesskit_unix" }
-accesskit_macos = { path = "../../第三方库/Rust/rune/vendor/accesskit_macos" }
+wgpu-hal = { path = "third_party/rune/vendor/wgpu-hal" }
+naga = { path = "third_party/rune/vendor/naga" }
+winit = { path = "third_party/rune/vendor/winit" }
+sctk-adwaita = { path = "third_party/rune/vendor/sctk-adwaita" }
+parley_engine = { path = "third_party/rune/vendor/parley_engine" }
+accesskit_windows = { path = "third_party/rune/vendor/accesskit_windows" }
+accesskit_atspi_common = { path = "third_party/rune/vendor/accesskit_atspi_common" }
+accesskit_unix = { path = "third_party/rune/vendor/accesskit_unix" }
+accesskit_macos = { path = "third_party/rune/vendor/accesskit_macos" }
 
 [profile.dev]
 debug = "line-tables-only"

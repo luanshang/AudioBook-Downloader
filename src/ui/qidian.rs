@@ -65,7 +65,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                         .h(32.0)
                         .px(16.0)
                         .on_press(|s: &mut AppState| s.qd_do_search(false))
-                        .child(text("搜索").font(TextStyle::new(12.5, 600.0)).color(Color::WHITE)),
+                        .child(text("搜索（缓存）").font(TextStyle::new(12.5, 600.0)).color(Color::WHITE)),
                 )
                 .child(
                     glass_pill(g, false)
@@ -73,7 +73,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                         .h(32.0)
                         .px(14.0)
                         .on_press(|s: &mut AppState| s.qd_do_search(true))
-                        .child(text("刷新").font(TextStyle::new(12.5, 500.0)).color(g.text_primary)),
+                        .child(text("重新搜索").font(TextStyle::new(12.5, 500.0)).color(g.text_primary)),
                 ),
         );
 
@@ -224,6 +224,26 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                     el()
                 } else {
                     glass_badge(g, &format!("共 {} 章", s.qd_chapters.len()), Some(g.accent))
+                })
+                .child(if s.qd_current_adid.is_empty() {
+                    el()
+                } else {
+                    let in_shelf = s.is_in_bookshelf("qidian", &s.qd_current_adid);
+                    glass_pill(g, in_shelf)
+                        .key("qd-toggle-bookshelf")
+                        .h(26.0)
+                        .px(11.0)
+                        .on_press(|s: &mut AppState| {
+                            let id = s.qd_current_adid.clone();
+                            let title = s.qd_current_title.clone();
+                            let sub = format!("共 {} 章", s.qd_chapters.len());
+                            s.toggle_bookshelf("qidian", id, title, sub);
+                        })
+                        .child(
+                            text(if in_shelf { "★ 已在书架" } else { "+ 加入书架" })
+                                .font(TextStyle::new(11.5, 600.0))
+                                .color(if in_shelf { Color::WHITE } else { g.text_primary }),
+                        )
                 }),
         )
         .child(scrollable_box("qd-chapters-scroll", k, ch_col));
@@ -300,22 +320,14 @@ fn build_login_dialog(s: &AppState, k: &Kit, layer: &mut Vec<El>) {
                     .w_full(),
             )
             .child(
-                row()
-                    .gap(8.0)
-                    .child(
-                        Button::new("打开起点扫码登录")
-                            .variant(ButtonVariant::Neutral)
-                            .on_press_tx(|_: &mut AppState, tx: &mut Tx| {
-                                let _ = tx.open_url("https://my.qidian.com/?ticket=");
-                            })
-                            .build(k),
-                    )
-                    .child(
-                        Button::new("检测登录状态")
-                            .variant(ButtonVariant::Outline)
-                            .on_press(|s: &mut AppState| s.qd_check_login())
-                            .build(k),
-                    ),
+                row().gap(8.0).child(
+                    Button::new("打开起点扫码登录")
+                        .variant(ButtonVariant::Neutral)
+                        .on_press_tx(|_: &mut AppState, tx: &mut Tx| {
+                            let _ = tx.open_url("https://my.qidian.com/?ticket=");
+                        })
+                        .build(k),
+                ),
             )
             .child(
                 text(&s.qd_login_status)
@@ -326,6 +338,7 @@ fn build_login_dialog(s: &AppState, k: &Kit, layer: &mut Vec<El>) {
             ),
         QidianLoginMode::Cookie => col()
             .grow(1.0)
+            .min_w(0.0)
             .gap(10.0)
             .child(
                 text("粘贴浏览器或抓包中起点域名的 Cookie（仅用于起点，不影响懒人听书）：")
@@ -339,10 +352,13 @@ fn build_login_dialog(s: &AppState, k: &Kit, layer: &mut Vec<El>) {
                     .label("起点 Cookie")
                     .placeholder("粘贴起点 Cookie")
                     .width(None)
+                    .rows(7)
+                    .max_height(160.0)
+                    .wrap_anywhere()
+                    .scroll_bar(true)
                     .on_edit(|s: &mut AppState| &mut s.qd_cookie_edit)
                     .build(k)
-                    .w_full()
-                    .h(160.0),
+                    .w_full(),
             ),
     };
 

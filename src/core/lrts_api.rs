@@ -12,7 +12,8 @@ pub const WEB_BASE: &str = "https://m.lrts.me";
 pub const APP_BASE: &str = "https://shapi.mting.info/yyting";
 
 const WEB_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
-const WECHAT_UA: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 MicroMessenger/8.0.53(0x1800352f) NetType/4G Language/zh_CN";
+const WECHAT_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36 MicroMessenger/7.0.20.1781(0x6700143B) NetType/WIFI MiniProgramEnv/Windows WindowsWechat/WMPF WindowsWechat(0x63090a13) UnifiedPCWindowsWechat(0xf2542035) XWEB/26513";
+const WECHAT_REFERER: &str = "https://servicewechat.com/wx9be17d381fb2ba8a/92/page-frame.html";
 const APP_UA: &str = "Android15/yyting/vivo/V2284A/ch_vivo/8823/Android";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -87,17 +88,26 @@ impl LrtsClient {
     fn web_headers(&self) -> HeaderMap {
         let mut h = HeaderMap::new();
         if self.mode == "wechat" {
-            h.insert("Accept", HeaderValue::from_static("application/json"));
+            h.insert("Accept", HeaderValue::from_static("*/*"));
+            h.insert("Content-Type", HeaderValue::from_static("application/x-www-form-urlencoded"));
             h.insert("X-Custom-Info", HeaderValue::from_static("weapp"));
+            h.insert("xweb_xhr", HeaderValue::from_static("1"));
             h.insert(USER_AGENT, HeaderValue::from_static(WECHAT_UA));
+            h.insert(REFERER, HeaderValue::from_static(WECHAT_REFERER));
         } else {
             h.insert("Accept", HeaderValue::from_static("application/json, text/plain, */*"));
             h.insert("Accept-Language", HeaderValue::from_static("zh-CN,zh;q=0.9,en;q=0.8"));
             h.insert(USER_AGENT, HeaderValue::from_static(WEB_UA));
             h.insert(REFERER, HeaderValue::from_static("https://m.lrts.me/"));
         }
-        if !self.cookie.trim().is_empty() {
-            if let Ok(val) = HeaderValue::from_str(self.cookie.trim()) {
+        let clean_cookie: String = self
+            .cookie
+            .trim()
+            .chars()
+            .filter(|&c| c.is_ascii() && !c.is_ascii_control())
+            .collect();
+        if !clean_cookie.is_empty() {
+            if let Ok(val) = HeaderValue::from_str(&clean_cookie) {
                 h.insert(COOKIE, val);
             }
         }
@@ -183,9 +193,15 @@ impl LrtsClient {
 
     fn app_headers(&self) -> HeaderMap {
         let mut h = HeaderMap::new();
-        h.insert(USER_AGENT, HeaderValue::from_static(APP_UA));
+        let ua = self.auth_str("User-Agent", APP_UA);
+        if let Ok(val) = HeaderValue::from_str(&ua) {
+            h.insert(USER_AGENT, val);
+        }
         h.insert(REFERER, HeaderValue::from_static("yytingting.com"));
-        h.insert("ClientVersion", HeaderValue::from_static("8.8.23"));
+        let client_ver = self.auth_str("ClientVersion", "8.8.29");
+        if let Ok(val) = HeaderValue::from_str(&client_ver) {
+            h.insert("ClientVersion", val);
+        }
 
         let ts_default = Self::now_ms();
         let ts = self.auth_str("ts", &ts_default);
@@ -297,6 +313,15 @@ impl LrtsClient {
                 ("keyWord", keyword.to_string()),
             ],
         )?;
+        let status = data.get("status").and_then(Value::as_i64).unwrap_or(0);
+        let msg = val_str(data.get("msg"));
+        if status == 485 || (status != 0 && status != 200 && !msg.is_empty()) {
+            return Err(if msg.is_empty() {
+                format!("搜索失败（status={status}，请先在「用户登录」中配置微信小程序 Cookie）")
+            } else {
+                format!("{msg}（status={status}，请先在「用户登录」中配置微信小程序 Cookie）")
+            });
+        }
         let d = data.get("data").unwrap_or(&Value::Null);
         let mut items = Vec::new();
         if let Some(books) = d.get("bookResult").and_then(|b| b.get("list")).and_then(Value::as_array) {
@@ -339,6 +364,16 @@ impl LrtsClient {
     }
 
     pub fn load_album(&self, book_id: &str, load_all: bool) -> Result<LrtsAlbumResult, String> {
+        self.load_album_from_page(book_id, 1, load_all)
+    }
+
+    /// 从指定页码开始拉取专辑目录（每页 60 集），用于「更新集数」增量拉取或「重新获取」全量拉取。
+    pub fn load_album_from_page(
+        &self,
+        book_id: &str,
+        start_page: usize,
+        load_all: bool,
+    ) -> Result<LrtsAlbumResult, String> {
         let detail = self.album_detail(book_id).unwrap_or(Value::Null);
         let album_title = detail
             .pointer("/data/bookDetail/name")
@@ -348,14 +383,18 @@ impl LrtsClient {
 
         let mut raw_tracks = Vec::new();
         let mut total_sections;
-        let mut page = 1usize;
+        let mut page = start_page.max(1);
+        let base_offset = (page - 1) * 60;
         loop {
             let menu = self.album_menu(book_id, page, 60)?;
             total_sections = menu.get("sections").and_then(Value::as_u64).unwrap_or(0) as usize;
             let list = menu.get("list").and_then(Value::as_array).cloned().unwrap_or_default();
             let count = list.len();
             raw_tracks.extend(list);
-            if !load_all || count < 60 || (total_sections > 0 && raw_tracks.len() >= total_sections) {
+            if !load_all
+                || count < 60
+                || (total_sections > 0 && base_offset + raw_tracks.len() >= total_sections)
+            {
                 break;
             }
             page += 1;
@@ -370,7 +409,10 @@ impl LrtsClient {
                 let tme_id = val_id(t.get("tmeId"));
                 let res_id = if !id.is_empty() { id.clone() } else { section_id };
                 let track_id = if !tme_id.is_empty() { tme_id } else { res_id.clone() };
-                let section = t.get("section").and_then(Value::as_i64).unwrap_or((idx + 1) as i64);
+                let section = t
+                    .get("section")
+                    .and_then(Value::as_i64)
+                    .unwrap_or((base_offset + idx + 1) as i64);
                 let title = val_str(t.get("name"));
                 let duration_sec = t.get("length").and_then(Value::as_u64).unwrap_or(0);
                 let size = t.get("size").and_then(Value::as_u64).unwrap_or(0);
@@ -429,7 +471,7 @@ impl LrtsClient {
             ],
         )?;
         let status = data.get("status").and_then(Value::as_i64).unwrap_or(-1);
-        if status == 200 {
+        if status == 0 || status == 200 {
             if let Some(path) = data.pointer("/data/path").and_then(Value::as_str) {
                 if !path.is_empty() {
                     return Ok(path.to_string());
@@ -440,8 +482,55 @@ impl LrtsClient {
         if msg.is_empty() {
             msg = "获取播放地址失败".into();
         }
-        if (status == 1 || status == 5) && msg == "参数错误" {
-            msg = "Web 登录会话无效或已过期，请重新登录并应用 Cookie".into();
+        if (status == 1 || status == 5 || status == 485) && (msg == "参数错误" || msg.contains("登录")) {
+            msg = "登录会话无效或已过期，请重新登录并应用 Cookie".into();
+        }
+        Err(msg)
+    }
+
+    /// 微信小程序专用：与实机抓包一致的 `/ajax/getListenPath` 参数（支持完整专辑章节与批量下载）
+    pub fn weapp_get_listen_path(
+        &self,
+        entity_id: &str,
+        res_id: &str,
+        section: i64,
+        track_id: &str,
+        quality: i32,
+    ) -> Result<String, String> {
+        let q = quality.clamp(1, 3);
+        let mut params = vec![
+            ("entityId", entity_id.to_string()),
+            ("entityType", "1".into()),
+            ("section", section.to_string()),
+            ("opType", "0".into()),
+            ("quality", q.to_string()),
+        ];
+        if !res_id.is_empty() {
+            params.push(("resId", res_id.to_string()));
+        }
+        if !track_id.is_empty() {
+            params.push(("trackId", track_id.to_string()));
+        }
+        logger::info(
+            "lrts_api",
+            &format!("获取小程序播放地址：entityId={entity_id} section={section} trackId={track_id} quality={q}"),
+        );
+        let data = self.web_get("/ajax/getListenPath", &params)?;
+        let status = data.get("status").and_then(Value::as_i64).unwrap_or(-1);
+        let api_status = data.get("apiStatus").and_then(Value::as_i64).unwrap_or(status);
+        if status == 0 || status == 200 || api_status == 0 {
+            if let Some(path) = data.pointer("/data/path").and_then(Value::as_str) {
+                if !path.is_empty() {
+                    return Ok(path.to_string());
+                }
+            }
+        }
+        let mut msg = val_str(data.get("msg"));
+        if msg.is_empty() {
+            msg = format!("获取小程序音频地址失败（status={status}）");
+        }
+        if status == 485 || api_status == 485 {
+            msg = format!("{msg}（请在微信中登录懒人听书小程序并复制最新 Cookie）");
         }
         Err(msg)
     }
@@ -551,38 +640,6 @@ impl LrtsClient {
             .iter()
             .filter_map(|s| resolved.get(&s.section).cloned())
             .collect())
-    }
-
-    pub fn get_user_info(&self) -> Result<Value, String> {
-        self.web_get("/ajax/getUserInfo", &[])
-    }
-
-    pub fn check_login(&self) -> Result<String, String> {
-        if self.mode == "app" {
-            let resp = self.app_chapter_list("68504304", 1, 1)?;
-            let api_status = resp.get("apiStatus").and_then(Value::as_i64).unwrap_or(-1);
-            let has_list = resp
-                .get("list")
-                .and_then(Value::as_array)
-                .map(|a| !a.is_empty())
-                .unwrap_or(false);
-            if api_status == 0 && has_list {
-                return Ok("登录成功：(App 签名)".into());
-            }
-            return Err(format!("签名无效（apiStatus={api_status}）"));
-        }
-        let info = self.get_user_info()?;
-        let user_id = info.pointer("/data/userId").and_then(Value::as_i64).unwrap_or(0);
-        if user_id > 0 {
-            let nick = info
-                .pointer("/data/nickname")
-                .and_then(Value::as_str)
-                .unwrap_or("");
-            Ok(format!("登录成功：{nick}"))
-        } else {
-            let status = info.get("status").and_then(Value::as_i64).unwrap_or(-1);
-            Err(format!("会话无效（status={status}，请重新登录并应用 Cookie）"))
-        }
     }
 }
 

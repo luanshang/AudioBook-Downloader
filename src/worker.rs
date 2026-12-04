@@ -25,13 +25,22 @@ pub enum Platform {
     Qidian,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LrtsLoadMode {
+    /// 优先使用缓存（无缓存则加载首页）
+    Cached,
+    /// 基于上次缓存增量更新新增集数
+    UpdateEpisodes,
+    /// 忽略缓存，全量重新获取全部集数
+    RefetchAll,
+}
+
 #[derive(Debug)]
 pub enum WorkerEvent {
     LrtsSearchDone(Result<(Vec<LrtsSearchItem>, bool), String>),
-    LrtsAlbumLoaded(Result<(LrtsAlbumResult, bool), String>),
+    LrtsAlbumLoaded(Result<(LrtsAlbumResult, String), String>),
     LrtsTrackStatus { section: i64, status: String },
     LrtsDownloadFinished(String),
-    LrtsLoginStatus(String),
 
     XimalayaAlbumLoaded(Result<(XimalayaAlbumResult, bool), String>),
     XimalayaTrackStatus { track_id: String, status: String },
@@ -131,8 +140,10 @@ impl Worker {
             } else if let Ok(c) = cache.lock() {
                 if let Some(val) = c.get(&cache_key) {
                     if let Ok(items) = serde_json::from_value::<Vec<LrtsSearchItem>>(val.clone()) {
-                        Self::emit(&tx, &waker, WorkerEvent::LrtsSearchDone(Ok((items, true))));
-                        return;
+                        if !items.is_empty() {
+                            Self::emit(&tx, &waker, WorkerEvent::LrtsSearchDone(Ok((items, true))));
+                            return;
+                        }
                     }
                 }
             }
@@ -140,41 +151,93 @@ impl Worker {
             let client = LrtsClient::new(cfg.lrts_cookie, cfg.lrts_mode, cfg.lrts_auth);
             let res = client.search(&keyword, 40);
             if let Ok(ref items) = res {
-                if let (Ok(mut c), Ok(v)) = (cache.lock(), serde_json::to_value(items)) {
-                    c.insert(cache_key, v);
-                    save_search_cache(&c);
+                if !items.is_empty() {
+                    if let (Ok(mut c), Ok(v)) = (cache.lock(), serde_json::to_value(items)) {
+                        c.insert(cache_key, v);
+                        save_search_cache(&c);
+                    }
                 }
             }
             Self::emit(&tx, &waker, WorkerEvent::LrtsSearchDone(res.map(|items| (items, false))));
         });
     }
 
-    pub fn load_album_lrts(&self, cfg: AppConfig, book_id: String, load_all: bool) {
+    pub fn load_album_lrts(&self, cfg: AppConfig, book_id: String, mode: LrtsLoadMode) {
         let cache_key = format!("lrts_album\x1f{}", book_id.trim());
         self.spawn(move |tx, waker, cache| {
-            if !load_all {
-                if let Ok(c) = cache.lock() {
-                    if let Some(val) = c.get(&cache_key) {
-                        if let Ok(mut album) = serde_json::from_value::<LrtsAlbumResult>(val.clone()) {
-                            if !album.tracks.is_empty() {
-                                album.tracks.truncate(60);
-                                Self::emit(&tx, &waker, WorkerEvent::LrtsAlbumLoaded(Ok((album, true))));
-                                return;
-                            }
-                        }
-                    }
+            let cached_album = cache
+                .lock()
+                .ok()
+                .and_then(|c| c.get(&cache_key).cloned())
+                .and_then(|val| serde_json::from_value::<LrtsAlbumResult>(val).ok())
+                .filter(|a| !a.tracks.is_empty());
+
+            if mode == LrtsLoadMode::Cached {
+                if let Some(album) = cached_album {
+                    Self::emit(
+                        &tx,
+                        &waker,
+                        WorkerEvent::LrtsAlbumLoaded(Ok((album, "（缓存）".into()))),
+                    );
+                    return;
                 }
             }
 
             let client = LrtsClient::new(cfg.lrts_cookie, cfg.lrts_mode, cfg.lrts_auth);
-            let res = client.load_album(&book_id, load_all);
-            if let Ok(ref album) = res {
-                if let (Ok(mut c), Ok(v)) = (cache.lock(), serde_json::to_value(album)) {
-                    c.insert(cache_key, v);
-                    save_search_cache(&c);
+            let res: Result<(LrtsAlbumResult, String), String> = match mode {
+                LrtsLoadMode::Cached => client
+                    .load_album(&book_id, false)
+                    .map(|a| (a, String::new())),
+                LrtsLoadMode::RefetchAll => client
+                    .load_album(&book_id, true)
+                    .map(|a| (a, "（全量重新获取）".into())),
+                LrtsLoadMode::UpdateEpisodes => {
+                    if let Some(mut base) = cached_album {
+                        let old_count = base.tracks.len();
+                        let start_page = (old_count / 60).max(1);
+                        match client.load_album_from_page(&book_id, start_page, true) {
+                            Ok(tail) => {
+                                if base.album_title.trim().is_empty() && !tail.album_title.trim().is_empty() {
+                                    base.album_title = tail.album_title;
+                                }
+                                if tail.total_sections > base.total_sections {
+                                    base.total_sections = tail.total_sections;
+                                }
+                                let mut by_sec: HashMap<i64, crate::core::lrts_api::LrtsTrack> =
+                                    base.tracks.into_iter().map(|t| (t.section, t)).collect();
+                                for t in tail.tracks {
+                                    by_sec.entry(t.section).or_insert(t);
+                                }
+                                let mut merged: Vec<_> = by_sec.into_values().collect();
+                                merged.sort_by_key(|t| t.section);
+                                let added = merged.len().saturating_sub(old_count);
+                                base.tracks = merged;
+                                let tag = if added > 0 {
+                                    format!("（新增 {added} 集）")
+                                } else {
+                                    "（已是最新）".into()
+                                };
+                                Ok((base, tag))
+                            }
+                            Err(e) => Err(e),
+                        }
+                    } else {
+                        client
+                            .load_album(&book_id, true)
+                            .map(|a| (a, "（无缓存，已全量获取）".into()))
+                    }
+                }
+            };
+
+            if let Ok((ref album, _)) = res {
+                if !album.tracks.is_empty() {
+                    if let (Ok(mut c), Ok(v)) = (cache.lock(), serde_json::to_value(album)) {
+                        c.insert(cache_key, v);
+                        save_search_cache(&c);
+                    }
                 }
             }
-            Self::emit(&tx, &waker, WorkerEvent::LrtsAlbumLoaded(res.map(|a| (a, false))));
+            Self::emit(&tx, &waker, WorkerEvent::LrtsAlbumLoaded(res));
         });
     }
 
@@ -206,6 +269,11 @@ impl Worker {
                     Ok(_) => (Err("该章节没有可用的音质播放地址".into()), quality),
                     Err(e) => (Err(e), quality),
                 }
+            } else if mode == "wechat" {
+                (
+                    client.weapp_get_listen_path(&album_id, &res_id, section, &track_id, quality),
+                    quality,
+                )
             } else {
                 (client.get_listen_path(&track_id, &album_id, 1, quality), quality)
             };
@@ -250,19 +318,12 @@ impl Worker {
         quality: i32,
     ) {
         self.spawn(move |tx, waker, _| {
-            if cfg.lrts_mode != "app" {
-                Self::emit(
-                    &tx,
-                    &waker,
-                    WorkerEvent::LrtsDownloadFinished("批量下载需要移动端 App 登录模式".into()),
-                );
-                return;
-            }
             if sections.is_empty() {
                 Self::emit(&tx, &waker, WorkerEvent::LrtsDownloadFinished("章节列表为空".into()));
                 return;
             }
 
+            let mode = cfg.lrts_mode.clone();
             let folder_title = if album_title.trim().is_empty() {
                 album_id.clone()
             } else {
@@ -307,23 +368,47 @@ impl Worker {
                     continue;
                 }
 
-                let paths = match client.app_batch_listen_path(&album_id, &pending, quality, 1) {
-                    Ok(p) => p,
-                    Err(e) => {
-                        logger::warn("worker", &format!("[批量下载] 获取地址失败：{e}"));
-                        for s in &pending {
-                            Self::emit(
-                                &tx,
-                                &waker,
-                                WorkerEvent::LrtsTrackStatus {
-                                    section: s.section,
-                                    status: "无权限".into(),
-                                },
-                            );
-                            failed_sections.push(s.section);
+                let paths = if mode == "app" {
+                    match client.app_batch_listen_path(&album_id, &pending, quality, 1) {
+                        Ok(p) => p,
+                        Err(e) => {
+                            logger::warn("worker", &format!("[批量下载] 获取地址失败：{e}"));
+                            for s in &pending {
+                                Self::emit(
+                                    &tx,
+                                    &waker,
+                                    WorkerEvent::LrtsTrackStatus {
+                                        section: s.section,
+                                        status: "无权限".into(),
+                                    },
+                                );
+                                failed_sections.push(s.section);
+                            }
+                            continue;
                         }
-                        continue;
                     }
+                } else {
+                    let mut resolved = Vec::new();
+                    for s in &pending {
+                        let url_res = if mode == "wechat" {
+                            client.weapp_get_listen_path(&album_id, &s.res_id, s.section, &s.track_id, quality)
+                        } else {
+                            client.get_listen_path(&s.track_id, &album_id, 1, quality)
+                        };
+                        match url_res {
+                            Ok(path) => resolved.push(crate::core::lrts_api::LrtsListenPath {
+                                section: s.section,
+                                res_id: s.res_id.clone(),
+                                path,
+                                ekey: String::new(),
+                                quality,
+                            }),
+                            Err(e) => {
+                                logger::warn("worker", &format!("[批量下载] 第{}集获取地址失败：{e}", s.section));
+                            }
+                        }
+                    }
+                    resolved
                 };
 
                 for s in &pending {
@@ -414,17 +499,6 @@ impl Worker {
                 }
             }
             Self::emit(&tx, &waker, WorkerEvent::LrtsDownloadFinished(msg));
-        });
-    }
-
-    pub fn check_lrts_login(&self, cfg: AppConfig) {
-        self.spawn(move |tx, waker, _| {
-            let client = LrtsClient::new(cfg.lrts_cookie, cfg.lrts_mode, cfg.lrts_auth);
-            let msg = match client.check_login() {
-                Ok(m) => m,
-                Err(e) => format!("尚未检测到登录：{e}"),
-            };
-            Self::emit(&tx, &waker, WorkerEvent::LrtsLoginStatus(msg));
         });
     }
 

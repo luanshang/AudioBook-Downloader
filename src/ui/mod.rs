@@ -1,3 +1,4 @@
+pub mod bookshelf;
 pub mod glass;
 pub mod lrts;
 pub mod overview;
@@ -76,7 +77,7 @@ pub fn player_bar(
     s: &AppState,
     k: &Kit,
     g: &GlassTheme,
-    status_text: &str,
+    _status_text: &str,
     on_prev: fn(&mut AppState),
     on_play_or_pause: fn(&mut AppState),
     on_next: fn(&mut AppState),
@@ -85,19 +86,18 @@ pub fn player_bar(
     let pos = s.player.position_sec as f32;
     let dur = (s.player.duration_sec as f32).max(1.0);
     let vol = s.player.volume;
+    let rate = s.player.rate;
+    let rate_active = (rate - 1.0).abs() > 0.05;
+    let rate_label = format!("{rate:.1}x");
 
-    let display_status = if let Some(err) = &s.player.error_message {
-        format!("播放失败：{err}")
-    } else if !status_text.is_empty() {
-        status_text.to_string()
-    } else if !s.player.title.is_empty() {
+    let display_status = if !s.player.title.is_empty() {
         format!(
             "{}：{}",
             if playing { "正在播放" } else { "已暂停" },
             s.player.title
         )
     } else {
-        "就绪".to_string()
+        "未播放".to_string()
     };
 
     let controls = row()
@@ -107,17 +107,14 @@ pub fn player_bar(
         .child(
             row()
                 .grow(1.0)
+                .min_w(0.0)
                 .center_y()
                 .gap(8.0)
                 .child(eq_bars(g, playing, s.bg_phase))
                 .child(
                     text(display_status)
                         .font(TextStyle::new(12.0, 500.0))
-                        .color(if s.player.error_message.is_some() {
-                            g.danger
-                        } else {
-                            g.text_secondary
-                        })
+                        .color(g.text_secondary)
                         .grow(1.0)
                         .truncate(),
                 ),
@@ -138,7 +135,13 @@ pub fn player_bar(
                         .key("player-toggle")
                         .h(38.0)
                         .px(22.0)
-                        .on_press(on_play_or_pause)
+                        .on_press(move |s: &mut AppState| {
+                            let was_playing = s.player.is_playing;
+                            on_play_or_pause(s);
+                            if was_playing {
+                                s.save_current_playback_progress(true);
+                            }
+                        })
                         .child(
                             text(if playing { "❚❚ 暂停" } else { "▶ 播放" })
                                 .font(TextStyle::new(12.5, 600.0))
@@ -159,6 +162,24 @@ pub fn player_bar(
                 .justify_end()
                 .center_y()
                 .gap(8.0)
+                .child(
+                    glass_pill(g, rate_active)
+                        .key("player-speed")
+                        .label("切换播放倍速（0.5x - 3.0x）")
+                        .h(28.0)
+                        .px(10.0)
+                        .on_press(|s: &mut AppState| {
+                            let next = s.player.cycle_rate();
+                            s.config.playback_rate = next;
+                            s.worker.save_config_async(s.config.clone());
+                            s.push_toast_now(format!("播放倍速已切换为 {next:.1}x（已记忆）"));
+                        })
+                        .child(
+                            text(rate_label)
+                                .font(TextStyle::new(11.5, 600.0).features("'tnum' 1"))
+                                .color(if rate_active { Color::WHITE } else { g.text_primary }),
+                        ),
+                )
                 .child(
                     text(format!("🔊 {:>3}%", (vol * 100.0).round() as i32))
                         .font(TextStyle::new(11.5, 500.0).features("'tnum' 1"))
@@ -195,6 +216,7 @@ pub fn player_bar(
                 .on_change(|s: &mut AppState, v, done| {
                     if done {
                         s.player.seek(v as f64);
+                        s.save_current_playback_progress(true);
                     }
                 })
                 .build(k),

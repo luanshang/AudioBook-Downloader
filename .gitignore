@@ -30,7 +30,9 @@ archive/
 unlock-music/
 
 # Build and packaging output
+Release/
 build/output/
+build/staging/
 build/packaging/pkg_tmp/
 build/packaging/dist/
 build/packaging/build/

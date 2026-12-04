@@ -5,18 +5,24 @@ use crate::worker::Platform;
 use rune::{MediaSource, Player, PlayerState, Tx, Waker};
 use std::time::Duration;
 
+pub const SPEED_STEPS: [f32; 6] = [0.5, 1.0, 1.5, 2.0, 2.5, 3.0];
+
 pub struct AudioPlayer {
     player: Option<Player>,
     waker: Option<Waker>,
     pub platform: Option<Platform>,
     pub track_index: Option<usize>,
+    pub track_key: String,
     pub title: String,
     pub quality: i32,
     pub volume: f32,
+    pub rate: f32,
     pub position_sec: f64,
     pub duration_sec: f64,
     pub is_playing: bool,
     pub error_message: Option<String>,
+    pub ended_track_key: Option<String>,
+    pending_seek: Option<f64>,
     last_state: Option<PlayerState>,
 }
 
@@ -27,13 +33,17 @@ impl AudioPlayer {
             waker: None,
             platform: None,
             track_index: None,
+            track_key: String::new(),
             title: String::new(),
             quality: 1,
             volume: 1.0,
+            rate: 1.0,
             position_sec: 0.0,
             duration_sec: 0.0,
             is_playing: false,
             error_message: None,
+            ended_track_key: None,
+            pending_seek: None,
             last_state: None,
         }
     }
@@ -45,13 +55,26 @@ impl AudioPlayer {
         }
     }
 
-    pub fn play_url(&mut self, platform: Platform, track_index: usize, title: String, url: String, quality: i32) {
-        logger::info("player", &format!("开始播放 [{platform:?}] #{track_index} {title}"));
+    pub fn play_url(
+        &mut self,
+        platform: Platform,
+        track_index: usize,
+        track_key: String,
+        title: String,
+        url: String,
+        quality: i32,
+        resume_sec: f64,
+    ) {
+        logger::info(
+            "player",
+            &format!("开始播放 [{platform:?}] #{track_index} {title} (resume={resume_sec:.1}s, rate={:.1}x)", self.rate),
+        );
         if let Some(old) = self.player.take() {
             old.pause();
         }
         let clip = Player::audio(MediaSource::Url(url));
         clip.set_volume(self.volume);
+        clip.set_rate(self.rate);
         if let Some(w) = &self.waker {
             clip.set_waker(w.clone());
         }
@@ -59,12 +82,15 @@ impl AudioPlayer {
         self.player = Some(clip);
         self.platform = Some(platform);
         self.track_index = Some(track_index);
+        self.track_key = track_key;
         self.title = title;
         self.quality = quality;
-        self.position_sec = 0.0;
+        self.position_sec = if resume_sec > 2.0 { resume_sec } else { 0.0 };
         self.duration_sec = 0.0;
         self.is_playing = true;
         self.error_message = None;
+        self.ended_track_key = None;
+        self.pending_seek = if resume_sec > 2.0 { Some(resume_sec) } else { None };
         self.last_state = Some(PlayerState::Loading);
     }
 
@@ -95,6 +121,24 @@ impl AudioPlayer {
         }
     }
 
+    pub fn set_rate(&mut self, rate: f32) {
+        let clamped = rate.clamp(0.5, 3.0);
+        self.rate = clamped;
+        if let Some(p) = &self.player {
+            p.set_rate(clamped);
+        }
+    }
+
+    pub fn cycle_rate(&mut self) -> f32 {
+        let cur_idx = SPEED_STEPS
+            .iter()
+            .position(|&s| (s - self.rate).abs() < 0.05)
+            .unwrap_or(1);
+        let next = SPEED_STEPS[(cur_idx + 1) % SPEED_STEPS.len()];
+        self.set_rate(next);
+        next
+    }
+
     /// 在 Rune `poll` 中调用：仅在播放或加载时请求下次定时唤醒，空闲时零重绘。
     pub fn poll(&mut self, tx: &mut Tx) -> bool {
         let Some(p) = &self.player else {
@@ -110,7 +154,16 @@ impl AudioPlayer {
         }
 
         let mut changed = false;
-        if (time - self.position_sec).abs() > 0.15 {
+        if dur > 0.0 {
+            if let Some(target) = self.pending_seek.take() {
+                if target < dur - 3.0 {
+                    p.seek(target);
+                    self.position_sec = target;
+                    changed = true;
+                }
+            }
+        }
+        if self.pending_seek.is_none() && (time - self.position_sec).abs() > 0.15 {
             self.position_sec = time;
             changed = true;
         }
@@ -139,6 +192,9 @@ impl AudioPlayer {
                 self.is_playing = false;
             } else if matches!(state, PlayerState::Ended) {
                 self.is_playing = false;
+                if !self.track_key.is_empty() {
+                    self.ended_track_key = Some(self.track_key.clone());
+                }
             }
             self.last_state = Some(state);
             changed = true;

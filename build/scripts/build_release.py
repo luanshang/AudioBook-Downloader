@@ -10,8 +10,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent.parent
-RELEASE_DIR = ROOT / "build" / "output"
-RELEASE_PORTABLE_DIR = RELEASE_DIR / "有声书下载器_便携版"
+STAGING_DIR = ROOT / "build" / "staging"
 CARGO_RELEASE_EXE = ROOT / "target" / "release" / "audiobook-downloader.exe"
 TARGET_EXE_NAME = "有声书下载器.exe"
 
@@ -28,30 +27,30 @@ def build_cargo_release(offline: bool = False) -> Path:
 
 
 def stage_portable(exe_path: Path) -> Path:
-    print(f"\n[整理便携版] {RELEASE_PORTABLE_DIR}")
-    if RELEASE_PORTABLE_DIR.exists():
-        shutil.rmtree(RELEASE_PORTABLE_DIR)
-    RELEASE_PORTABLE_DIR.mkdir(parents=True, exist_ok=True)
+    print(f"\n[整理打包暂存目录] {STAGING_DIR}")
+    if STAGING_DIR.exists():
+        shutil.rmtree(STAGING_DIR)
+    STAGING_DIR.mkdir(parents=True, exist_ok=True)
 
     # 主程序（SVG 图标与字体均已编译内嵌进可执行文件）
-    shutil.copy2(exe_path, RELEASE_PORTABLE_DIR / TARGET_EXE_NAME)
+    shutil.copy2(exe_path, STAGING_DIR / TARGET_EXE_NAME)
 
     # 复制认证示例配置（不打包用户个人密钥）
     example_auth = ROOT / "config" / "lrts_app_auth.example.json"
     if example_auth.is_file():
-        cfg_dir = RELEASE_PORTABLE_DIR / "config"
+        cfg_dir = STAGING_DIR / "config"
         cfg_dir.mkdir(parents=True, exist_ok=True)
         shutil.copy2(example_auth, cfg_dir / example_auth.name)
 
-    # 若本地放置了 ffmpeg.exe，一并带入便携版
+    # 若本地放置了 ffmpeg.exe，一并带入安装目录
     for candidate in (ROOT / "assets" / "ffmpeg.exe", ROOT / "app" / "resources" / "ffmpeg.exe"):
         if candidate.is_file():
-            assets_dir = RELEASE_PORTABLE_DIR / "assets"
+            assets_dir = STAGING_DIR / "assets"
             assets_dir.mkdir(parents=True, exist_ok=True)
             shutil.copy2(candidate, assets_dir / "ffmpeg.exe")
             break
 
-    return RELEASE_PORTABLE_DIR
+    return STAGING_DIR
 
 
 def main() -> int:

@@ -4,7 +4,7 @@ use crate::core::converter::{QUALITY_OPTIONS, SPEED_OPTIONS};
 use crate::core::logger;
 use crate::ui::glass::{GlassTheme, glass_card, glass_pill, glass_row};
 use crate::ui::state::{AppState, OpenSelect, SettingsCategory};
-use crate::ui::{DISCLAIMER_FULL, scrollable_box, svg_icon};
+use crate::ui::{DISCLAIMER_FULL, scrollable_box, svg_icon, wallpaper_page};
 use rune::{Color, ColorScheme, Cursor, El, FileDialogOptions, TextEdit, TextStyle, Tx, col, el, row, text};
 use rune_kit::{Divider, Kit, Select, SelectAppearance, Spinner, TextInput};
 
@@ -23,13 +23,31 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                 .px(6.0),
         )
         .child(cat_item(s, g, SettingsCategory::General, "通用与转码", "cat-general"))
+        .child(cat_item(s, g, SettingsCategory::Wallpaper, "壁纸与外观", "cat-wallpaper"))
         .child(cat_item(s, g, SettingsCategory::Disclaimer, "版权与免责声明", "cat-disclaimer"))
         .child(cat_item(s, g, SettingsCategory::About, "关于本软件", "cat-about"));
 
-    let detail = match s.settings_cat {
-        SettingsCategory::General => general_view(s, k, g, layer),
-        SettingsCategory::Disclaimer => disclaimer_view(s, k, g),
-        SettingsCategory::About => about_view(s, k, g),
+    let right_pane = match s.settings_cat {
+        SettingsCategory::Wallpaper => el()
+            .grow(1.0)
+            .h_full()
+            .min_h(0.0)
+            .child(wallpaper_page::view(s, k, g)),
+        SettingsCategory::General => glass_card(g)
+            .grow(1.0)
+            .h_full()
+            .padding(20.0)
+            .child(general_view(s, k, g, layer)),
+        SettingsCategory::Disclaimer => glass_card(g)
+            .grow(1.0)
+            .h_full()
+            .padding(20.0)
+            .child(disclaimer_view(s, k, g)),
+        SettingsCategory::About => glass_card(g)
+            .grow(1.0)
+            .h_full()
+            .padding(20.0)
+            .child(about_view(s, k, g)),
     };
 
     row()
@@ -39,13 +57,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
         .min_h(0.0)
         .gap(14.0)
         .child(nav)
-        .child(
-            glass_card(g)
-                .grow(1.0)
-                .h_full()
-                .padding(20.0)
-                .child(detail),
-        )
+        .child(right_pane)
 }
 
 fn cat_item(s: &AppState, g: &GlassTheme, cat: SettingsCategory, label: &str, key: &str) -> El {
@@ -371,7 +383,7 @@ fn about_view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
                 .color(g.text_primary),
         )
         .child(
-            text("版本 0.2.0（Rust + Rune 原生 GPU 渲染 · 无边框液态玻璃 UI）")
+            text(concat!("版本 ", env!("CARGO_PKG_VERSION"), "（Rust + Rune 原生 GPU 渲染 · 无边框液态玻璃 UI）"))
                 .font(TextStyle::new(13.0, 400.0))
                 .color(g.text_secondary),
         )

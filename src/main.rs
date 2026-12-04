@@ -9,14 +9,16 @@ mod worker;
 use crate::core::logger;
 use crate::ui::{FONT_MONO_STACK, FONT_SANS_STACK, apply_chinese_fonts};
 use crate::ui::shell;
-use crate::ui::state::{AppState, NavPage};
+use crate::ui::state::{AppState, NavPage, SettingsCategory};
 use rune::{App, AppSpec, ColorScheme, Titlebar, Tx};
 
 const APP_FONTS: &[&[u8]] = &[include_bytes!("../assets/fonts/LeonSans[wght].ttf")];
+const APP_ICON_PNG: &[u8] = include_bytes!("../assets/app_icon.png");
 
 fn main() {
     logger::init();
     logger::info("main", "========== 有声书下载器（Rust + Rune 液态玻璃版）启动 ==========");
+    let _ = rune::set_app_icon(APP_ICON_PNG);
 
     let mut spec = AppSpec::new("有声书下载器", (1180.0, 760.0), AppState::new, shell::view);
     spec.fonts = APP_FONTS;
@@ -34,6 +36,11 @@ fn main() {
             s.show_disclaimer_modal = false;
             s.page = NavPage::Overview;
             s.appearance = ColorScheme::Light;
+        }),
+        ("bookshelf", |s| {
+            s.show_disclaimer_modal = false;
+            s.page = NavPage::Bookshelf;
+            s.appearance = ColorScheme::Dark;
         }),
         ("lrts", |s| {
             s.show_disclaimer_modal = false;
@@ -55,7 +62,8 @@ fn main() {
         }),
         ("wallpaper", |s| {
             s.show_disclaimer_modal = false;
-            s.page = NavPage::Wallpaper;
+            s.page = NavPage::Settings;
+            s.settings_cat = SettingsCategory::Wallpaper;
             s.appearance = ColorScheme::Dark;
         }),
         ("settings", |s| {
@@ -91,10 +99,10 @@ mod tests {
         assert!(rt.find("page-overview").is_some());
 
         for (nav_key, expected_page, page_key) in [
+            ("nav-bookshelf", NavPage::Bookshelf, "page-bookshelf"),
             ("nav-lrts", NavPage::Lrts, "page-lrts"),
             ("nav-ximalaya", NavPage::Ximalaya, "page-ximalaya"),
             ("nav-qidian", NavPage::Qidian, "page-qidian"),
-            ("nav-wallpaper", NavPage::Wallpaper, "page-wallpaper"),
             ("nav-settings", NavPage::Settings, "page-settings"),
         ] {
             let (x, y) = rt.find(nav_key).unwrap();
@@ -104,6 +112,13 @@ mod tests {
             assert_eq!(rt.state.page, expected_page);
             assert!(rt.find(page_key).is_some());
         }
+
+        let (wx, wy) = rt.find("cat-wallpaper").unwrap();
+        rt.pointer_down(wx, wy);
+        rt.pointer_up(wx, wy);
+        rt.frame(0.016);
+        assert_eq!(rt.state.settings_cat, SettingsCategory::Wallpaper);
+        assert!(rt.find("page-wallpaper").is_some());
     }
 
     #[test]

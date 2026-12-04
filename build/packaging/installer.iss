@@ -1,28 +1,30 @@
-; 有声书下载器 EXE 安装包（Inno Setup 6）
-; 编译：ISCC.exe installer.iss
-; 产物：build\output\AudioBook Downloader-v0.0.1-setup.exe
+; 有声书下载器 EXE 安装程序（Inno Setup 6 / 7）
+; 编译：ISCC.exe /DMyAppVersion=0.0.2 installer.iss
+; 产物：Release\AudioBook Downloader-v0.0.2-setup.exe
 
 #define MyAppName "有声书下载器"
 #define MyAppSlug "AudioBook Downloader"
 #ifndef MyAppVersion
-#define MyAppVersion "0.0.1"
+#define MyAppVersion "0.0.2"
 #endif
 #define MyAppInstallDir "AudioBook Downloader"
 #define MyAppPublisher "AudioBook Downloader"
 #define MyAppExeName "有声书下载器.exe"
 #define MyAppIcon "installer_icon.ico"
-#define PortableDir "..\output\有声书下载器_便携版"
+#define StagingDir "..\staging"
 
 [Setup]
 AppId={{8F1C9E5A-2D4B-4A6F-BB33-7E3D5A1C9B42}
-AppName={#MyAppName}
+AppName={cm:AppDisplayName}
 AppVersion={#MyAppVersion}
-AppVerName={#MyAppName} Ver {#MyAppVersion}
+AppVerName={cm:AppDisplayName} {#MyAppVersion}
 AppPublisher={#MyAppPublisher}
+VersionInfoProductName={#MyAppSlug}
+VersionInfoDescription={#MyAppSlug} Setup
 DefaultDirName={autopf}\{#MyAppInstallDir}
-DefaultGroupName={#MyAppName}
+DefaultGroupName={cm:AppDisplayName}
 DisableProgramGroupPage=yes
-OutputDir=..\output
+OutputDir=..\..\Release
 OutputBaseFilename={#MyAppSlug}-v{#MyAppVersion}-setup
 Compression=lzma2
 SolidCompression=yes
@@ -32,34 +34,37 @@ PrivilegesRequiredOverridesAllowed=dialog
 ArchitecturesInstallIn64BitMode=x64compatible
 SetupIconFile={#MyAppIcon}
 UninstallDisplayIcon={app}\{#MyAppExeName}
-; 便携版目录包含大量 Qt/PySide 文件，关闭压缩块限制以提高兼容性
 DiskSpanning=no
+LanguageDetectionMethod=uilanguage
+ShowLanguageDialog=auto
 
 [Languages]
-Name: "chinesesimplified"; MessagesFile: "compiler:Default.isl"
+Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
+Name: "english"; MessagesFile: "compiler:Default.isl"
+
+[CustomMessages]
+chinesesimplified.AppDisplayName=有声书下载器
+english.AppDisplayName=AudioBook Downloader
+chinesesimplified.CreateDesktopIcon=创建桌面快捷方式
+english.CreateDesktopIcon=Create a desktop shortcut
+chinesesimplified.AdditionalIcons=附加任务:
+english.AdditionalIcons=Additional tasks:
+chinesesimplified.LaunchApp=启动 有声书下载器
+english.LaunchApp=Launch AudioBook Downloader
 
 [Tasks]
-Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加任务:"
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
 [Files]
-Source: "{#PortableDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#StagingDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
-Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+Name: "{group}\{cm:AppDisplayName}"; Filename: "{app}\{#MyAppExeName}"
+Name: "{autodesktop}\{cm:AppDisplayName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#MyAppExeName}"; Description: "启动 {#MyAppName}"; Flags: nowait postinstall skipifsilent runascurrentuser
+Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchApp}"; Flags: nowait postinstall skipifsilent runascurrentuser
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\data"
 Type: filesandordirs; Name: "{app}\logs"
-
-[Code]
-procedure InitializeWizard;
-begin
-  WizardForm.Caption := '{#MyAppName} 安装向导';
-  WizardForm.WelcomeLabel1.Caption := '欢迎安装 {#MyAppName}';
-  WizardForm.WelcomeLabel2.Caption := '安装向导将把 {#MyAppName} 安装到本机。' + #13#10 +
-    '点击“下一步”继续。';
-end;

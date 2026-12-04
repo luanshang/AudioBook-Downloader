@@ -142,7 +142,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                         .h(32.0)
                         .px(16.0)
                         .on_press(|s: &mut AppState| s.lrts_do_search(false))
-                        .child(text("搜索").font(TextStyle::new(12.5, 600.0)).color(Color::WHITE)),
+                        .child(text("搜索（缓存）").font(TextStyle::new(12.5, 600.0)).color(Color::WHITE)),
                 )
                 .child(
                     glass_pill(g, false)
@@ -150,7 +150,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                         .h(32.0)
                         .px(14.0)
                         .on_press(|s: &mut AppState| s.lrts_do_search(true))
-                        .child(text("刷新").font(TextStyle::new(12.5, 500.0)).color(g.text_primary)),
+                        .child(text("重新搜索").font(TextStyle::new(12.5, 500.0)).color(g.text_primary)),
                 ),
         );
 
@@ -359,6 +359,34 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                     el()
                 } else {
                     glass_badge(g, &format!("共 {} 集", s.lrts_tracks.len()), Some(g.accent))
+                })
+                .child(if s.lrts_album_id.is_empty() {
+                    el()
+                } else {
+                    let in_shelf = s.is_in_bookshelf("lrts", &s.lrts_album_id);
+                    glass_pill(g, in_shelf)
+                        .key("lrts-toggle-bookshelf")
+                        .h(26.0)
+                        .px(11.0)
+                        .on_press(|s: &mut AppState| {
+                            let id = s.lrts_album_id.clone();
+                            let title = if !s.lrts_album_title.trim().is_empty() {
+                                s.lrts_album_title.clone()
+                            } else if let Some(found) =
+                                s.lrts_results.iter().find(|r| r.book_id == id)
+                            {
+                                found.title.clone()
+                            } else {
+                                id.clone()
+                            };
+                            let sub = format!("共 {} 集", s.lrts_tracks.len());
+                            s.toggle_bookshelf("lrts", id, title, sub);
+                        })
+                        .child(
+                            text(if in_shelf { "★ 已在书架" } else { "+ 加入书架" })
+                                .font(TextStyle::new(11.5, 600.0))
+                                .color(if in_shelf { Color::WHITE } else { g.text_primary }),
+                        )
                 }),
         )
         .child(
@@ -428,16 +456,32 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                 )
                 .child(
                     glass_pill(g, false)
-                        .key("lrts-load-all")
+                        .key("lrts-update-episodes")
                         .h(30.0)
-                        .px(14.0)
+                        .px(12.0)
                         .on_press(|s: &mut AppState| {
                             if !s.lrts_loading_album {
-                                s.lrts_load_all();
+                                s.lrts_update_episodes();
                             }
                         })
                         .child(
-                            text(if s.lrts_loading_album { "加载中..." } else { "加载全部" })
+                            text(if s.lrts_loading_album { "更新中..." } else { "更新集数" })
+                                .font(TextStyle::new(12.0, 500.0))
+                                .color(g.text_primary),
+                        ),
+                )
+                .child(
+                    glass_pill(g, false)
+                        .key("lrts-refetch-all")
+                        .h(30.0)
+                        .px(12.0)
+                        .on_press(|s: &mut AppState| {
+                            if !s.lrts_loading_album {
+                                s.lrts_refetch_all();
+                            }
+                        })
+                        .child(
+                            text(if s.lrts_loading_album { "获取中..." } else { "重新获取" })
                                 .font(TextStyle::new(12.0, 500.0))
                                 .color(g.text_primary),
                         ),
@@ -496,14 +540,6 @@ fn build_login_dialog(s: &AppState, k: &Kit, layer: &mut Vec<El>) {
         .w(150.0)
         .gap(10.0)
         .child(
-            RadioItem::new("移动端 App", s.lrts_login_mode == LrtsLoginMode::App)
-                .on_select(|s: &mut AppState| {
-                    s.lrts_login_mode = LrtsLoginMode::App;
-                    s.config.lrts_mode = "app".into();
-                })
-                .build(k),
-        )
-        .child(
             RadioItem::new("微信小程序", s.lrts_login_mode == LrtsLoginMode::Wechat)
                 .on_select(|s: &mut AppState| {
                     s.lrts_login_mode = LrtsLoginMode::Wechat;
@@ -512,10 +548,10 @@ fn build_login_dialog(s: &AppState, k: &Kit, layer: &mut Vec<El>) {
                 .build(k),
         )
         .child(
-            RadioItem::new("Web 网页", s.lrts_login_mode == LrtsLoginMode::Web)
+            RadioItem::new("移动端 App", s.lrts_login_mode == LrtsLoginMode::App)
                 .on_select(|s: &mut AppState| {
-                    s.lrts_login_mode = LrtsLoginMode::Web;
-                    s.config.lrts_mode = "web".into();
+                    s.lrts_login_mode = LrtsLoginMode::App;
+                    s.config.lrts_mode = "app".into();
                 })
                 .build(k),
         );
@@ -523,6 +559,7 @@ fn build_login_dialog(s: &AppState, k: &Kit, layer: &mut Vec<El>) {
     let detail = match s.lrts_login_mode {
         LrtsLoginMode::App => col()
             .grow(1.0)
+            .min_w(0.0)
             .gap(8.0)
             .child(
                 text("粘贴抓包导出的 App 认证 JSON（自动同步 config/lrts_app_auth.json）：")
@@ -536,95 +573,45 @@ fn build_login_dialog(s: &AppState, k: &Kit, layer: &mut Vec<El>) {
                     .label("App 认证 JSON")
                     .placeholder("{\"token\": \"...\", \"sc\": \"...\", ...}")
                     .width(None)
+                    .rows(8)
+                    .max_height(180.0)
+                    .wrap_anywhere()
+                    .scroll_bar(true)
                     .on_edit(|s: &mut AppState| &mut s.lrts_auth_edit)
                     .build(k)
-                    .w_full()
-                    .h(180.0),
-            )
-            .child(
-                row().gap(8.0).child(
-                    Button::new("检测登录状态")
-                        .variant(ButtonVariant::Outline)
-                        .on_press(|s: &mut AppState| {
-                            s.lrts_status = "正在检测 App 签名...".into();
-                            s.worker.check_lrts_login(s.config.clone());
-                        })
-                        .build(k),
-                ),
+                    .w_full(),
             ),
         LrtsLoginMode::Wechat => col()
             .grow(1.0)
+            .min_w(0.0)
             .gap(8.0)
             .child(
-                row()
-                    .gap(8.0)
-                    .child(
-                        Button::new("在浏览器打开 H5 登录")
-                            .variant(ButtonVariant::Neutral)
-                            .on_press_tx(|_: &mut AppState, tx: &mut Tx| {
-                                let _ = tx.open_url("https://m.lrts.me/login?redirectUrl=%2Fuser");
-                            })
-                            .build(k),
-                    )
-                    .child(
-                        Button::new("检测登录状态")
-                            .variant(ButtonVariant::Outline)
-                            .on_press(|s: &mut AppState| {
-                                s.lrts_status = "正在检测会话...".into();
-                                s.worker.check_lrts_login(s.config.clone());
-                            })
-                            .build(k),
-                    ),
+                row().gap(8.0).child(
+                    Button::new("在浏览器打开 H5 登录")
+                        .variant(ButtonVariant::Neutral)
+                        .on_press_tx(|_: &mut AppState, tx: &mut Tx| {
+                            let _ = tx.open_url("https://m.lrts.me/login?redirectUrl=%2Fuser");
+                        })
+                        .build(k),
+                ),
             )
             .child(
                 text("完成登录后复制 m.lrts.me 的 Cookie 粘贴到下方：")
                     .font(k.ty.text_small)
-                    .color(k.c.text_muted),
-            )
-            .child(
-                TextInput::new(&s.lrts_wechat_cookie_edit)
-                    .label("微信 H5 Cookie")
-                    .placeholder("粘贴 Cookie")
-                    .width(None)
-                    .on_edit(|s: &mut AppState| &mut s.lrts_wechat_cookie_edit)
-                    .build(k)
+                    .color(k.c.text_muted)
+                    .wrap()
                     .w_full(),
-            ),
-        LrtsLoginMode::Web => col()
-            .grow(1.0)
-            .gap(8.0)
-            .child(
-                row()
-                    .gap(8.0)
-                    .child(
-                        Button::new("在浏览器打开 Web 登录")
-                            .variant(ButtonVariant::Neutral)
-                            .on_press_tx(|_: &mut AppState, tx: &mut Tx| {
-                                let _ = tx.open_url("https://m.lrts.me/login?redirectUrl=%2Fuser");
-                            })
-                            .build(k),
-                    )
-                    .child(
-                        Button::new("检测登录状态")
-                            .variant(ButtonVariant::Outline)
-                            .on_press(|s: &mut AppState| {
-                                s.lrts_status = "正在检测会话...".into();
-                                s.worker.check_lrts_login(s.config.clone());
-                            })
-                            .build(k),
-                    ),
             )
             .child(
-                text("粘贴从浏览器请求中获取的 Web Cookie：")
-                    .font(k.ty.text_small)
-                    .color(k.c.text_muted),
-            )
-            .child(
-                TextInput::new(&s.lrts_web_cookie_edit)
-                    .label("Web Cookie")
-                    .placeholder("粘贴 Web Cookie")
+                TextArea::new(&s.lrts_wechat_cookie_edit)
+                    .label("微信小程序 Cookie")
+                    .placeholder("粘贴从微信懒人听书小程序请求中获取的 Cookie")
                     .width(None)
-                    .on_edit(|s: &mut AppState| &mut s.lrts_web_cookie_edit)
+                    .rows(5)
+                    .max_height(130.0)
+                    .wrap_anywhere()
+                    .scroll_bar(true)
+                    .on_edit(|s: &mut AppState| &mut s.lrts_wechat_cookie_edit)
                     .build(k)
                     .w_full(),
             ),

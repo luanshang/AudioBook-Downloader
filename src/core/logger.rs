@@ -14,16 +14,9 @@ struct Logger {
 static LOGGER: OnceLock<Logger> = OnceLock::new();
 
 fn resolve_log_dir() -> PathBuf {
-    let candidate = crate::core::settings::app_root_dir().join("logs");
-    if std::fs::create_dir_all(&candidate).is_ok() {
-        return candidate;
-    }
-    if let Some(base) = dirs::data_local_dir() {
-        let candidate = base.join("有声书下载器").join("logs");
-        let _ = std::fs::create_dir_all(&candidate);
-        return candidate;
-    }
-    PathBuf::from("logs")
+    let dir = crate::core::settings::data_root_dir().join("logs");
+    let _ = std::fs::create_dir_all(&dir);
+    dir
 }
 
 fn instance() -> &'static Logger {

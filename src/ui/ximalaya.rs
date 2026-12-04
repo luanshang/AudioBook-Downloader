@@ -6,7 +6,8 @@ use crate::ui::state::{AppState, OpenSelect};
 use crate::ui::{fmt_duration, player_bar, scrollable_box};
 use rune::{Color, Cursor, El, TextStyle, Tx, col, el, row, text};
 use rune_kit::{
-    Button, ButtonVariant, Checkbox, Dialog, Kit, Select, SelectAppearance, Spinner, TextInput,
+    Button, ButtonVariant, Checkbox, Dialog, Kit, Select, SelectAppearance, Spinner, TextArea,
+    TextInput,
 };
 
 const XM_QUALITIES: [&str; 2] = ["标准音质", "高清音质"];
@@ -154,7 +155,29 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                                 .color(g.text_secondary)
                                 .wrap()
                                 .w_full(),
-                        ),
+                        )
+                        .child(if s.xm_album_id.is_empty() {
+                            el()
+                        } else {
+                            let in_shelf = s.is_in_bookshelf("ximalaya", &s.xm_album_id);
+                            row().w_full().pt(4.0).child(
+                                glass_pill(g, in_shelf)
+                                    .key("xm-toggle-bookshelf")
+                                    .h(28.0)
+                                    .px(12.0)
+                                    .on_press(|s: &mut AppState| {
+                                        let id = s.xm_album_id.clone();
+                                        let title = s.xm_album_title.clone();
+                                        let sub = format!("共 {} 集", s.xm_tracks.len());
+                                        s.toggle_bookshelf("ximalaya", id, title, sub);
+                                    })
+                                    .child(
+                                        text(if in_shelf { "★ 已在书架" } else { "+ 加入书架" })
+                                            .font(TextStyle::new(11.5, 600.0))
+                                            .color(if in_shelf { Color::WHITE } else { g.text_primary }),
+                                    ),
+                            )
+                        }),
                 ),
         );
 
@@ -285,10 +308,14 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                 .build(k),
         )
         .child(
-            TextInput::new(&s.xm_cookie_edit)
+            TextArea::new(&s.xm_cookie_edit)
                 .label("喜马拉雅 Cookie")
                 .placeholder("粘贴喜马拉雅 Cookie（可选）")
                 .width(None)
+                .rows(4)
+                .max_height(110.0)
+                .wrap_anywhere()
+                .scroll_bar(true)
                 .on_edit(|s: &mut AppState| &mut s.xm_cookie_edit)
                 .build(k)
                 .w_full(),

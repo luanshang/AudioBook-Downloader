@@ -6,6 +6,18 @@ use serde_json::{Map, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BookshelfItem {
+    /// "lrts" | "ximalaya" | "qidian"
+    pub platform: String,
+    pub album_id: String,
+    pub title: String,
+    #[serde(default)]
+    pub subtitle: String,
+    #[serde(default)]
+    pub added_at: String,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
@@ -13,12 +25,18 @@ pub struct AppConfig {
     pub dark_mode: i32,
     pub save_dir: String,
     pub disclaimer_acked: bool,
-    /// "app" | "wechat" | "web"
+    /// "wechat" | "app"
     pub lrts_mode: String,
     pub lrts_cookie: String,
     pub lrts_auth: Map<String, Value>,
     pub qidian_cookie: String,
     pub ximalaya_cookie: String,
+    /// 书架收藏的专辑列表
+    pub bookshelf: Vec<BookshelfItem>,
+    /// 记忆的播放倍速（0.5 ..= 3.0，默认 1.0）
+    pub playback_rate: f32,
+    /// 记忆的各曲目播放进度（key -> 秒）
+    pub playback_positions: HashMap<String, f64>,
 
     // 液态玻璃与壁纸个性化配置
     /// "dynamic" | "image" | "video"
@@ -45,11 +63,14 @@ impl Default for AppConfig {
             dark_mode: 2, // 默认深色背景突出液态玻璃质感，用户可随时切换浅色/跟随系统
             save_dir: String::new(),
             disclaimer_acked: false,
-            lrts_mode: "app".to_string(),
+            lrts_mode: "wechat".to_string(),
             lrts_cookie: String::new(),
             lrts_auth: Map::new(),
             qidian_cookie: String::new(),
             ximalaya_cookie: String::new(),
+            bookshelf: Vec::new(),
+            playback_rate: 1.0,
+            playback_positions: HashMap::new(),
             wallpaper_mode: "dynamic".to_string(),
             wallpaper_preset: 0,
             wallpaper_image_path: String::new(),
@@ -79,17 +100,27 @@ pub fn app_root_dir() -> PathBuf {
     std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
 }
 
-pub fn config_dir() -> PathBuf {
-    let local = app_root_dir().join("config");
-    if local.exists() || std::fs::create_dir_all(&local).is_ok() {
-        return local;
+/// 用户可写数据根目录：
+/// - 源码开发目录下使用项目根目录；
+/// - 安装版统一写入 `%LOCALAPPDATA%\AudioBook Downloader`，避免 `Program Files` 无写权限。
+pub fn data_root_dir() -> PathBuf {
+    let root = app_root_dir();
+    if root.join("Cargo.toml").is_file() {
+        return root;
     }
     if let Some(base) = dirs::data_local_dir() {
-        let dir = base.join("AudioBookDownloader").join("config");
-        let _ = std::fs::create_dir_all(&dir);
-        return dir;
+        let dir = base.join("AudioBook Downloader");
+        if std::fs::create_dir_all(&dir).is_ok() {
+            return dir;
+        }
     }
-    PathBuf::from("config")
+    root
+}
+
+pub fn config_dir() -> PathBuf {
+    let dir = data_root_dir().join("config");
+    let _ = std::fs::create_dir_all(&dir);
+    dir
 }
 
 pub fn lrts_auth_file() -> PathBuf {

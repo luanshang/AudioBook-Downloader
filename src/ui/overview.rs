@@ -3,7 +3,7 @@
 use crate::ui::glass::{
     GlassTheme, glass_badge, glass_card, glass_pill, glass_row, glass_squircle, kpi_card,
 };
-use crate::ui::state::{AppState, NavPage, OverviewTab};
+use crate::ui::state::{AppState, NavPage, OverviewTab, SettingsCategory};
 use crate::ui::{scrollable_box, svg_icon};
 use rune::tok::motion;
 use rune::{Color, Cursor, El, TextStyle, Tx, col, el, row, text};
@@ -77,7 +77,10 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
             mode_text,
             "当前壁纸",
             wp_text,
-            |s| s.page = NavPage::Wallpaper,
+            |s| {
+                s.page = NavPage::Settings;
+                s.settings_cat = SettingsCategory::Wallpaper;
+            },
         ));
 
     // Row 2 Left: SEDELA 风格文件夹标签玻璃面板
@@ -258,7 +261,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
                         .font(TextStyle::new(14.0, 600.0))
                         .color(g.text_primary),
                 )
-                .child(glass_badge(g, "Rust + Rune v0.2", Some(g.accent))),
+                .child(glass_badge(g, concat!("Rust + Rune v", env!("CARGO_PKG_VERSION")), Some(g.accent))),
         )
         .child(seg_bar)
         .child(
@@ -304,7 +307,10 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
                 .child(
                     glass_pill(g, true)
                         .grow(1.0)
-                        .on_press(|s: &mut AppState| s.page = NavPage::Wallpaper)
+                        .on_press(|s: &mut AppState| {
+                            s.page = NavPage::Settings;
+                            s.settings_cat = SettingsCategory::Wallpaper;
+                        })
                         .child(
                             text("壁纸与玻璃工坊")
                                 .font(TextStyle::new(12.5, 600.0))
