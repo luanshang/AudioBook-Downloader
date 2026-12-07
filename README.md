@@ -47,7 +47,7 @@ cargo build --release
 python build\packaging\build_all.py
 ```
 
-安装程序输出至 `Release/AudioBook Downloader-v0.0.3-setup.exe`（`Release/` 目录已由 `.gitignore` 忽略，发布包统一托管于 [GitHub Releases](https://github.com/luanshang/AudioBook-Downloader/releases/latest)）。
+安装程序输出至 `Release/AudioBook Downloader-v0.0.4-setup.exe`（`Release/` 目录已由 `.gitignore` 忽略，发布包统一托管于 [GitHub Releases](https://github.com/luanshang/AudioBook-Downloader/releases/latest)）。
 
 ### Rune 无头渲染截图调试
 
@@ -64,7 +64,7 @@ cargo run -- --snap settings.png --scene settings
 ## 项目结构
 
 ```text
-Cargo.toml               Rust 工程与内置 third_party/rune 依赖配置（当前版本 0.0.3）
+Cargo.toml               Rust 工程与内置 third_party/rune 依赖配置（当前版本 0.0.4）
 build.rs                 Windows 可执行文件资源与图标嵌入脚本
 third_party/rune/        内嵌的 Rune 框架源码与 vendor 补丁（含 WSOLA 变速不变调）
 assets/                  内嵌应用图标、SVG 图标与 Leon Sans 字体资源

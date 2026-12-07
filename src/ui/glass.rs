@@ -107,14 +107,14 @@ pub const ACCENT_SPECS: [AccentSpec; 6] = [
         light_solid: rgb(207, 55, 96),     // #cf3760
         light_contrast: Color::WHITE,
     },
-    // 5: Graphite 石墨灰
+    // 5: Graphite 石墨灰（默认：暗色下采用深石墨钢灰底配高对比白字，避免刺眼白底）
     AccentSpec {
         name: "石墨灰",
         dark_text: rgb(214, 217, 226),     // #d6d9e2
-        dark_solid: rgb(230, 232, 238),    // #e6e8ee
-        dark_contrast: rgb(17, 19, 24),    // #111318
+        dark_solid: rgb(62, 68, 84),       // #3e4454 深石墨按钮底
+        dark_contrast: rgb(244, 246, 250), // #f4f6fa 高对比白字
         light_text: rgb(43, 47, 56),       // #2b2f38
-        light_solid: rgb(31, 34, 41),      // #1f2229
+        light_solid: rgb(43, 47, 56),      // #2b2f38
         light_contrast: Color::WHITE,
     },
 ];

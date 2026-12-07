@@ -102,7 +102,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
                             text("导入静态图片壁纸")
                                 .font(TextStyle::new(12.5, 600.0))
                                 .color(if s.config.wallpaper_mode == "image" {
-                                    Color::WHITE
+                                    g.accent_contrast
                                 } else {
                                     g.text_primary
                                 }),
@@ -131,7 +131,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
                             text("导入动态视频壁纸")
                                 .font(TextStyle::new(12.5, 600.0))
                                 .color(if s.config.wallpaper_mode == "video" {
-                                    Color::WHITE
+                                    g.accent_contrast
                                 } else {
                                     g.text_primary
                                 }),

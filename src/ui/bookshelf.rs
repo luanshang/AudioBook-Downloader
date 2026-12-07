@@ -100,7 +100,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
                     .child(
                         text("打开专辑")
                             .font(TextStyle::new(12.0, 600.0))
-                            .color(Color::WHITE),
+                            .color(g.accent_contrast),
                     ),
             )
             .child(
@@ -162,6 +162,6 @@ fn filter_pill(g: &GlassTheme, label: &'static str, value: &'static str, active:
         .child(
             text(label)
                 .font(TextStyle::new(12.0, if active { 600.0 } else { 500.0 }))
-                .color(if active { Color::WHITE } else { g.text_primary }),
+                .color(if active { g.accent_contrast } else { g.text_primary }),
         )
 }

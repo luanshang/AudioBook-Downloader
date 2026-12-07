@@ -251,7 +251,7 @@ fn general_view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> E
                                     .child(
                                         text(label)
                                             .font(TextStyle::new(12.0, if active { 600.0 } else { 500.0 }))
-                                            .color(if active { Color::WHITE } else { g.text_primary }),
+                                            .color(if active { g.accent_contrast } else { g.text_primary }),
                                     )
                             }),
                         ),
@@ -292,7 +292,7 @@ fn general_view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> E
                                 .child(
                                     text("自动降级")
                                         .font(TextStyle::new(12.0, if active { 600.0 } else { 500.0 }))
-                                        .color(if active { Color::WHITE } else { g.text_primary }),
+                                        .color(if active { g.accent_contrast } else { g.text_primary }),
                                 )
                         })
                         .child({
@@ -309,7 +309,7 @@ fn general_view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> E
                                 .child(
                                     text("不降级")
                                         .font(TextStyle::new(12.0, if active { 600.0 } else { 500.0 }))
-                                        .color(if active { Color::WHITE } else { g.text_primary }),
+                                        .color(if active { g.accent_contrast } else { g.text_primary }),
                                 )
                         }),
                 )
@@ -335,7 +335,7 @@ fn general_view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> E
                             s.worker.save_config_async(s.config.clone());
                             s.settings_status = "设置已保存".into();
                         })
-                        .child(text("保存设置").font(TextStyle::new(12.5, 600.0)).color(Color::WHITE)),
+                        .child(text("保存设置").font(TextStyle::new(12.5, 600.0)).color(g.accent_contrast)),
                 )
                 .child(
                     glass_pill(g, false)
@@ -421,7 +421,7 @@ fn general_view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> E
                         .child(
                             text(if s.convert_running { "转换中..." } else { "开始批量转换" })
                                 .font(TextStyle::new(12.5, 600.0))
-                                .color(Color::WHITE),
+                                .color(g.accent_contrast),
                         ),
                 )
                 .child(if s.convert_running {

@@ -314,7 +314,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
                         .child(
                             text("壁纸与玻璃工坊")
                                 .font(TextStyle::new(12.5, 600.0))
-                                .color(Color::WHITE),
+                                .color(g.accent_contrast),
                         ),
                 )
                 .child(
@@ -389,7 +389,7 @@ fn tab_pill(g: &GlassTheme, label: &str, active: bool, on_press: fn(&mut AppStat
         .child(
             text(label)
                 .font(TextStyle::new(12.5, if active { 600.0 } else { 500.0 }))
-                .color(if active { Color::WHITE } else { g.text_primary }),
+                .color(if active { g.accent_contrast } else { g.text_primary }),
         )
 }
 

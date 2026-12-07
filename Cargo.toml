@@ -1,6 +1,6 @@
 [package]
 name = "audiobook-downloader"
-version = "0.0.3"
+version = "0.0.4"
 edition = "2024"
 description = "多平台有声书检索、试听与下载工具（Rust + Rune）"
 

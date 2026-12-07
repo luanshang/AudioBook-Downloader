@@ -20,10 +20,10 @@ fn main() {
     logger::info("main", "========== 有声书下载器（Rust + Rune 液态玻璃版）启动 ==========");
     let _ = rune::set_app_icon(APP_ICON_PNG);
 
-    let mut spec = AppSpec::new("有声书下载器", (1180.0, 760.0), AppState::new, shell::view);
+    let mut spec = AppSpec::new("有声书下载器", (1420.0, 860.0), AppState::new, shell::view);
     spec.fonts = APP_FONTS;
     spec.families = (FONT_SANS_STACK, FONT_MONO_STACK);
-    spec.min_size = Some((940.0, 600.0));
+    spec.min_size = Some((1160.0, 660.0));
     spec.setup = Some(|s: &mut AppState, waker| s.setup(waker));
     spec.poll = Some(|s: &mut AppState, now: f64, tx: &mut Tx| s.poll(now, tx));
     spec.scenes = &[
@@ -94,7 +94,7 @@ mod tests {
     fn app_renders_all_pages_and_switches_navigation() {
         let mut state = AppState::new();
         state.show_disclaimer_modal = false;
-        let mut rt = Runtime::new(state, shell::view, (1180.0, 760.0), Env::new(true, 1.0));
+        let mut rt = Runtime::new(state, shell::view, (1420.0, 860.0), Env::new(true, 1.0));
         rt.frame(0.0);
         assert!(rt.find("page-overview").is_some());
 

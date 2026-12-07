@@ -57,7 +57,7 @@ pub struct AppConfig {
     pub glass_opacity: f32,
     /// 背景暗化遮罩 (0.0 .. 0.65)
     pub wallpaper_dim: f32,
-    /// 强调色预设：0=落日橘(SEDELA) 1=电光蓝(RETRADE) 2=翡翠绿 3=紫罗兰 4=玫瑰粉
+    /// 强调色预设：0=棱镜紫蓝 1=极光青 2=翡翠绿 3=琥珀金 4=玫瑰红 5=石墨灰（默认）
     pub accent_index: usize,
 }
 
@@ -84,7 +84,7 @@ impl Default for AppConfig {
             glass_blur: 22.0,
             glass_opacity: 0.12,
             wallpaper_dim: 0.18,
-            accent_index: 0,
+            accent_index: 5,
         }
     }
 }

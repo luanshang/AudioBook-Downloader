@@ -117,7 +117,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                         .h(30.0)
                         .px(12.0)
                         .on_press(|s: &mut AppState| s.lrts_open_download_all_dialog())
-                        .child(text("全部下载").font(TextStyle::new(12.0, 600.0)).color(Color::WHITE)),
+                        .child(text("全部下载").font(TextStyle::new(12.0, 600.0)).color(g.accent_contrast)),
                 ),
         )
         .child(
@@ -142,7 +142,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                         .h(32.0)
                         .px(16.0)
                         .on_press(|s: &mut AppState| s.lrts_do_search(false))
-                        .child(text("搜索（缓存）").font(TextStyle::new(12.5, 600.0)).color(Color::WHITE)),
+                        .child(text("搜索（缓存）").font(TextStyle::new(12.5, 600.0)).color(g.accent_contrast)),
                 )
                 .child(
                     glass_pill(g, false)
@@ -385,7 +385,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                         .child(
                             text(if in_shelf { "★ 已在书架" } else { "+ 加入书架" })
                                 .font(TextStyle::new(11.5, 600.0))
-                                .color(if in_shelf { Color::WHITE } else { g.text_primary }),
+                                .color(if in_shelf { g.accent_contrast } else { g.text_primary }),
                         )
                 }),
         )
@@ -452,7 +452,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                         .h(30.0)
                         .px(14.0)
                         .on_press(|s: &mut AppState| s.lrts_download_selected())
-                        .child(text("下载选中").font(TextStyle::new(12.0, 600.0)).color(Color::WHITE)),
+                        .child(text("下载选中").font(TextStyle::new(12.0, 600.0)).color(g.accent_contrast)),
                 )
                 .child(
                     glass_pill(g, false)
