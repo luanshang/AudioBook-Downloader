@@ -413,7 +413,7 @@ impl AppState {
     }
 
     pub fn set_accent_index(&mut self, idx: usize) {
-        self.config.accent_index = idx.min(4);
+        self.config.accent_index = idx.min(crate::ui::glass::ACCENT_PRESETS.len().saturating_sub(1));
         self.worker.save_config_async(self.config.clone());
     }
 

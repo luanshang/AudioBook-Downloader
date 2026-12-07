@@ -14,7 +14,7 @@ use crate::player::format_seconds;
 use crate::ui::glass::{GlassTheme, eq_bars, glass_pill, glass_squircle};
 use crate::ui::state::AppState;
 use rune::tok::motion;
-use rune::{Color, El, Image, ScrollSpec, TextStyle, Tx, col, el, row, text};
+use rune::{El, Image, ScrollSpec, TextStyle, Tx, col, el, row, text};
 use rune_kit::{Kit, ScrollBar, Slider};
 
 pub const DISCLAIMER_SHORT: &str = "本软件仅提供网络资料检索、播放和下载工具。用户必须确保所有操作及下载内容合法合规，并自行承担因侵权、传播、商业使用、账号共享、第三方网站或网络服务引发的全部责任。下载内容仅限合法的学习交流用途，请尊重作者版权并支持原创。完整条款可在设置页面的“版权与免责声明”中查看。使用本软件即表示你已阅读并同意相关声明。";
@@ -145,7 +145,7 @@ pub fn player_bar(
                         .child(
                             text(if playing { "❚❚ 暂停" } else { "▶ 播放" })
                                 .font(TextStyle::new(12.5, 600.0))
-                                .color(Color::WHITE),
+                                .color(g.accent_contrast),
                         ),
                 )
                 .child(
@@ -177,7 +177,7 @@ pub fn player_bar(
                         .child(
                             text(rate_label)
                                 .font(TextStyle::new(11.5, 600.0).features("'tnum' 1"))
-                                .color(if rate_active { Color::WHITE } else { g.text_primary }),
+                                .color(if rate_active { g.accent_contrast } else { g.text_primary }),
                         ),
                 )
                 .child(
@@ -227,21 +227,23 @@ pub fn player_bar(
                 .color(g.text_muted),
         );
 
-    // 无外框、无独立背景与阴影，直接融于壁纸背景
+    // Prism 底部停靠播放条（沉稳表面 + 1px 细腻边框）
     col()
         .key("player-bar")
         .w_full()
-        .px(8.0)
-        .pt(6.0)
-        .pb(2.0)
+        .px(14.0)
+        .py(8.0)
         .gap(6.0)
+        .radius(10.0)
+        .fill(g.surface_card)
+        .border(1.0, g.rim_subtle)
         .motion(motion::SNAPPY)
         .child(controls)
         .child(progress)
 }
 
 pub const FONT_SANS_STACK: &str =
-    "\"Leon Sans\", \"Microsoft YaHei UI\", \"Microsoft YaHei\", \"Segoe UI\", Inter, sans-serif";
+    "\"Inter\", \"Segoe UI Variable Text\", \"Microsoft YaHei UI\", \"Microsoft YaHei\", \"Leon Sans\", sans-serif";
 pub const FONT_MONO_STACK: &str =
     "Consolas, \"Cascadia Mono\", ui-monospace, monospace";
 

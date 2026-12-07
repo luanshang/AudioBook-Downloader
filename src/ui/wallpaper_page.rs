@@ -4,7 +4,6 @@ use crate::ui::glass::{ACCENT_PRESETS, GlassTheme, glass_badge, glass_card, glas
 use crate::ui::scrollable_box;
 use crate::ui::state::AppState;
 use crate::ui::wallpaper::WALLPAPER_PRESETS;
-use rune::tok::motion;
 use rune::{Color, ColorScheme, Cursor, El, FileDialogOptions, TextStyle, Tx, col, el, row, text};
 use rune_kit::{Kit, Slider};
 
@@ -172,34 +171,41 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
         )
         .child(custom_card);
 
-    // 右侧：液态玻璃实时参数调节 + 强调色 + 深浅背景切换
-    let mut swatches = row().w_full().gap(10.0).center_y();
-    for (idx, (name, color)) in ACCENT_PRESETS.iter().enumerate() {
-        let active = s.config.accent_index == idx;
-        swatches = swatches.child(
-            col()
-                .key(format!("accent-{idx}"))
-                .center()
-                .gap(4.0)
-                .cursor(Cursor::Pointer)
-                .on_press(move |s: &mut AppState| s.set_accent_index(idx))
-                .child(
-                    el().size(28.0, 28.0)
-                        .radius(14.0)
-                        .fill(*color)
-                        .border(
-                            if active { 2.5 } else { 1.0 },
-                            if active { Color::WHITE } else { g.rim_top },
-                        )
-                        .shadow(3.0, 10.0, if active { color.alpha(0.5) } else { Color::TRANSPARENT })
-                        .motion(motion::SNAPPY),
-                )
-                .child(
-                    text(*name)
-                        .font(TextStyle::new(10.5, if active { 600.0 } else { 400.0 }))
-                        .color(if active { g.text_primary } else { g.text_muted }),
-                ),
-        );
+    // 右侧：Prism 主题切换 + 6 套校准强调色 + 侧栏玻璃材质微调
+    let mut swatches = col().w_full().gap(8.0);
+    for (row_idx, chunk) in ACCENT_PRESETS.chunks(3).enumerate() {
+        let mut r = row().w_full().gap(8.0);
+        for (col_idx, (name, color)) in chunk.iter().enumerate() {
+            let idx = row_idx * 3 + col_idx;
+            let active = s.config.accent_index == idx;
+            r = r.child(
+                glass_row(g, active)
+                    .key(format!("accent-{idx}"))
+                    .grow(1.0)
+                    .h(36.0)
+                    .px(10.0)
+                    .gap(8.0)
+                    .center_y()
+                    .cursor(Cursor::Pointer)
+                    .on_press(move |s: &mut AppState| s.set_accent_index(idx))
+                    .child(
+                        el().size(16.0, 16.0)
+                            .radius(8.0)
+                            .fill(*color)
+                            .border(
+                                if active { 2.0 } else { 1.0 },
+                                if active { Color::WHITE } else { g.rim_subtle },
+                            ),
+                    )
+                    .child(
+                        text(*name)
+                            .font(TextStyle::new(11.5, if active { 600.0 } else { 500.0 }))
+                            .color(if active { g.text_primary } else { g.text_secondary })
+                            .truncate(),
+                    ),
+            );
+        }
+        swatches = swatches.child(r);
     }
 
     let bg_mode_pills = row()
@@ -210,9 +216,9 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
                 .grow(1.0)
                 .on_press_tx(|s: &mut AppState, tx: &mut Tx| s.set_appearance(ColorScheme::Dark, tx))
                 .child(
-                    text("深色背景")
-                        .font(TextStyle::new(12.5, 600.0))
-                        .color(if s.appearance == ColorScheme::Dark { Color::WHITE } else { g.text_primary }),
+                    text("Obsidian 暗色")
+                        .font(TextStyle::new(12.0, 600.0))
+                        .color(if s.appearance == ColorScheme::Dark { g.accent_contrast } else { g.text_primary }),
                 ),
         )
         .child(
@@ -220,9 +226,9 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
                 .grow(1.0)
                 .on_press_tx(|s: &mut AppState, tx: &mut Tx| s.set_appearance(ColorScheme::Light, tx))
                 .child(
-                    text("浅色背景")
-                        .font(TextStyle::new(12.5, 600.0))
-                        .color(if s.appearance == ColorScheme::Light { Color::WHITE } else { g.text_primary }),
+                    text("Porcelain 浅色")
+                        .font(TextStyle::new(12.0, 600.0))
+                        .color(if s.appearance == ColorScheme::Light { g.accent_contrast } else { g.text_primary }),
                 ),
         )
         .child(
@@ -231,8 +237,8 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
                 .on_press_tx(|s: &mut AppState, tx: &mut Tx| s.set_appearance(ColorScheme::System, tx))
                 .child(
                     text("跟随系统")
-                        .font(TextStyle::new(12.5, 600.0))
-                        .color(if s.appearance == ColorScheme::System { Color::WHITE } else { g.text_primary }),
+                        .font(TextStyle::new(12.0, 600.0))
+                        .color(if s.appearance == ColorScheme::System { g.accent_contrast } else { g.text_primary }),
                 ),
         );
 
@@ -347,12 +353,12 @@ fn slider_row(g: &GlassTheme, _k: &Kit, label: &str, value: &str, slider: El) ->
 fn preset_swatch(idx: usize, dark: bool) -> El {
     let (top, bot) = match (idx, dark) {
         (0, true) => (
-            Color { r: 0.88, g: 0.42, b: 0.16, a: 1.0 },
-            Color { r: 0.12, g: 0.10, b: 0.18, a: 1.0 },
+            Color { r: 100.0 / 255.0, g: 97.0 / 255.0, b: 242.0 / 255.0, a: 1.0 },
+            Color { r: 13.0 / 255.0, g: 18.0 / 255.0, b: 30.0 / 255.0, a: 1.0 },
         ),
         (0, false) => (
-            Color { r: 1.00, g: 0.72, b: 0.52, a: 1.0 },
-            Color { r: 0.68, g: 0.84, b: 0.96, a: 1.0 },
+            Color { r: 142.0 / 255.0, g: 140.0 / 255.0, b: 255.0 / 255.0, a: 1.0 },
+            Color { r: 215.0 / 255.0, g: 230.0 / 255.0, b: 246.0 / 255.0, a: 1.0 },
         ),
         (1, true) => (
             Color { r: 0.24, g: 0.48, b: 0.98, a: 1.0 },
