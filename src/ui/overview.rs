@@ -78,7 +78,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
             "当前壁纸",
             wp_text,
             |s| {
-                s.page = NavPage::Settings;
+                s.settings_open = true;
                 s.settings_cat = SettingsCategory::Wallpaper;
             },
         ));
@@ -308,7 +308,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
                     glass_pill(g, true)
                         .grow(1.0)
                         .on_press(|s: &mut AppState| {
-                            s.page = NavPage::Settings;
+                            s.settings_open = true;
                             s.settings_cat = SettingsCategory::Wallpaper;
                         })
                         .child(
@@ -345,7 +345,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
                 .child(
                     glass_pill(g, false)
                         .grow(1.0)
-                        .on_press(|s: &mut AppState| s.page = NavPage::Settings)
+                        .on_press(|s: &mut AppState| s.settings_open = true)
                         .child(
                             text("FFmpeg 转码")
                                 .font(TextStyle::new(12.0, 500.0))

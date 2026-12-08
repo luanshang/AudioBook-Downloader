@@ -33,6 +33,8 @@ pub struct AppConfig {
     pub ximalaya_cookie: String,
     /// 书架收藏的专辑列表
     pub bookshelf: Vec<BookshelfItem>,
+    /// 书架展示方式："3d" | "list"（默认 "3d"）
+    pub bookshelf_view_mode: String,
     /// 记忆的播放倍速（0.5 ..= 3.0，默认 1.0）
     pub playback_rate: f32,
     /// 记忆的各曲目播放进度（key -> 秒）
@@ -73,6 +75,7 @@ impl Default for AppConfig {
             qidian_cookie: String::new(),
             ximalaya_cookie: String::new(),
             bookshelf: Vec::new(),
+            bookshelf_view_mode: "3d".to_string(),
             playback_rate: 1.0,
             playback_positions: HashMap::new(),
             download_delay: "0".to_string(),

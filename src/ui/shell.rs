@@ -6,7 +6,7 @@
 //! - 首次启动版权与免责声明弹窗
 
 use crate::ui::glass::{GlassTheme, equalizer_bars, glass_badge, glass_squircle};
-use crate::ui::state::{AppState, NavPage, SettingsCategory};
+use crate::ui::state::{AppState, NavPage};
 use crate::ui::{
     DISCLAIMER_SHORT, bookshelf, fmt_duration, lrts, overview, qidian, settings, svg_icon,
     wallpaper, ximalaya,
@@ -139,38 +139,45 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             "起",
             "nav-qidian",
             (!s.qd_chapters.is_empty()).then_some(s.qd_chapters.len()),
-        ))
-        .child(side_section(&g, "工具与外观"))
-        .child(side_settings_shortcut(
-            s,
-            &g,
-            SettingsCategory::Wallpaper,
-            "◐",
-            "壁纸与外观",
-            "nav-wallpaper-shortcut",
-        ))
-        .child(side_nav_item(
-            s,
-            &g,
-            &k,
-            NavPage::Settings,
-            "系统设置",
-            icons.map(|i| &i.settings),
-            "⚙",
-            "nav-settings",
-            None,
         ));
 
     // Prism 侧栏底部实时状态卡（.speedcard 风格）
     let status_card = build_sidebar_status_card(s, &g);
 
-    // 侧栏底栏快捷按钮（主题切换 / 壁纸切换 / 打开下载目录）
+    // 侧栏左下角：弹出式设置按钮 + 快捷主题/目录工具
     let side_foot = row()
         .w_full()
         .px(8.0)
         .pb(8.0)
         .gap(6.0)
         .center_y()
+        .child(
+            row()
+                .key("nav-settings")
+                .role("button")
+                .label("设置")
+                .h(30.0)
+                .px(10.0)
+                .gap(6.0)
+                .center_y()
+                .radius(8.0)
+                .fill(if s.settings_open { g.accent_soft } else { g.surface_pill })
+                .hover(g.surface_row_hover)
+                .border(1.0, if s.settings_open { g.accent_border } else { g.rim_subtle })
+                .cursor(Cursor::Pointer)
+                .motion(motion::SNAPPY)
+                .on_press(|s: &mut AppState| {
+                    s.settings_open = true;
+                    s.open_select = None;
+                })
+                .child(svg_icon(icons.map(|i| &i.settings), 14.0, "⚙", &k))
+                .child(
+                    text("设置")
+                        .font(TextStyle::new(12.0, 500.0))
+                        .color(g.text_primary),
+                ),
+        )
+        .child(el().grow(1.0))
         .child(
             glass_squircle(&g, 30.0)
                 .key("theme-toggle")
@@ -184,23 +191,10 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         )
         .child(
             glass_squircle(&g, 30.0)
-                .key("quick-wp-cycle")
-                .label("切换环境光预设")
-                .on_press(|s: &mut AppState| s.cycle_wallpaper_preset())
-                .child(text("✦").font(TextStyle::new(13.0, 600.0)).color(g.accent)),
-        )
-        .child(
-            glass_squircle(&g, 30.0)
                 .key("quick-open-dir")
                 .label("打开下载目录")
                 .on_press_tx(|s: &mut AppState, tx: &mut Tx| s.open_download_dir("", tx))
                 .child(text("↗").font(TextStyle::new(13.0, 600.0)).color(g.text_primary)),
-        )
-        .child(el().grow(1.0))
-        .child(
-            text(if dark { "Obsidian" } else { "Porcelain" })
-                .font(TextStyle::new(10.5, 500.0))
-                .color(g.text_muted),
         );
 
     let sidebar = col()
@@ -262,14 +256,8 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             },
         ),
         NavPage::Settings => (
-            "设置".to_string(),
-            match s.settings_cat {
-                SettingsCategory::General => "通用设置与音频转码",
-                SettingsCategory::Wallpaper => "主题、强调色与动态壁纸",
-                SettingsCategory::Disclaimer => "版权与免责声明",
-                SettingsCategory::About => "关于应用与架构",
-            }
-            .to_string(),
+            "概览仪表盘".to_string(),
+            format!("本地 {} 个音频 · {} 条缓存", s.local_audio_count, s.cache_entries),
         ),
     };
 
@@ -338,7 +326,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         NavPage::Lrts => lrts::view(s, &k, &g, &mut layer),
         NavPage::Ximalaya => ximalaya::view(s, &k, &g, &mut layer),
         NavPage::Qidian => qidian::view(s, &k, &g, &mut layer),
-        NavPage::Settings => settings::view(s, &k, &g, &mut layer),
+        NavPage::Settings => overview::view(s, &k, &g),
     }
     .transition(Transition::blur_replace());
 
@@ -361,6 +349,33 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                 .padding(12.0)
                 .child(page_el),
         );
+
+    // ===================================================================== //
+    // 2.5 弹出式设置窗口（由左下角「设置」按钮触发，内含通用/壁纸/免责/关于）
+    // ===================================================================== //
+    if s.settings_open {
+        let mut settings_dropdowns = Vec::new();
+        let settings_body = el()
+            .w_full()
+            .h(580.0)
+            .px(16.0)
+            .pb(16.0)
+            .child(settings::view(s, &k, &g, &mut settings_dropdowns));
+
+        Dialog::new("settings-modal", "设置")
+            .open(true)
+            .width(960.0)
+            .fit()
+            .on_close(|s: &mut AppState| {
+                s.settings_open = false;
+                s.open_select = None;
+            })
+            .child(settings_body)
+            .build(&k, &mut layer);
+
+        // 下拉菜单浮层置于设置弹窗之上，避免被模态框遮挡
+        layer.extend(settings_dropdowns);
+    }
 
     // ===================================================================== //
     // 3. 首次启动免责声明弹窗
@@ -522,8 +537,7 @@ fn side_nav_item(
     key: &str,
     count: Option<usize>,
 ) -> El {
-    let active = s.page == page
-        && !(page == NavPage::Settings && s.settings_cat == SettingsCategory::Wallpaper);
+    let active = s.page == page;
     let bg = if active { g.accent_soft } else { Color::TRANSPARENT };
     let border = if active { g.accent_border } else { Color::TRANSPARENT };
 
@@ -544,9 +558,6 @@ fn side_nav_item(
         .motion(motion::SNAPPY)
         .on_press(move |s: &mut AppState| {
             s.page = page;
-            if page == NavPage::Settings && s.settings_cat == SettingsCategory::Wallpaper {
-                s.settings_cat = SettingsCategory::General;
-            }
             s.open_select = None;
         });
 
@@ -582,56 +593,6 @@ fn side_nav_item(
     }
 
     item
-}
-
-fn side_settings_shortcut(
-    s: &AppState,
-    g: &GlassTheme,
-    cat: SettingsCategory,
-    glyph: &str,
-    label: &str,
-    key: &str,
-) -> El {
-    let active = s.page == NavPage::Settings && s.settings_cat == cat;
-    let bg = if active { g.accent_soft } else { Color::TRANSPARENT };
-    let border = if active { g.accent_border } else { Color::TRANSPARENT };
-    row()
-        .key(key)
-        .role("tab")
-        .label(label)
-        .w_full()
-        .h(34.0)
-        .px(10.0)
-        .gap(9.0)
-        .center_y()
-        .radius(8.0)
-        .fill(bg)
-        .hover(if active { g.accent_solid.alpha(0.22) } else { g.surface_row_hover })
-        .border(1.0, border)
-        .cursor(Cursor::Pointer)
-        .motion(motion::SNAPPY)
-        .on_press(move |s: &mut AppState| {
-            s.page = NavPage::Settings;
-            s.settings_cat = cat;
-            s.open_select = None;
-        })
-        .child(
-            row()
-                .size(16.0, 16.0)
-                .center()
-                .child(
-                    text(glyph)
-                        .font(TextStyle::new(13.0, 600.0))
-                        .color(if active { g.accent } else { g.text_secondary }),
-                ),
-        )
-        .child(
-            text(label)
-                .font(TextStyle::new(13.0, if active { 600.0 } else { 500.0 }))
-                .color(if active { g.text_primary } else { g.text_secondary })
-                .grow(1.0)
-                .truncate(),
-        )
 }
 
 fn build_sidebar_status_card(s: &AppState, g: &GlassTheme) -> El {

@@ -62,13 +62,14 @@ fn main() {
         }),
         ("wallpaper", |s| {
             s.show_disclaimer_modal = false;
-            s.page = NavPage::Settings;
+            s.settings_open = true;
             s.settings_cat = SettingsCategory::Wallpaper;
             s.appearance = ColorScheme::Dark;
         }),
         ("settings", |s| {
             s.show_disclaimer_modal = false;
-            s.page = NavPage::Settings;
+            s.settings_open = true;
+            s.settings_cat = SettingsCategory::General;
         }),
     ];
 
@@ -103,7 +104,6 @@ mod tests {
             ("nav-lrts", NavPage::Lrts, "page-lrts"),
             ("nav-ximalaya", NavPage::Ximalaya, "page-ximalaya"),
             ("nav-qidian", NavPage::Qidian, "page-qidian"),
-            ("nav-settings", NavPage::Settings, "page-settings"),
         ] {
             let (x, y) = rt.find(nav_key).unwrap();
             rt.pointer_down(x, y);
@@ -112,6 +112,14 @@ mod tests {
             assert_eq!(rt.state.page, expected_page);
             assert!(rt.find(page_key).is_some());
         }
+
+        // 左下角弹出式设置按钮
+        let (sx, sy) = rt.find("nav-settings").unwrap();
+        rt.pointer_down(sx, sy);
+        rt.pointer_up(sx, sy);
+        rt.frame(0.016);
+        assert!(rt.state.settings_open);
+        assert!(rt.find("page-settings").is_some());
 
         let (wx, wy) = rt.find("cat-wallpaper").unwrap();
         rt.pointer_down(wx, wy);

@@ -194,7 +194,8 @@ pub struct AppState {
     pub qd_cookie_edit: TextEdit,
     pub qd_login_status: String,
 
-    // 设置页状态
+    // 设置页状态（弹出式模态框）
+    pub settings_open: bool,
     pub settings_cat: SettingsCategory,
     pub save_dir_edit: TextEdit,
     pub settings_status: String,
@@ -318,6 +319,7 @@ impl AppState {
             qd_cookie_edit: TextEdit::new(&qd_cookie),
             qd_login_status: "在浏览器扫码后可复制起点 Cookie 粘贴应用".into(),
 
+            settings_open: false,
             settings_cat: SettingsCategory::General,
             save_dir_edit: TextEdit::new(&save_dir),
             settings_status: String::new(),
