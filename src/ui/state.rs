@@ -1054,6 +1054,38 @@ impl AppState {
             if self.config.playback_positions.remove(&ended_key).is_some() {
                 self.worker.save_config_async(self.config.clone());
             }
+            // 当前集播完自动连播下一集（全平台支持，懒人听书跨页时自动翻页）
+            match self.player.platform {
+                Some(Platform::Lrts) => {
+                    if let Some(cur) = self.player.track_index {
+                        let next = cur + 1;
+                        if next < self.lrts_tracks.len() {
+                            self.lrts_page = (next / self.lrts_page_size) + 1;
+                            self.lrts_play_track(next);
+                            changed = true;
+                        }
+                    }
+                }
+                Some(Platform::Ximalaya) => {
+                    if let Some(cur) = self.player.track_index {
+                        let next = cur + 1;
+                        if next < self.xm_tracks.len() {
+                            self.xm_play_track(next);
+                            changed = true;
+                        }
+                    }
+                }
+                Some(Platform::Qidian) => {
+                    if let Some(cur) = self.player.track_index {
+                        let next = cur + 1;
+                        if next < self.qd_chapters.len() {
+                            self.qd_play_chapter(next);
+                            changed = true;
+                        }
+                    }
+                }
+                None => {}
+            }
         } else if self.player.is_playing {
             self.save_current_playback_progress(false);
         }
