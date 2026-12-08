@@ -410,7 +410,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     }
 
     // ===================================================================== //
-    // 4. Prism 右下角悬浮玻璃 Toast（自动消失 + 可选中/一键复制）
+    // 4. Prism 右下角悬浮玻璃 Toast（自适应高度 + 宽幅自动换行 + 文字可直接选中复制）
     // ===================================================================== //
     if let Some(toast) = &s.toast {
         let dot_color = if toast.is_error { g.danger } else { g.accent };
@@ -419,30 +419,30 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         } else {
             g.rim_top
         };
-        let copy_label = if toast.copied { "✓ 已复制" } else { "复制" };
         let toast_el = row()
             .key(format!("toast-{}", toast.id))
-            .pin(None, Some(22.0), None, Some(72.0))
-            .w(400.0)
+            // pin(left, top, right, bottom): top=None 保证高度严格贴合文字，不再竖向撑满窗口
+            .pin(None, None, Some(22.0), Some(76.0))
+            .w(560.0)
             .px(12.0)
-            .py(10.0)
+            .py(9.0)
             .gap(10.0)
             .center_y()
-            .radius(12.0)
+            .radius(10.0)
             .backdrop_blur(g.blur)
             .fill(g.glass_strong)
             .border_gradient(1.0, border_top, g.rim_bottom)
-            .shadow(8.0, 26.0, g.shadow_card)
+            .shadow(6.0, 22.0, g.shadow_card)
             .transition(Transition::slide())
             .child(
                 row()
-                    .size(28.0, 28.0)
+                    .size(22.0, 22.0)
                     .center()
-                    .radius(8.0)
+                    .radius(6.0)
                     .fill(dot_color.alpha(0.16))
                     .child(
                         text(if toast.is_error { "!" } else { "✓" })
-                            .font(TextStyle::new(13.0, 700.0))
+                            .font(TextStyle::new(11.5, 700.0))
                             .color(dot_color),
                     ),
             )
@@ -457,33 +457,12 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             )
             .child(
                 row()
-                    .key("toast-copy")
-                    .role("button")
-                    .label("复制消息内容")
-                    .h(26.0)
-                    .px(9.0)
-                    .center()
-                    .radius(7.0)
-                    .fill(if toast.copied { g.accent_solid } else { g.surface_pill })
-                    .hover(if toast.copied { g.accent_solid } else { g.surface_row_hover })
-                    .border(1.0, g.rim_subtle)
-                    .cursor(Cursor::Pointer)
-                    .motion(motion::SNAPPY)
-                    .on_press_tx(|s: &mut AppState, tx: &mut Tx| s.copy_toast(tx))
-                    .child(
-                        text(copy_label)
-                            .font(TextStyle::new(11.0, 600.0))
-                            .color(if toast.copied { g.accent_contrast } else { g.text_primary }),
-                    ),
-            )
-            .child(
-                row()
                     .key("toast-close")
                     .role("button")
                     .label("关闭提示")
-                    .size(24.0, 24.0)
+                    .size(22.0, 22.0)
                     .center()
-                    .radius(7.0)
+                    .radius(6.0)
                     .fill(Color::TRANSPARENT)
                     .hover(g.surface_row_hover)
                     .cursor(Cursor::Pointer)
