@@ -227,16 +227,14 @@ pub fn player_bar(
                 .color(g.text_muted),
         );
 
-    // Prism 底部停靠播放条（沉稳表面 + 1px 细腻边框）
+    // 无外框、无独立背景与边框，直接融于底层画布
     col()
         .key("player-bar")
         .w_full()
-        .px(14.0)
-        .py(8.0)
+        .px(8.0)
+        .pt(6.0)
+        .pb(2.0)
         .gap(6.0)
-        .radius(10.0)
-        .fill(g.surface_card)
-        .border(1.0, g.rim_subtle)
         .motion(motion::SNAPPY)
         .child(controls)
         .child(progress)
