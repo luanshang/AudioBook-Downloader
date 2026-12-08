@@ -5,7 +5,7 @@ use crate::ui::state::{AppState, LrtsLoginMode, OpenSelect};
 use crate::ui::{fmt_duration, player_bar, scrollable_box};
 use rune::{Color, Cursor, El, TextStyle, Tx, col, el, row, text};
 use rune_kit::{
-    Button, ButtonVariant, Checkbox, ControlSize, Dialog, Divider, Kit, RadioItem, Select,
+    Button, ButtonVariant, Checkbox, ControlSize, Dialog, Kit, RadioItem, Select,
     SelectAppearance, Spinner, TextArea, TextInput,
 };
 
@@ -628,7 +628,7 @@ fn build_login_dialog(s: &AppState, k: &Kit, layer: &mut Vec<El>) {
                 .w_full()
                 .gap(16.0)
                 .child(mode_list)
-                .child(Divider::vertical().build(k))
+                .child(el().w(1.0).h(150.0).fill(k.c.border_base))
                 .child(detail),
         )
         .child(

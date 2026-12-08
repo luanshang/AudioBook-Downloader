@@ -5,7 +5,7 @@ use crate::ui::state::{AppState, QidianLoginMode};
 use crate::ui::{player_bar, scrollable_box};
 use rune::{Color, Cursor, El, TextStyle, Tx, col, el, row, text};
 use rune_kit::{
-    Button, ButtonVariant, Dialog, Divider, Kit, RadioItem, Spinner, TextArea, TextInput,
+    Button, ButtonVariant, Dialog, Kit, RadioItem, Spinner, TextArea, TextInput,
 };
 
 pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
@@ -372,7 +372,7 @@ fn build_login_dialog(s: &AppState, k: &Kit, layer: &mut Vec<El>) {
                 .w_full()
                 .gap(16.0)
                 .child(modes)
-                .child(Divider::vertical().build(k))
+                .child(el().w(1.0).h(140.0).fill(k.c.border_base))
                 .child(detail),
         )
         .child(
