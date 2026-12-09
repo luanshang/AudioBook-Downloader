@@ -41,6 +41,34 @@ fn main() {
             s.show_disclaimer_modal = false;
             s.page = NavPage::Bookshelf;
             s.appearance = ColorScheme::Dark;
+            s.config.bookshelf_settings.view_mode = "realistic".to_string();
+            if s.config.bookshelf.is_empty() {
+                for (i, (plat, title)) in [
+                    ("lrts", "深空彼岸"),
+                    ("lrts", "仙逆"),
+                    ("ximalaya", "牧神记"),
+                    ("qidian", "斗罗大陆外传"),
+                    ("lrts", "凡人修仙传"),
+                    ("ximalaya", "诡秘之主"),
+                    ("qidian", "剑来"),
+                    ("lrts", "雪中悍刀行"),
+                    ("ximalaya", "大奉打更人"),
+                    ("qidian", "庆余年"),
+                ]
+                .iter()
+                .enumerate()
+                {
+                    s.config.bookshelf.push(crate::core::settings::BookshelfItem {
+                        platform: (*plat).to_string(),
+                        album_id: format!("demo_{i}"),
+                        title: (*title).to_string(),
+                        subtitle: "精品有声书".to_string(),
+                        added_at: "2026-12-09".to_string(),
+                        pose: "stand".to_string(),
+                    });
+                }
+            }
+            s.bookshelf_hovered = Some(0);
         }),
         ("lrts", |s| {
             s.show_disclaimer_modal = false;
