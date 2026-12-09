@@ -6,7 +6,7 @@ use serde_json::{Map, Value};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct BookshelfItem {
     /// "lrts" | "ximalaya" | "qidian"
     pub platform: String,
@@ -19,9 +19,29 @@ pub struct BookshelfItem {
     /// 3D 书架单本摆放姿态："upright"(竖立) | "flat"(平躺) | "lean_left"(左倾) | "lean_right"(右倾) | "display"(展陈)
     #[serde(default)]
     pub pose: String,
-    /// 专辑封面图片 URL（用于拟真书脊直接截取封面与网格封面展示）
+    /// 封面网络链接
     #[serde(default)]
     pub cover_url: String,
+    /// 封面本地相册文件路径
+    #[serde(default)]
+    pub cover_local_path: String,
+    /// 书脊网络链接（用于「自定义图片」书脊款式）
+    #[serde(default)]
+    pub spine_url: String,
+    /// 书脊本地相册文件路径（用于「自定义图片」书脊款式）
+    #[serde(default)]
+    pub spine_local_path: String,
+    /// 拟真书脊款式："auto"(随机混搭) | "bunko"(文库贴签) | "colorblock"(拼色头天) |
+    /// "minimal_foil"(极简烫印) | "oriental_gold"(东方金丝) | "avant_garde"(先锋画册) |
+    /// "cover"(封面书脊) | "custom_image"(自定义图片)
+    #[serde(default)]
+    pub spine_style: String,
+    /// 单本书脊自定义宽度（px，None 表示跟随全局拟真书宽）
+    #[serde(default)]
+    pub custom_width: Option<f32>,
+    /// 单本书脊自定义高度（px，None 表示跟随全局拟真书高）
+    #[serde(default)]
+    pub custom_height: Option<f32>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -207,6 +227,10 @@ pub fn cover_cache_key(platform: &str, album_id: &str) -> String {
 
 pub fn cover_cache_path(platform: &str, album_id: &str) -> PathBuf {
     covers_dir().join(format!("{}.img", cover_cache_key(platform, album_id)))
+}
+
+pub fn spine_cache_path(platform: &str, album_id: &str) -> PathBuf {
+    covers_dir().join(format!("{}_spine.img", cover_cache_key(platform, album_id)))
 }
 
 pub fn read_lrts_auth_file() -> Option<Map<String, Value>> {

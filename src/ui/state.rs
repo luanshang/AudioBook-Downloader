@@ -6,7 +6,7 @@ use crate::core::lrts_api::{LrtsSearchItem, LrtsSectionReq, LrtsTrack};
 use crate::core::qidian_api::{QidianBook, QidianChapter};
 use crate::core::settings::{
     self, AppConfig, BookshelfItem, cover_cache_key, cover_cache_path, ensure_dir,
-    normalize_cookie, resolve_download_dir, write_lrts_auth_file,
+    normalize_cookie, resolve_download_dir, spine_cache_path, write_lrts_auth_file,
 };
 use crate::core::ximalaya_api::XimalayaTrack;
 use crate::player::AudioPlayer;
@@ -120,6 +120,14 @@ pub struct AppState {
     pub bookshelf_settings_open: bool,
     pub book_covers: HashMap<String, Image>,
     pub book_cover_inflight: HashSet<String>,
+    pub book_spine_images: HashMap<String, Image>,
+    pub book_spine_inflight: HashSet<String>,
+    // 编辑单本书籍信息模态弹窗状态
+    pub book_edit_index: Option<usize>,
+    pub book_edit_title: TextEdit,
+    pub book_edit_subtitle: TextEdit,
+    pub book_edit_cover_url: TextEdit,
+    pub book_edit_spine_url: TextEdit,
     pub appearance: ColorScheme,
     pub show_disclaimer_modal: bool,
     pub open_select: Option<OpenSelect>,
@@ -264,6 +272,13 @@ impl AppState {
             bookshelf_settings_open: false,
             book_covers: HashMap::new(),
             book_cover_inflight: HashSet::new(),
+            book_spine_images: HashMap::new(),
+            book_spine_inflight: HashSet::new(),
+            book_edit_index: None,
+            book_edit_title: TextEdit::new(""),
+            book_edit_subtitle: TextEdit::new(""),
+            book_edit_cover_url: TextEdit::new(""),
+            book_edit_spine_url: TextEdit::new(""),
             appearance,
             show_disclaimer_modal,
             open_select: None,
@@ -370,30 +385,217 @@ impl AppState {
         self.ensure_bookshelf_covers();
     }
 
-    /// 为书架中所有书籍加载本地缓存封面，缺失时在后台静默拉取并缓存。
+    /// 为书架中所有书籍加载本地相册/本地缓存封面与自定义书脊图，缺失时在后台静默拉取并缓存。
     pub fn ensure_bookshelf_covers(&mut self) {
-        let items: Vec<(String, String, String)> = self
+        let items: Vec<(String, String, String, String, String, String)> = self
             .config
             .bookshelf
             .iter()
-            .map(|b| (b.platform.clone(), b.album_id.clone(), b.cover_url.clone()))
+            .map(|b| {
+                (
+                    b.platform.clone(),
+                    b.album_id.clone(),
+                    b.cover_url.clone(),
+                    b.cover_local_path.clone(),
+                    b.spine_url.clone(),
+                    b.spine_local_path.clone(),
+                )
+            })
             .collect();
-        for (platform, album_id, cover_url) in items {
+        for (platform, album_id, cover_url, cover_local, spine_url, spine_local) in items {
             let key = cover_cache_key(&platform, &album_id);
-            if self.book_covers.contains_key(&key) {
-                continue;
-            }
-            let local_path = cover_cache_path(&platform, &album_id);
-            if local_path.is_file() && std::fs::metadata(&local_path).map(|m| m.len() > 128).unwrap_or(false) {
-                if let Some(icons) = &self.icons {
-                    let path_str = local_path.to_string_lossy().to_string();
-                    self.book_covers.insert(key, icons.cache.file(&path_str, 360.0, 1.0));
-                    continue;
+            // 1. 封面图：优先本地相册 -> 缓存文件 -> 网络链接 / 自动回填
+            if !self.book_covers.contains_key(&key) {
+                let mut loaded = false;
+                if !cover_local.trim().is_empty() && std::path::Path::new(cover_local.trim()).is_file() {
+                    if let Some(icons) = &self.icons {
+                        self.book_covers
+                            .insert(key.clone(), icons.cache.file(cover_local.trim(), 360.0, 1.0));
+                        loaded = true;
+                    }
+                }
+                if !loaded {
+                    let local_path = cover_cache_path(&platform, &album_id);
+                    if local_path.is_file()
+                        && std::fs::metadata(&local_path).map(|m| m.len() > 128).unwrap_or(false)
+                    {
+                        if let Some(icons) = &self.icons {
+                            let path_str = local_path.to_string_lossy().to_string();
+                            self.book_covers
+                                .insert(key.clone(), icons.cache.file(&path_str, 360.0, 1.0));
+                            loaded = true;
+                        }
+                    }
+                }
+                if !loaded && self.book_cover_inflight.insert(key.clone()) {
+                    self.worker.fetch_book_cover(
+                        self.config.clone(),
+                        platform.clone(),
+                        album_id.clone(),
+                        cover_url,
+                        false,
+                    );
                 }
             }
-            if self.book_cover_inflight.insert(key) {
+
+            // 2. 自定义书脊图：优先书脊本地相册 -> 缓存文件 -> 书脊网络链接
+            if !self.book_spine_images.contains_key(&key) {
+                let mut loaded = false;
+                if !spine_local.trim().is_empty() && std::path::Path::new(spine_local.trim()).is_file() {
+                    if let Some(icons) = &self.icons {
+                        self.book_spine_images
+                            .insert(key.clone(), icons.cache.file(spine_local.trim(), 360.0, 1.0));
+                        loaded = true;
+                    }
+                }
+                if !loaded && !spine_url.trim().is_empty() {
+                    let local_path = spine_cache_path(&platform, &album_id);
+                    if local_path.is_file()
+                        && std::fs::metadata(&local_path).map(|m| m.len() > 128).unwrap_or(false)
+                    {
+                        if let Some(icons) = &self.icons {
+                            let path_str = local_path.to_string_lossy().to_string();
+                            self.book_spine_images
+                                .insert(key.clone(), icons.cache.file(&path_str, 360.0, 1.0));
+                            loaded = true;
+                        }
+                    }
+                }
+                if !loaded && !spine_url.trim().is_empty() && self.book_spine_inflight.insert(key) {
+                    self.worker
+                        .fetch_book_spine_image(platform, album_id, spine_url, false);
+                }
+            }
+        }
+    }
+
+    pub fn open_book_editor(&mut self, idx: usize) {
+        let Some(item) = self.config.bookshelf.get(idx).cloned() else {
+            return;
+        };
+        self.book_edit_index = Some(idx);
+        self.book_edit_title = TextEdit::new(&item.title);
+        self.book_edit_subtitle = TextEdit::new(&item.subtitle);
+        self.book_edit_cover_url = TextEdit::new(&item.cover_url);
+        self.book_edit_spine_url = TextEdit::new(&item.spine_url);
+    }
+
+    pub fn save_book_editor(&mut self) {
+        let Some(idx) = self.book_edit_index else {
+            return;
+        };
+        let Some(item) = self.config.bookshelf.get_mut(idx) else {
+            self.book_edit_index = None;
+            return;
+        };
+        let new_title = self.book_edit_title.text.trim().to_string();
+        if !new_title.is_empty() {
+            item.title = new_title;
+        }
+        item.subtitle = self.book_edit_subtitle.text.trim().to_string();
+
+        let new_cover_url = self.book_edit_cover_url.text.trim().to_string();
+        let cover_url_changed = new_cover_url != item.cover_url;
+        item.cover_url = new_cover_url.clone();
+
+        let new_spine_url = self.book_edit_spine_url.text.trim().to_string();
+        let spine_url_changed = new_spine_url != item.spine_url;
+        item.spine_url = new_spine_url.clone();
+        if spine_url_changed && !new_spine_url.is_empty() && item.spine_style.is_empty() {
+            item.spine_style = "custom_image".to_string();
+        }
+
+        let platform = item.platform.clone();
+        let album_id = item.album_id.clone();
+        let cover_local = item.cover_local_path.clone();
+        let spine_local = item.spine_local_path.clone();
+        let display_title = item.title.clone();
+
+        let key = cover_cache_key(&platform, &album_id);
+        if cover_url_changed && cover_local.is_empty() {
+            self.book_covers.remove(&key);
+            self.book_cover_inflight.remove(&key);
+            if !new_cover_url.is_empty() {
+                self.book_cover_inflight.insert(key.clone());
+                self.worker.fetch_book_cover(
+                    self.config.clone(),
+                    platform.clone(),
+                    album_id.clone(),
+                    new_cover_url,
+                    true,
+                );
+            }
+        }
+        if spine_url_changed && spine_local.is_empty() {
+            self.book_spine_images.remove(&key);
+            self.book_spine_inflight.remove(&key);
+            if !new_spine_url.is_empty() {
+                self.book_spine_inflight.insert(key);
                 self.worker
-                    .fetch_book_cover(self.config.clone(), platform, album_id, cover_url);
+                    .fetch_book_spine_image(platform, album_id, new_spine_url, true);
+            }
+        }
+
+        self.worker.save_config_async(self.config.clone());
+        self.book_edit_index = None;
+        self.push_toast_now(format!("已保存书籍信息：{display_title}"));
+    }
+
+    pub fn set_book_cover_local(&mut self, idx: usize, path: String) {
+        let Some(item) = self.config.bookshelf.get_mut(idx) else {
+            return;
+        };
+        let key = cover_cache_key(&item.platform, &item.album_id);
+        item.cover_local_path = path.clone();
+        if let Some(icons) = &self.icons {
+            if !path.is_empty() {
+                self.book_covers.insert(key, icons.cache.file(&path, 360.0, 1.0));
+            } else {
+                self.book_covers.remove(&key);
+            }
+        }
+        self.worker.save_config_async(self.config.clone());
+        if path.is_empty() {
+            self.ensure_bookshelf_covers();
+        }
+    }
+
+    pub fn set_book_spine_local(&mut self, idx: usize, path: String) {
+        let Some(item) = self.config.bookshelf.get_mut(idx) else {
+            return;
+        };
+        let key = cover_cache_key(&item.platform, &item.album_id);
+        item.spine_local_path = path.clone();
+        if !path.is_empty() {
+            item.spine_style = "custom_image".to_string();
+        }
+        if let Some(icons) = &self.icons {
+            if !path.is_empty() {
+                self.book_spine_images
+                    .insert(key, icons.cache.file(&path, 360.0, 1.0));
+            } else {
+                self.book_spine_images.remove(&key);
+            }
+        }
+        self.worker.save_config_async(self.config.clone());
+        if path.is_empty() {
+            self.ensure_bookshelf_covers();
+        }
+    }
+
+    pub fn set_book_spine_style(&mut self, idx: usize, style: &str) {
+        if let Some(item) = self.config.bookshelf.get_mut(idx) {
+            item.spine_style = style.to_string();
+            self.worker.save_config_async(self.config.clone());
+        }
+    }
+
+    pub fn set_book_custom_size(&mut self, idx: usize, width: Option<f32>, height: Option<f32>, save: bool) {
+        if let Some(item) = self.config.bookshelf.get_mut(idx) {
+            item.custom_width = width.map(|v| v.round().clamp(20.0, 76.0));
+            item.custom_height = height.map(|v| v.round().clamp(110.0, 250.0));
+            if save {
+                self.worker.save_config_async(self.config.clone());
             }
         }
     }
@@ -664,6 +866,12 @@ impl AppState {
                     added_at,
                     pose: "upright".to_string(),
                     cover_url,
+                    cover_local_path: String::new(),
+                    spine_url: String::new(),
+                    spine_local_path: String::new(),
+                    spine_style: "auto".to_string(),
+                    custom_width: None,
+                    custom_height: None,
                 },
             );
             self.worker.save_config_async(self.config.clone());
@@ -1495,6 +1703,20 @@ impl AppState {
                         if updated {
                             self.worker.save_config_async(self.config.clone());
                         }
+                    }
+                }
+                WorkerEvent::SpineImageReady {
+                    platform,
+                    album_id,
+                    spine_url: _,
+                    local_path,
+                } => {
+                    let key = cover_cache_key(&platform, &album_id);
+                    self.book_spine_inflight.remove(&key);
+                    if let Some(icons) = &self.icons {
+                        let path_str = local_path.to_string_lossy().to_string();
+                        self.book_spine_images
+                            .insert(key, icons.cache.file(&path_str, 360.0, 1.0));
                     }
                 }
             }

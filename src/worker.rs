@@ -73,6 +73,13 @@ pub enum WorkerEvent {
         cover_url: String,
         local_path: PathBuf,
     },
+
+    SpineImageReady {
+        platform: String,
+        album_id: String,
+        spine_url: String,
+        local_path: PathBuf,
+    },
 }
 
 pub struct Worker {
@@ -853,10 +860,11 @@ impl Worker {
         platform: String,
         album_id: String,
         cover_url: String,
+        force: bool,
     ) {
         self.spawn(move |tx, waker, _cache| {
             let local_path = settings::cover_cache_path(&platform, &album_id);
-            if file_exists_non_empty(&local_path) {
+            if !force && file_exists_non_empty(&local_path) {
                 Self::emit(
                     &tx,
                     &waker,
@@ -892,59 +900,103 @@ impl Worker {
                 return;
             }
 
-            let client = reqwest::blocking::Client::builder()
-                .connect_timeout(std::time::Duration::from_secs(8))
-                .timeout(std::time::Duration::from_secs(15))
-                .build()
-                .unwrap_or_else(|_| reqwest::blocking::Client::new());
-            let referer = match platform.as_str() {
-                "lrts" => "https://m.lrts.me/",
-                "ximalaya" => "https://www.ximalaya.com/",
-                "qidian" => "https://my.qidian.com/",
-                _ => "",
-            };
-            let mut req = client
-                .get(&resolved_url)
-                .header(
-                    reqwest::header::USER_AGENT,
-                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+            if download_image_to(&resolved_url, &platform, &local_path) {
+                Self::emit(
+                    &tx,
+                    &waker,
+                    WorkerEvent::CoverReady {
+                        platform,
+                        album_id,
+                        cover_url: resolved_url,
+                        local_path,
+                    },
                 );
-            if !referer.is_empty() {
-                req = req.header(reqwest::header::REFERER, referer);
-            }
-            match req.send() {
-                Ok(resp) if resp.status().is_success() => {
-                    if let Ok(bytes) = resp.bytes() {
-                        if bytes.len() > 128 {
-                            if let Some(parent) = local_path.parent() {
-                                let _ = std::fs::create_dir_all(parent);
-                            }
-                            if std::fs::write(&local_path, &bytes).is_ok() {
-                                Self::emit(
-                                    &tx,
-                                    &waker,
-                                    WorkerEvent::CoverReady {
-                                        platform,
-                                        album_id,
-                                        cover_url: resolved_url,
-                                        local_path,
-                                    },
-                                );
-                            }
-                        }
-                    }
-                }
-                Ok(resp) => {
-                    logger::warn(
-                        "worker",
-                        &format!("封面下载 HTTP {}：{resolved_url}", resp.status()),
-                    );
-                }
-                Err(e) => {
-                    logger::warn("worker", &format!("封面下载失败 ({resolved_url})：{e}"));
-                }
             }
         });
+    }
+
+    /// 异步下载用户自定义的「书脊网络链接」图片到本地缓存。
+    pub fn fetch_book_spine_image(
+        &self,
+        platform: String,
+        album_id: String,
+        spine_url: String,
+        force: bool,
+    ) {
+        self.spawn(move |tx, waker, _cache| {
+            let local_path = settings::spine_cache_path(&platform, &album_id);
+            if !force && file_exists_non_empty(&local_path) {
+                Self::emit(
+                    &tx,
+                    &waker,
+                    WorkerEvent::SpineImageReady {
+                        platform,
+                        album_id,
+                        spine_url,
+                        local_path,
+                    },
+                );
+                return;
+            }
+            let url = spine_url.trim().to_string();
+            if url.is_empty() {
+                return;
+            }
+            if download_image_to(&url, &platform, &local_path) {
+                Self::emit(
+                    &tx,
+                    &waker,
+                    WorkerEvent::SpineImageReady {
+                        platform,
+                        album_id,
+                        spine_url: url,
+                        local_path,
+                    },
+                );
+            }
+        });
+    }
+}
+
+fn download_image_to(url: &str, platform: &str, local_path: &PathBuf) -> bool {
+    let client = reqwest::blocking::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(8))
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+        .unwrap_or_else(|_| reqwest::blocking::Client::new());
+    let referer = match platform {
+        "lrts" => "https://m.lrts.me/",
+        "ximalaya" => "https://www.ximalaya.com/",
+        "qidian" => "https://my.qidian.com/",
+        _ => "",
+    };
+    let mut req = client.get(url).header(
+        reqwest::header::USER_AGENT,
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    );
+    if !referer.is_empty() {
+        req = req.header(reqwest::header::REFERER, referer);
+    }
+    match req.send() {
+        Ok(resp) if resp.status().is_success() => {
+            if let Ok(bytes) = resp.bytes() {
+                if bytes.len() > 128 {
+                    if let Some(parent) = local_path.parent() {
+                        let _ = std::fs::create_dir_all(parent);
+                    }
+                    return std::fs::write(local_path, &bytes).is_ok();
+                }
+            }
+            false
+        }
+        Ok(resp) => {
+            logger::warn("worker", &format!("图片下载 HTTP {}：{url}", resp.status()));
+            false
+        }
+        Err(e) => {
+            logger::warn("worker", &format!("图片下载失败 ({url})：{e}"));
+            false
+        }
     }
 }
 

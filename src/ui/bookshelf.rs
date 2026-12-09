@@ -6,8 +6,10 @@ use crate::ui::glass::{GlassTheme, glass_badge, glass_card, glass_pill, glass_ro
 use crate::ui::scrollable_box;
 use crate::ui::state::AppState;
 use rune::tok::motion;
-use rune::{Color, Cursor, El, Shape, SurfaceFit, TextStyle, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, Dialog, Kit, Slider};
+use rune::{
+    Color, Cursor, El, FileDialogOptions, Shape, SurfaceFit, TextStyle, Tx, col, el, row, text,
+};
+use rune_kit::{Button, ButtonVariant, Dialog, Kit, Slider, TextInput};
 use std::f32::consts::FRAC_PI_2;
 
 const GRID_COLS: usize = 5;
@@ -23,6 +25,61 @@ const POSE_OPTIONS: [(&str, &str); 5] = [
     ("lean_right", "右倾"),
     ("display", "展陈"),
 ];
+
+const SPINE_STYLE_OPTIONS: [(&str, &str); 8] = [
+    ("auto", "随机混搭"),
+    ("bunko", "文库贴签"),
+    ("colorblock", "拼色头天"),
+    ("minimal_foil", "极简烫印"),
+    ("oriental_gold", "东方金丝"),
+    ("avant_garde", "先锋画册"),
+    ("cover", "封面书脊"),
+    ("custom_image", "自定义图片"),
+];
+
+fn normalize_spine_style(style: &str) -> &'static str {
+    match style {
+        "bunko" => "bunko",
+        "colorblock" => "colorblock",
+        "minimal_foil" => "minimal_foil",
+        "oriental_gold" => "oriental_gold",
+        "avant_garde" => "avant_garde",
+        "cover" => "cover",
+        "custom_image" => "custom_image",
+        _ => "auto",
+    }
+}
+
+fn resolve_spine_style(
+    item: &BookshelfItem,
+    global_cover_spine: bool,
+    has_cover: bool,
+    has_custom_spine: bool,
+) -> &'static str {
+    match normalize_spine_style(&item.spine_style) {
+        "auto" => {
+            if has_custom_spine {
+                "custom_image"
+            } else if global_cover_spine && has_cover {
+                "cover"
+            } else {
+                const CURATED: [&str; 5] = [
+                    "bunko",
+                    "colorblock",
+                    "minimal_foil",
+                    "oriental_gold",
+                    "avant_garde",
+                ];
+                let mut h: usize = 37;
+                for b in item.album_id.bytes().chain(item.title.bytes()) {
+                    h = h.wrapping_mul(31).wrapping_add(b as usize);
+                }
+                CURATED[h % CURATED.len()]
+            }
+        }
+        explicit => explicit,
+    }
+}
 
 fn normalize_pose(pose: &str) -> &str {
     match pose {
@@ -179,8 +236,9 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
         scrollable_box("bookshelf-scroll", k, body)
     };
 
-    // 「管理书架 -> 书架设置」弹出式对话框
+    // 「管理书架 -> 书架设置」与「编辑书籍信息」弹出式对话框
     build_bookshelf_settings_dialog(s, k, g, layer);
+    build_book_editor_dialog(s, k, g, layer);
 
     let mut card = glass_card(g)
         .key("page-bookshelf")
@@ -299,6 +357,18 @@ fn build_pose_control_bar(s: &AppState, g: &GlassTheme) -> El {
         }
 
         r.child(el().grow(1.0))
+            .child(
+                glass_pill(g, false)
+                    .key("pose-edit-book")
+                    .h(26.0)
+                    .px(10.0)
+                    .on_press(move |s: &mut AppState| s.open_book_editor(idx))
+                    .child(
+                        text("✎ 编辑书籍信息")
+                            .font(TextStyle::new(11.5, 500.0))
+                            .color(g.text_primary),
+                    ),
+            )
             .child(
                 glass_pill(g, false)
                     .key("pose-open-album")
@@ -435,6 +505,9 @@ fn realistic_slot_width(item: &BookshelfItem, base_w: f32, base_h: f32) -> f32 {
 }
 
 fn spine_thickness(item: &BookshelfItem, base_w: f32) -> f32 {
+    if let Some(cw) = item.custom_width {
+        return cw.clamp(20.0, 84.0);
+    }
     let mut h: usize = 17;
     for b in item.album_id.bytes() {
         h = h.wrapping_mul(31).wrapping_add(b as usize);
@@ -444,6 +517,9 @@ fn spine_thickness(item: &BookshelfItem, base_w: f32) -> f32 {
 }
 
 fn spine_height(item: &BookshelfItem, base_h: f32) -> f32 {
+    if let Some(ch) = item.custom_height {
+        return ch.clamp(100.0, 260.0);
+    }
     let mut h: usize = 53;
     for b in item.title.bytes() {
         h = h.wrapping_mul(33).wrapping_add(b as usize);
@@ -533,10 +609,18 @@ fn render_spine_book(
     let title_fs = (12.0 * font_scale).clamp(8.0, 15.5);
     let (top_c, bot_c, foil) = book_jacket_palette(&item.album_id, &item.title);
     let cover_key = cover_cache_key(&item.platform, &item.album_id);
-    let cover_img = if bs.cover_spine_pattern {
-        s.book_covers.get(&cover_key)
-    } else {
-        None
+    let raw_cover_img = s.book_covers.get(&cover_key);
+    let raw_spine_img = s.book_spine_images.get(&cover_key);
+    let resolved_style = resolve_spine_style(
+        item,
+        bs.cover_spine_pattern,
+        raw_cover_img.is_some(),
+        raw_spine_img.is_some(),
+    );
+    let active_spine_img = match resolved_style {
+        "custom_image" => raw_spine_img.or(raw_cover_img),
+        "cover" => raw_cover_img,
+        _ => None,
     };
     let max_chars = ((h - 32.0) / (title_fs * 1.24)).floor().clamp(3.0, 12.0) as usize;
 
@@ -555,15 +639,27 @@ fn render_spine_book(
                 *last = "…".into();
             }
         }
+        let title_color = match resolved_style {
+            "bunko" => rgb(34, 30, 26),
+            "oriental_gold" => rgb(246, 224, 168),
+            _ => Color::WHITE,
+        };
         for ch in chars {
             vertical_title = vertical_title.child(
                 text(ch)
                     .font(TextStyle::new(title_fs, 700.0))
-                    .color(Color::WHITE),
+                    .color(title_color),
             );
         }
-        // 封面书脊模式下为竖排书名增加微弱暗色背衬，保证在花哨封面上依然清晰锐利
-        if cover_img.is_some() {
+        // 按不同装帧款式处理书名容器（文库贴签米白纸签 / 图片书脊微弱暗衬）
+        if resolved_style == "bunko" {
+            vertical_title = vertical_title
+                .px(4.0)
+                .py(7.0)
+                .radius(2.0)
+                .fill(rgb(236, 230, 214))
+                .border(0.8, Color::BLACK.alpha(0.18));
+        } else if active_spine_img.is_some() {
             vertical_title = vertical_title
                 .px(2.5)
                 .py(4.0)
@@ -574,8 +670,8 @@ fn render_spine_book(
 
     let paper_top = if g.dark { rgb(224, 218, 204) } else { rgb(242, 238, 228) };
     let paper_line = Color::BLACK.alpha(0.14 * t);
-    let cover_rim = if cover_img.is_some() { rgb(18, 20, 26) } else { top_c };
-    let side_cover = if cover_img.is_some() {
+    let cover_rim = if active_spine_img.is_some() { rgb(18, 20, 26) } else { top_c };
+    let side_cover = if active_spine_img.is_some() {
         rgb(24, 26, 34)
     } else {
         Color {
@@ -691,23 +787,30 @@ fn render_spine_book(
                 }),
         );
 
-    let (grad_top, grad_bot) = if bs.cover_spine_pattern {
-        (foil.alpha(0.78), bot_c)
-    } else {
-        (top_c, bot_c)
+    let (grad_top, grad_bot) = match resolved_style {
+        "minimal_foil" => (rgb(34, 37, 45), rgb(22, 24, 30)),
+        "oriental_gold" => (
+            Color { r: top_c.r * 0.78, g: top_c.g * 0.72, b: top_c.b * 0.78, a: 1.0 },
+            Color { r: bot_c.r * 0.68, g: bot_c.g * 0.64, b: bot_c.b * 0.70, a: 1.0 },
+        ),
+        "bunko" => (top_c, bot_c),
+        "colorblock" => (bot_c, Color { r: bot_c.r * 0.85, g: bot_c.g * 0.85, b: bot_c.b * 0.85, a: 1.0 }),
+        "avant_garde" => (rgb(28, 30, 36), rgb(18, 20, 26)),
+        _ => (top_c, bot_c),
     };
 
-    // 精准实体书脊边缘曲面高光：仅在左右与封面/封底交界处 5~6px 呈现微弱曲面反光与暗缝，书脊中段保持纯净平整！
-    let edge_w = (front_w * 0.18).clamp(4.0, 6.5);
+    // 精准实体书脊边缘曲面高光：最外侧 0~3px 保持曲面折暗，亮光向内移至约 4~6px 书脊肩部柔和过渡，中段平整通透
+    let edge_w = (front_w * 0.26).clamp(8.0, 11.0);
     let left_edge_curve = el()
         .pin(Some(0.0), Some(0.0), None, Some(0.0))
         .w(edge_w)
         .linear_gradient(
             FRAC_PI_2,
             [
-                (0.00, Color::BLACK.alpha(0.46)),
-                (0.28, Color::WHITE.alpha(0.24)),
-                (0.62, Color::WHITE.alpha(0.07)),
+                (0.00, Color::BLACK.alpha(0.44)),
+                (0.24, Color::BLACK.alpha(0.16)),
+                (0.48, Color::WHITE.alpha(0.15)),
+                (0.74, Color::WHITE.alpha(0.04)),
                 (1.00, Color::TRANSPARENT),
             ],
         );
@@ -718,9 +821,10 @@ fn render_spine_book(
             FRAC_PI_2,
             [
                 (0.00, Color::TRANSPARENT),
-                (0.38, Color::WHITE.alpha(0.05)),
-                (0.72, Color::WHITE.alpha(0.18)),
-                (1.00, Color::BLACK.alpha(0.52)),
+                (0.26, Color::WHITE.alpha(0.03)),
+                (0.52, Color::WHITE.alpha(0.12)),
+                (0.76, Color::BLACK.alpha(0.20)),
+                (1.00, Color::BLACK.alpha(0.48)),
             ],
         );
 
@@ -761,14 +865,91 @@ fn render_spine_book(
             }
         });
 
-    // 封面书脊模式：直接用真实专辑封面图片铺满书脊（SurfaceFit::Fill 等比裁剪居中）
-    if let Some(img) = cover_img {
+    // 封面书脊 / 自定义图片：真实图片居中裁剪铺满书脊；其余款式渲染对应精致装帧装饰层
+    if let Some(img) = active_spine_img {
         spine_face = spine_face.child(
             el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
                 .radius(1.0)
                 .pixels_fit(img.pixels(), SurfaceFit::Fill),
         );
+    } else {
+        match resolved_style {
+            "colorblock" => {
+                // 拼色头天：顶部 23% 撞色头天区块 + 细分隔线
+                spine_face = spine_face.child(
+                    el().pin(Some(0.0), Some(0.0), Some(0.0), None)
+                        .h((h * 0.23).clamp(24.0, 54.0))
+                        .fill(foil.alpha(0.84))
+                        .border_sides([0.0, 0.0, 1.5, 0.0], Color::BLACK.alpha(0.28)),
+                );
+            }
+            "oriental_gold" => {
+                // 东方金丝：内嵌双金丝装饰边线
+                let gold = rgb(228, 192, 110);
+                spine_face = spine_face.child(
+                    el().pin(Some(3.5), Some(6.0), Some(3.5), Some(6.0))
+                        .radius(1.0)
+                        .border(0.8, gold.alpha(0.55)),
+                );
+            }
+            "avant_garde" => {
+                // 先锋画册：左侧几何撞色色条 + 底部编辑色块
+                spine_face = spine_face
+                    .child(
+                        el().pin(Some(0.0), Some(0.0), None, Some(0.0))
+                            .w((front_w * 0.22).clamp(5.0, 11.0))
+                            .fill(foil.alpha(0.88)),
+                    )
+                    .child(
+                        el().pin(Some(0.0), None, Some(0.0), Some(10.0))
+                            .h(12.0)
+                            .fill(foil.alpha(0.26)),
+                    );
+            }
+            _ => {}
+        }
     }
+
+    let top_deco = match resolved_style {
+        "minimal_foil" => el()
+            .w((front_w - 10.0).max(6.0))
+            .h(1.0)
+            .fill(rgb(220, 200, 152).alpha(0.75)),
+        "oriental_gold" => text("❖")
+            .font(TextStyle::new((9.0 * font_scale).clamp(7.0, 11.0), 500.0))
+            .color(rgb(232, 198, 118).alpha(0.85)),
+        "bunko" | "colorblock" | "avant_garde" | "cover" | "custom_image" => el(),
+        _ => el()
+            .w((front_w - 8.0).max(6.0))
+            .h(1.5)
+            .radius(1.0)
+            .fill(foil.alpha(0.65)),
+    };
+    let bot_deco = match resolved_style {
+        "bunko" => el()
+            .w((front_w - 12.0).max(8.0))
+            .h(10.0)
+            .radius(2.0)
+            .fill(rgb(236, 230, 214).alpha(0.82))
+            .border(0.6, Color::BLACK.alpha(0.20)),
+        "minimal_foil" => el()
+            .w((front_w - 10.0).max(6.0))
+            .h(1.0)
+            .fill(rgb(220, 200, 152).alpha(0.60)),
+        "oriental_gold" => text("❖")
+            .font(TextStyle::new((9.0 * font_scale).clamp(7.0, 11.0), 500.0))
+            .color(rgb(232, 198, 118).alpha(0.75)),
+        "avant_garde" => el()
+            .w((front_w - 8.0).max(8.0))
+            .h(3.0)
+            .fill(foil.alpha(0.92)),
+        "colorblock" | "cover" | "custom_image" => el().h(4.0),
+        _ => el()
+            .w((front_w - 8.0).max(6.0))
+            .h(1.5)
+            .radius(1.0)
+            .fill(foil.alpha(0.45)),
+    };
 
     spine_face = spine_face
         // 仅左右交界处几像素的曲面折光与暗缝（书脊中间大面积保持平整）
@@ -795,18 +976,10 @@ fn render_spine_book(
                         .center_y()
                         .gap(3.0)
                         .child(rot_btn)
-                        .child(if bs.cover_spine_pattern {
-                            el()
-                        } else {
-                            el().w((front_w - 8.0).max(6.0)).h(1.5).radius(1.0).fill(foil.alpha(0.65))
-                        }),
+                        .child(top_deco),
                 )
                 .child(vertical_title)
-                .child(if bs.cover_spine_pattern {
-                    el().h(4.0)
-                } else {
-                    el().w((front_w - 8.0).max(6.0)).h(1.5).radius(1.0).fill(foil.alpha(0.45))
-                }),
+                .child(bot_deco),
         );
 
     el().key(format!("spine-book-{idx}"))
@@ -1119,23 +1292,49 @@ fn shelf_book_cover_inner(
             )
     } else {
         row()
-            .key(format!("shelf-3d-remove-{idx}"))
-            .role("button")
-            .label("从书架移除")
-            .size(20.0, 20.0)
-            .center()
-            .radius(10.0)
-            .fill(Color::BLACK.alpha(0.34))
-            .hover(g.danger.alpha(0.88))
-            .cursor(Cursor::Pointer)
-            .motion(motion::SNAPPY)
-            .on_press(move |s: &mut AppState| {
-                s.remove_from_bookshelf(&plat_key, &album_id);
-            })
+            .center_y()
+            .gap(4.0)
             .child(
-                text("×")
-                    .font(TextStyle::new(12.0, 600.0))
-                    .color(Color::WHITE.alpha(0.90)),
+                row()
+                    .key(format!("shelf-3d-edit-{idx}"))
+                    .role("button")
+                    .label("编辑书籍信息")
+                    .size(20.0, 20.0)
+                    .center()
+                    .radius(10.0)
+                    .fill(Color::BLACK.alpha(0.36))
+                    .hover(g.accent_solid)
+                    .cursor(Cursor::Pointer)
+                    .motion(motion::SNAPPY)
+                    .on_press(move |s: &mut AppState| {
+                        s.open_book_editor(idx);
+                    })
+                    .child(
+                        text("✎")
+                            .font(TextStyle::new(10.5, 600.0))
+                            .color(Color::WHITE.alpha(0.92)),
+                    ),
+            )
+            .child(
+                row()
+                    .key(format!("shelf-3d-remove-{idx}"))
+                    .role("button")
+                    .label("从书架移除")
+                    .size(20.0, 20.0)
+                    .center()
+                    .radius(10.0)
+                    .fill(Color::BLACK.alpha(0.34))
+                    .hover(g.danger.alpha(0.88))
+                    .cursor(Cursor::Pointer)
+                    .motion(motion::SNAPPY)
+                    .on_press(move |s: &mut AppState| {
+                        s.remove_from_bookshelf(&plat_key, &album_id);
+                    })
+                    .child(
+                        text("×")
+                            .font(TextStyle::new(12.0, 600.0))
+                            .color(Color::WHITE.alpha(0.90)),
+                    ),
             )
     };
 
@@ -1355,6 +1554,18 @@ fn build_list_bookshelf(g: &GlassTheme, items: &[(usize, &BookshelfItem)]) -> El
                             .font(TextStyle::new(11.5, 400.0))
                             .color(g.text_muted)
                             .truncate(),
+                    ),
+            )
+            .child(
+                glass_pill(g, false)
+                    .key(format!("shelf-edit-{idx}"))
+                    .h(30.0)
+                    .px(12.0)
+                    .on_press(move |s: &mut AppState| s.open_book_editor(idx))
+                    .child(
+                        text("编辑信息")
+                            .font(TextStyle::new(12.0, 500.0))
+                            .color(g.text_primary),
                     ),
             )
             .child(
@@ -1637,6 +1848,458 @@ fn build_bookshelf_settings_dialog(s: &AppState, k: &Kit, g: &GlassTheme, layer:
         .width(560.0)
         .fit()
         .on_close(|s: &mut AppState| s.bookshelf_settings_open = false)
+        .child(body)
+        .build(k, layer);
+}
+
+// ========================================================================= //
+// 编辑书籍信息 模态弹窗（基础信息 + 封面/书脊链接与本地相册 + 拟真设置 + 8 款书脊样式）
+// ========================================================================= //
+fn build_book_editor_dialog(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) {
+    let Some(idx) = s.book_edit_index else {
+        return;
+    };
+    let Some(item) = s.config.bookshelf.get(idx) else {
+        return;
+    };
+    let bs = &s.config.bookshelf_settings;
+    let cur_style = normalize_spine_style(&item.spine_style);
+    let cur_w = item.custom_width.unwrap_or(bs.book_width);
+    let cur_h = item.custom_height.unwrap_or(bs.book_height);
+    let has_custom_size = item.custom_width.is_some() || item.custom_height.is_some();
+    let cover_local = item.cover_local_path.clone();
+    let spine_local = item.spine_local_path.clone();
+    let (plat_label, plat_color) = platform_meta(g, &item.platform);
+
+    // 8 款拟真书脊款式（两行 4 列胶囊网格）
+    let mut style_grid = col().w_full().gap(6.0);
+    for chunk in SPINE_STYLE_OPTIONS.chunks(4) {
+        let mut r = row().w_full().gap(6.0);
+        for &(style_key, style_label) in chunk {
+            let active = cur_style == style_key;
+            r = r.child(
+                glass_pill(g, active)
+                    .key(format!("book-edit-style-{style_key}"))
+                    .grow(1.0)
+                    .h(30.0)
+                    .px(8.0)
+                    .on_press(move |s: &mut AppState| s.set_book_spine_style(idx, style_key))
+                    .child(
+                        text(style_label)
+                            .font(TextStyle::new(11.5, if active { 600.0 } else { 500.0 }))
+                            .color(if active { g.accent_contrast } else { g.text_primary }),
+                    ),
+            );
+        }
+        style_grid = style_grid.child(r);
+    }
+
+    let content = col()
+        .w_full()
+        .gap(10.0)
+        .pb(4.0)
+        // 区块一：基础信息 + 封面来源
+        .child(
+            col()
+                .w_full()
+                .padding(10.0)
+                .gap(8.0)
+                .radius(10.0)
+                .fill(g.surface_sunken)
+                .border(1.0, g.rim_subtle)
+                .child(
+                    row()
+                        .w_full()
+                        .center_y()
+                        .justify_between()
+                        .child(
+                            text("基础信息")
+                                .font(TextStyle::new(13.0, 650.0))
+                                .color(g.text_primary),
+                        )
+                        .child(glass_badge(
+                            g,
+                            &format!("{plat_label} · {}", item.album_id),
+                            Some(plat_color),
+                        )),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .center_y()
+                        .gap(10.0)
+                        .child(
+                            text("书名")
+                                .font(TextStyle::new(12.0, 500.0))
+                                .color(g.text_secondary)
+                                .w(84.0),
+                        )
+                        .child(
+                            TextInput::new(&s.book_edit_title)
+                                .label("书名")
+                                .placeholder("输入书名")
+                                .width(None)
+                                .on_edit(|s: &mut AppState| &mut s.book_edit_title)
+                                .build(k)
+                                .grow(1.0),
+                        ),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .center_y()
+                        .gap(10.0)
+                        .child(
+                            text("作者 / 备注")
+                                .font(TextStyle::new(12.0, 500.0))
+                                .color(g.text_secondary)
+                                .w(84.0),
+                        )
+                        .child(
+                            TextInput::new(&s.book_edit_subtitle)
+                                .label("作者 / 备注")
+                                .placeholder("输入作者、演播或集数备注")
+                                .width(None)
+                                .on_edit(|s: &mut AppState| &mut s.book_edit_subtitle)
+                                .build(k)
+                                .grow(1.0),
+                        ),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .center_y()
+                        .gap(10.0)
+                        .child(
+                            text("封面网络链接")
+                                .font(TextStyle::new(12.0, 500.0))
+                                .color(g.text_secondary)
+                                .w(84.0),
+                        )
+                        .child(
+                            TextInput::new(&s.book_edit_cover_url)
+                                .label("封面网络链接")
+                                .placeholder("https://... 留空则自动拉取专辑封面")
+                                .width(None)
+                                .on_edit(|s: &mut AppState| &mut s.book_edit_cover_url)
+                                .build(k)
+                                .grow(1.0),
+                        ),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .center_y()
+                        .gap(8.0)
+                        .child(
+                            text("封面本地相册")
+                                .font(TextStyle::new(12.0, 500.0))
+                                .color(g.text_secondary)
+                                .w(84.0),
+                        )
+                        .child(
+                            text(if cover_local.is_empty() {
+                                "未选择本地封面图片".to_string()
+                            } else {
+                                cover_local.clone()
+                            })
+                            .font(TextStyle::new(11.5, 400.0))
+                            .color(if cover_local.is_empty() {
+                                g.text_muted
+                            } else {
+                                g.text_primary
+                            })
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .truncate(),
+                        )
+                        .child(
+                            glass_pill(g, false)
+                                .key("book-edit-cover-pick")
+                                .h(28.0)
+                                .px(10.0)
+                                .on_press_tx(move |_: &mut AppState, tx: &mut Tx| {
+                                    let opts = FileDialogOptions {
+                                        title: "选择封面本地图片".into(),
+                                        ..Default::default()
+                                    }
+                                    .filter("图片文件", &["png", "jpg", "jpeg", "webp", "bmp"]);
+                                    tx.open_file(opts, move |s: &mut AppState, res, _| {
+                                        if let Ok(Some(path)) = res {
+                                            s.set_book_cover_local(
+                                                idx,
+                                                path.to_string_lossy().to_string(),
+                                            );
+                                        }
+                                    });
+                                })
+                                .child(
+                                    text("选择图片")
+                                        .font(TextStyle::new(11.5, 500.0))
+                                        .color(g.text_primary),
+                                ),
+                        )
+                        .child(if cover_local.is_empty() {
+                            el()
+                        } else {
+                            glass_pill(g, false)
+                                .key("book-edit-cover-clear")
+                                .h(28.0)
+                                .px(8.0)
+                                .on_press(move |s: &mut AppState| {
+                                    s.set_book_cover_local(idx, String::new());
+                                })
+                                .child(
+                                    text("清除")
+                                        .font(TextStyle::new(11.0, 500.0))
+                                        .color(g.danger),
+                                )
+                        }),
+                ),
+        )
+        // 区块二：拟真设置（拟真书脊款式 + 书脊尺寸调节 + 书脊网络链接 + 书脊本地相册）
+        .child(
+            col()
+                .w_full()
+                .padding(10.0)
+                .gap(9.0)
+                .radius(10.0)
+                .fill(g.surface_sunken)
+                .border(1.0, g.rim_subtle)
+                .child(
+                    text("拟真设置")
+                        .font(TextStyle::new(13.0, 650.0))
+                        .color(g.text_primary),
+                )
+                // 拟真书脊款式
+                .child(
+                    col()
+                        .w_full()
+                        .gap(6.0)
+                        .child(
+                            text("拟真书脊款式")
+                                .font(TextStyle::new(12.0, 600.0))
+                                .color(g.text_secondary),
+                        )
+                        .child(style_grid),
+                )
+                // 书脊尺寸调节
+                .child(
+                    col()
+                        .w_full()
+                        .gap(8.0)
+                        .child(
+                            row()
+                                .w_full()
+                                .center_y()
+                                .justify_between()
+                                .child(
+                                    text(if has_custom_size {
+                                        "书脊尺寸调节（已单独覆盖）"
+                                    } else {
+                                        "书脊尺寸调节（当前跟随全局）"
+                                    })
+                                    .font(TextStyle::new(12.0, 600.0))
+                                    .color(g.text_secondary),
+                                )
+                                .child(
+                                    glass_pill(g, false)
+                                        .key("book-edit-size-reset")
+                                        .h(24.0)
+                                        .px(9.0)
+                                        .on_press(move |s: &mut AppState| {
+                                            s.set_book_custom_size(idx, None, None, true);
+                                        })
+                                        .child(
+                                            text("跟随全局")
+                                                .font(TextStyle::new(11.0, 500.0))
+                                                .color(g.text_secondary),
+                                        ),
+                                ),
+                        )
+                        .child(
+                            row()
+                                .w_full()
+                                .center_y()
+                                .gap(10.0)
+                                .child(
+                                    text(format!("书宽 {:.0} px", cur_w))
+                                        .font(TextStyle::new(11.5, 500.0).features("'tnum' 1"))
+                                        .color(g.text_secondary)
+                                        .w(84.0),
+                                )
+                                .child(
+                                    Slider::new("book-edit-width", cur_w)
+                                        .range(20.0..=76.0)
+                                        .width(360.0)
+                                        .label("单本书宽")
+                                        .hide_label()
+                                        .on_change(move |s: &mut AppState, v, done| {
+                                            let h_now = s
+                                                .config
+                                                .bookshelf
+                                                .get(idx)
+                                                .and_then(|b| b.custom_height);
+                                            s.set_book_custom_size(idx, Some(v), h_now, done);
+                                        })
+                                        .build(k),
+                                ),
+                        )
+                        .child(
+                            row()
+                                .w_full()
+                                .center_y()
+                                .gap(10.0)
+                                .child(
+                                    text(format!("书高 {:.0} px", cur_h))
+                                        .font(TextStyle::new(11.5, 500.0).features("'tnum' 1"))
+                                        .color(g.text_secondary)
+                                        .w(84.0),
+                                )
+                                .child(
+                                    Slider::new("book-edit-height", cur_h)
+                                        .range(110.0..=250.0)
+                                        .width(360.0)
+                                        .label("单本书高")
+                                        .hide_label()
+                                        .on_change(move |s: &mut AppState, v, done| {
+                                            let w_now = s
+                                                .config
+                                                .bookshelf
+                                                .get(idx)
+                                                .and_then(|b| b.custom_width);
+                                            s.set_book_custom_size(idx, w_now, Some(v), done);
+                                        })
+                                        .build(k),
+                                ),
+                        ),
+                )
+                // 书脊网络链接
+                .child(
+                    row()
+                        .w_full()
+                        .center_y()
+                        .gap(10.0)
+                        .child(
+                            text("书脊网络链接")
+                                .font(TextStyle::new(12.0, 500.0))
+                                .color(g.text_secondary)
+                                .w(84.0),
+                        )
+                        .child(
+                            TextInput::new(&s.book_edit_spine_url)
+                                .label("书脊网络链接")
+                                .placeholder("https://... 用于「自定义图片」书脊款式")
+                                .width(None)
+                                .on_edit(|s: &mut AppState| &mut s.book_edit_spine_url)
+                                .build(k)
+                                .grow(1.0),
+                        ),
+                )
+                // 书脊本地相册
+                .child(
+                    row()
+                        .w_full()
+                        .center_y()
+                        .gap(8.0)
+                        .child(
+                            text("书脊本地相册")
+                                .font(TextStyle::new(12.0, 500.0))
+                                .color(g.text_secondary)
+                                .w(84.0),
+                        )
+                        .child(
+                            text(if spine_local.is_empty() {
+                                "未选择本地书脊图片".to_string()
+                            } else {
+                                spine_local.clone()
+                            })
+                            .font(TextStyle::new(11.5, 400.0))
+                            .color(if spine_local.is_empty() {
+                                g.text_muted
+                            } else {
+                                g.text_primary
+                            })
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .truncate(),
+                        )
+                        .child(
+                            glass_pill(g, false)
+                                .key("book-edit-spine-pick")
+                                .h(28.0)
+                                .px(10.0)
+                                .on_press_tx(move |_: &mut AppState, tx: &mut Tx| {
+                                    let opts = FileDialogOptions {
+                                        title: "选择书脊本地图片".into(),
+                                        ..Default::default()
+                                    }
+                                    .filter("图片文件", &["png", "jpg", "jpeg", "webp", "bmp"]);
+                                    tx.open_file(opts, move |s: &mut AppState, res, _| {
+                                        if let Ok(Some(path)) = res {
+                                            s.set_book_spine_local(
+                                                idx,
+                                                path.to_string_lossy().to_string(),
+                                            );
+                                        }
+                                    });
+                                })
+                                .child(
+                                    text("选择图片")
+                                        .font(TextStyle::new(11.5, 500.0))
+                                        .color(g.text_primary),
+                                ),
+                        )
+                        .child(if spine_local.is_empty() {
+                            el()
+                        } else {
+                            glass_pill(g, false)
+                                .key("book-edit-spine-clear")
+                                .h(28.0)
+                                .px(8.0)
+                                .on_press(move |s: &mut AppState| {
+                                    s.set_book_spine_local(idx, String::new());
+                                })
+                                .child(
+                                    text("清除")
+                                        .font(TextStyle::new(11.0, 500.0))
+                                        .color(g.danger),
+                                )
+                        }),
+                ),
+        );
+
+    let body = col()
+        .w_full()
+        .h(620.0)
+        .px(20.0)
+        .pb(14.0)
+        .gap(10.0)
+        .child(scrollable_box("book-editor-scroll", k, content))
+        .child(
+            row()
+                .w_full()
+                .justify_end()
+                .gap(8.0)
+                .child(
+                    Button::new("取消")
+                        .variant(ButtonVariant::Ghost)
+                        .on_press(|s: &mut AppState| s.book_edit_index = None)
+                        .build(k),
+                )
+                .child(
+                    Button::new("保存修改")
+                        .variant(ButtonVariant::Contrast)
+                        .on_press(|s: &mut AppState| s.save_book_editor())
+                        .build(k),
+                ),
+        );
+
+    Dialog::new("book-editor-dialog", "编辑书籍信息")
+        .open(true)
+        .width(600.0)
+        .fit()
+        .on_close(|s: &mut AppState| s.book_edit_index = None)
         .child(body)
         .build(k, layer);
 }

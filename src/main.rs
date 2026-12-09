@@ -43,17 +43,17 @@ fn main() {
             s.appearance = ColorScheme::Dark;
             s.config.bookshelf_settings.view_mode = "realistic".to_string();
             if s.config.bookshelf.is_empty() {
-                for (i, (plat, title)) in [
-                    ("lrts", "深空彼岸"),
-                    ("lrts", "仙逆"),
-                    ("ximalaya", "牧神记"),
-                    ("qidian", "斗罗大陆外传"),
-                    ("lrts", "凡人修仙传"),
-                    ("ximalaya", "诡秘之主"),
-                    ("qidian", "剑来"),
-                    ("lrts", "雪中悍刀行"),
-                    ("ximalaya", "大奉打更人"),
-                    ("qidian", "庆余年"),
+                for (i, (plat, title, style)) in [
+                    ("lrts", "深空彼岸", "bunko"),
+                    ("lrts", "仙逆", "minimal_foil"),
+                    ("ximalaya", "牧神记", "oriental_gold"),
+                    ("qidian", "斗罗大陆外传", "colorblock"),
+                    ("lrts", "凡人修仙传", "avant_garde"),
+                    ("ximalaya", "诡秘之主", "oriental_gold"),
+                    ("qidian", "剑来", "bunko"),
+                    ("lrts", "雪中悍刀行", "colorblock"),
+                    ("ximalaya", "大奉打更人", "minimal_foil"),
+                    ("qidian", "庆余年", "avant_garde"),
                 ]
                 .iter()
                 .enumerate()
@@ -66,11 +66,41 @@ fn main() {
                         added_at: "2026-12-09".to_string(),
                         pose: "upright".to_string(),
                         cover_url: String::new(),
+                        cover_local_path: String::new(),
+                        spine_url: String::new(),
+                        spine_local_path: String::new(),
+                        spine_style: (*style).to_string(),
+                        custom_width: None,
+                        custom_height: None,
                     });
                 }
             }
             s.bookshelf_hovered = Some(1);
             s.bookshelf_hover_t.insert(1, 1.0);
+        }),
+        ("bookshelf-edit", |s| {
+            s.show_disclaimer_modal = false;
+            s.page = NavPage::Bookshelf;
+            s.appearance = ColorScheme::Dark;
+            s.config.bookshelf_settings.view_mode = "realistic".to_string();
+            if s.config.bookshelf.is_empty() {
+                s.config.bookshelf.push(crate::core::settings::BookshelfItem {
+                    platform: "lrts".to_string(),
+                    album_id: "demo_edit".to_string(),
+                    title: "仙逆".to_string(),
+                    subtitle: "耳根 · 共 1200 集".to_string(),
+                    added_at: "2026-12-09".to_string(),
+                    pose: "upright".to_string(),
+                    cover_url: String::new(),
+                    cover_local_path: String::new(),
+                    spine_url: String::new(),
+                    spine_local_path: String::new(),
+                    spine_style: "oriental_gold".to_string(),
+                    custom_width: Some(42.0),
+                    custom_height: Some(186.0),
+                });
+            }
+            s.open_book_editor(0);
         }),
         ("lrts", |s| {
             s.show_disclaimer_modal = false;
@@ -188,6 +218,12 @@ mod tests {
             added_at: "2026-12-09".into(),
             pose: "upright".into(),
             cover_url: String::new(),
+            cover_local_path: String::new(),
+            spine_url: String::new(),
+            spine_local_path: String::new(),
+            spine_style: "auto".into(),
+            custom_width: None,
+            custom_height: None,
         });
         let mut rt = Runtime::new(state, shell::view, (1420.0, 860.0), Env::new(true, 1.0));
         rt.frame(0.0);
