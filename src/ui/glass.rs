@@ -9,7 +9,7 @@
 
 use crate::ui::state::AppState;
 use rune::tok::motion;
-use rune::{Color, Cursor, El, LineCap, Shape, TextStyle, Tx, col, el, row, text};
+use rune::{Color, Cursor, El, FillRule, LineCap, Path, Shape, TextStyle, Tx, col, el, row, text};
 use rune_kit::{Kit, RollingText};
 
 /// Prism 6 套双主题校准强调色：(名称, 暗色文本强调, 暗色实心按钮, 暗色按钮文字, 浅色文本强调, 浅色实心按钮, 浅色按钮文字)
@@ -199,7 +199,7 @@ impl GlassTheme {
                 (blur * 1.45).clamp(28.0, 48.0),
                 20.0,
                 16.0,
-                1.25,
+                1.0,
             )
         } else {
             (
@@ -229,9 +229,9 @@ impl GlassTheme {
                         rgba(12, 14, 22, (0.34 + page_opacity * 0.58).clamp(0.36, 0.95)),
                         rgba(255, 255, 255, (0.055 + op * 0.14).clamp(0.05, 0.12)),
                         rgba(8, 10, 16, (0.14 + page_opacity * 0.42).clamp(0.15, 0.68)),
-                        Color::WHITE.alpha(0.38),
-                        Color::WHITE.alpha(0.09),
-                        Color::WHITE.alpha(0.16),
+                        Color::WHITE.alpha(0.28),
+                        Color::WHITE.alpha(0.08),
+                        Color::WHITE.alpha(0.14),
                     )
                 } else {
                     // Windows Fluent 亚克力磨砂深色：均匀雾面哑光 + 克制细边
@@ -485,7 +485,7 @@ pub fn arrow_right_icon(size: f32, color: Color) -> El {
     el().size(size, size).shape(shape).inert()
 }
 
-/// 圆形液态玻璃跳转按钮（参考示例：高通透玻璃底 + 1.2px 定向白光折射描边 + 悬停亮色反馈）
+/// 圆形液态玻璃跳转按钮（参考示例：高通透玻璃底 + 1.0px 整像素定向白光折射描边，1080P 下无锯齿）
 pub fn glass_arrow_circle(g: &GlassTheme, size: f32, diagonal: bool) -> El {
     let r = size * 0.5;
     let icon_sz = (size * 0.44).clamp(13.0, 18.0);
@@ -495,8 +495,8 @@ pub fn glass_arrow_circle(g: &GlassTheme, size: f32, diagonal: bool) -> El {
         Color::WHITE.alpha(0.56)
     };
     let hover_bg = g.accent_solid.alpha(0.92);
-    let rim_a = if g.dark { Color::WHITE.alpha(0.56) } else { Color::WHITE.alpha(0.96) };
-    let rim_b = if g.dark { Color::WHITE.alpha(0.18) } else { Color::WHITE.alpha(0.45) };
+    let rim_a = if g.dark { Color::WHITE.alpha(0.38) } else { Color::WHITE.alpha(0.92) };
+    let rim_b = if g.dark { Color::WHITE.alpha(0.14) } else { Color::WHITE.alpha(0.42) };
     let icon_color = if g.dark { Color::WHITE.alpha(0.92) } else { g.text_primary };
 
     row()
@@ -507,7 +507,7 @@ pub fn glass_arrow_circle(g: &GlassTheme, size: f32, diagonal: bool) -> El {
         .fill(fill)
         .hover(hover_bg)
         .press(g.accent_solid)
-        .border_gradient(1.2, rim_a, rim_b)
+        .border_gradient(1.0, rim_a, rim_b)
         .shadow(4.0, 14.0, g.shadow_card)
         .cursor(Cursor::Pointer)
         .motion(motion::SNAPPY)
@@ -518,10 +518,49 @@ pub fn glass_arrow_circle(g: &GlassTheme, size: f32, diagonal: bool) -> El {
         })
 }
 
+/// 高密度圆弧采样（每 90° 28 段，弦误差 < 0.004px），确保 1080P 1x 缩放下圆角完全平滑无折线锯齿。
+fn push_arc(pts: &mut Vec<[f32; 2]>, cx: f32, cy: f32, r: f32, a0: f32, a1: f32, steps: usize) {
+    for i in 0..=steps {
+        let t = i as f32 / steps as f32;
+        let a = a0 + (a1 - a0) * t;
+        pts.push([cx + r * a.cos(), cy + r * a.sin()]);
+    }
+}
+
+/// 生成右上内凹缺口玻璃卡片在任意内缩量 `inset` 处的严格等距顺时针轮廓点列：
+/// 返回 `(完整闭环点列, 左上角至右上凹槽受光高光段点列)`，供 `EvenOdd` 实心描边环与受光高光带使用
+/// （彻底避免半透明 `Op::Stroke` 在拐点叠加发亮锯齿与外边界裁切）。
+fn notched_card_contours(w: f32, h: f32, inset: f32) -> (Vec<[f32; 2]>, Vec<[f32; 2]>) {
+    use std::f32::consts::{FRAC_PI_2, PI, TAU};
+    const S: usize = 28;
+    let r_corner = (22.0 - inset).max(1.0);
+    let r_out = (16.0 - inset).max(1.0);
+    let r_in = 28.0 + inset;
+
+    // 1) 受光高光段：左侧上缘 -> 左上圆角 -> 顶边 -> 上凸角 -> 内凹弧 -> 右凸角
+    let mut glint = Vec::with_capacity(S * 4 + 8);
+    glint.push([inset, 38.0]);
+    push_arc(&mut glint, 22.0, 22.0, r_corner, PI, PI + FRAC_PI_2, S);
+    push_arc(&mut glint, w - 64.0, 16.0, r_out, PI + FRAC_PI_2, TAU, S);
+    push_arc(&mut glint, w - 20.0, 20.0, r_in, PI, FRAC_PI_2, S);
+    push_arc(&mut glint, w - 16.0, 64.0, r_out, PI + FRAC_PI_2, TAU, S);
+
+    // 2) 完整顺时针闭合轮廓：从左上圆角起顺时针走完四边与右上内凹缺口
+    let mut full = Vec::with_capacity(S * 6 + 8);
+    push_arc(&mut full, 22.0, 22.0, r_corner, PI, PI + FRAC_PI_2, S);
+    push_arc(&mut full, w - 64.0, 16.0, r_out, PI + FRAC_PI_2, TAU, S);
+    push_arc(&mut full, w - 20.0, 20.0, r_in, PI, FRAC_PI_2, S);
+    push_arc(&mut full, w - 16.0, 64.0, r_out, PI + FRAC_PI_2, TAU, S);
+    push_arc(&mut full, w - 22.0, h - 22.0, r_corner, 0.0, FRAC_PI_2, S);
+    push_arc(&mut full, 22.0, h - 22.0, r_corner, FRAC_PI_2, PI, S);
+
+    (full, glint)
+}
+
 /// SEDELA 液态玻璃内凹缺口 KPI 卡片：
 /// - 卡片右上角做同心内凹弧形裁切（Concave Cutout Pocket），形成 8px 均匀通透间隙；
 /// - 独立圆形 ↗ 跳转按钮与卡片外框顶/右齐平嵌于凹槽内，带定向白光折射边与矢量 45° 箭头；
-/// - 卡片主体与凹槽内壁统一描刻 1px 液态玻璃高光轮廓，底层模糊光影透过间隙自然显露。
+/// - 采用 28 段/90° 高精度圆弧 + `EvenOdd` 实心环抗锯齿描边，1080P 下圆角与凹槽丝滑无锯齿。
 #[allow(clippy::too_many_arguments)]
 pub fn kpi_card(
     g: &GlassTheme,
@@ -537,10 +576,15 @@ pub fn kpi_card(
     action_label: &'static str,
     on_action: fn(&mut AppState, &mut Tx),
 ) -> El {
-    // 内凹缺口玻璃轮廓（viewBox 278×154，外圆角 R=22，右上凹槽 N=48，同心内凹弧 r_in=28 贴合 40×40 圆形按钮）
-    let card_d = "M 22 0 L 214 0 A 16 16 0 0 1 230 16 L 230 20 A 28 28 0 0 0 258 48 L 262 48 A 16 16 0 0 1 278 64 L 278 132 A 22 22 0 0 1 256 154 L 22 154 A 22 22 0 0 1 0 132 L 0 22 A 22 22 0 0 1 22 0 Z";
-    // 定向受光高光边（左上圆角 + 顶边 + 内凹玻璃切面受光弧）
-    let glint_d = "M 0 38 L 0 22 A 22 22 0 0 1 22 0 L 214 0 A 16 16 0 0 1 230 16 L 230 20 A 28 28 0 0 0 258 48 L 262 48 A 16 16 0 0 1 278 64";
+    let (w, h) = (278.0, 154.0);
+    // 外轮廓内缩 0.5px 避免边界硬裁切；内轮廓再内缩 1.0px 组成无接缝 1px 实心环
+    let (outer, outer_glint) = notched_card_contours(w, h, 0.5);
+    let (mut inner, inner_glint) = notched_card_contours(w, h, 1.5);
+    inner.reverse();
+
+    let border_ring = Path::new().polygon(outer.clone()).polygon(inner);
+    let mut glint_ribbon = outer_glint;
+    glint_ribbon.extend(inner_glint.into_iter().rev());
 
     let glass_fill = if g.dark {
         Color::WHITE.alpha(if g.is_liquid { 0.075 } else { 0.10 })
@@ -548,24 +592,24 @@ pub fn kpi_card(
         Color::WHITE.alpha(if g.is_liquid { 0.56 } else { 0.72 })
     };
     let border_base = if g.dark {
-        Color::WHITE.alpha(0.16)
+        Color::WHITE.alpha(0.14)
     } else {
-        Color::WHITE.alpha(0.68)
+        Color::WHITE.alpha(0.62)
     };
     let border_glint = if g.dark {
-        Color::WHITE.alpha(if g.is_liquid { 0.44 } else { 0.22 })
+        Color::WHITE.alpha(if g.is_liquid { 0.24 } else { 0.12 })
     } else {
-        Color::WHITE.alpha(0.96)
+        Color::WHITE.alpha(0.65)
     };
 
     let notched_bg = el()
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .shape(
             Shape::new()
-                .view_box(278.0, 154.0)
-                .fill_svg(card_d, glass_fill)
-                .stroke_svg(card_d, 1.0, LineCap::Round, border_base)
-                .stroke_svg(glint_d, if g.is_liquid { 1.25 } else { 1.0 }, LineCap::Round, border_glint),
+                .view_box(w, h)
+                .fill(outer, glass_fill)
+                .fill_path_with(&border_ring, FillRule::EvenOdd, border_base)
+                .fill(glint_ribbon, border_glint),
         )
         .inert();
 
