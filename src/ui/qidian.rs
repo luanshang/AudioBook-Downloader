@@ -236,8 +236,17 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                         .on_press(|s: &mut AppState| {
                             let id = s.qd_current_adid.clone();
                             let title = s.qd_current_title.clone();
+                            let cover = if !s.qd_current_cover.trim().is_empty() {
+                                s.qd_current_cover.clone()
+                            } else {
+                                s.qd_books
+                                    .iter()
+                                    .find(|b| b.adid == id)
+                                    .map(|b| b.cover.clone())
+                                    .unwrap_or_default()
+                            };
                             let sub = format!("共 {} 章", s.qd_chapters.len());
-                            s.toggle_bookshelf("qidian", id, title, sub);
+                            s.toggle_bookshelf("qidian", id, title, sub, cover);
                         })
                         .child(
                             text(if in_shelf { "★ 已在书架" } else { "+ 加入书架" })

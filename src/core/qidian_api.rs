@@ -14,6 +14,8 @@ pub struct QidianBook {
     pub title: String,
     pub author: String,
     pub adid: String,
+    #[serde(default)]
+    pub cover: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -28,6 +30,8 @@ pub struct QidianBookResult {
     pub adid: String,
     pub title: String,
     pub chapters: Vec<QidianChapter>,
+    #[serde(default)]
+    pub cover: String,
 }
 
 pub struct QidianClient {
@@ -98,6 +102,7 @@ impl QidianClient {
                 title: str_any(b, &["title", "bookName"]),
                 author: str_any(b, &["author"]),
                 adid: id_any(b, &["adid", "id"]),
+                cover: normalize_qidian_cover(&str_any(b, &["cover", "coverUrl", "bookCover", "img", "pic"])),
             })
             .collect())
     }
@@ -106,6 +111,7 @@ impl QidianClient {
         let detail_raw = self.get("/api/audio/detail", &[("adid", adid.to_string())])?;
         let detail = detail_raw.get("data").unwrap_or(&detail_raw);
         let book_title = str_any(detail, &["title", "bookName"]);
+        let cover = normalize_qidian_cover(&str_any(detail, &["cover", "coverUrl", "bookCover", "img", "pic"]));
         let resolved_adid = {
             let d = id_any(detail, &["adid", "id"]);
             if d.is_empty() { adid.to_string() } else { d }
@@ -136,7 +142,17 @@ impl QidianClient {
             adid: resolved_adid,
             title: book_title,
             chapters,
+            cover,
         })
+    }
+
+    pub fn fetch_cover_url(&self, adid: &str) -> Result<String, String> {
+        let detail_raw = self.get("/api/audio/detail", &[("adid", adid.to_string())])?;
+        let detail = detail_raw.get("data").unwrap_or(&detail_raw);
+        Ok(normalize_qidian_cover(&str_any(
+            detail,
+            &["cover", "coverUrl", "bookCover", "img", "pic"],
+        )))
     }
 
     pub fn play_url(&self, adid: &str, acid: &str, auto_downgrade: bool) -> Result<String, String> {
@@ -203,4 +219,18 @@ fn id_any(v: &Value, keys: &[&str]) -> String {
         }
     }
     String::new()
+}
+
+fn normalize_qidian_cover(raw: &str) -> String {
+    let s = raw.trim();
+    if s.is_empty() {
+        return String::new();
+    }
+    if s.starts_with("http://") || s.starts_with("https://") {
+        s.to_string()
+    } else if s.starts_with("//") {
+        format!("https:{s}")
+    } else {
+        format!("https://bookcover.yuewen.com/{}", s.trim_start_matches('/'))
+    }
 }

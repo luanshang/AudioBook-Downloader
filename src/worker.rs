@@ -66,6 +66,13 @@ pub enum WorkerEvent {
         cache_entries: usize,
         recent_files: Vec<(String, String, u64)>, // (name, album_folder, size_bytes)
     },
+
+    CoverReady {
+        platform: String,
+        album_id: String,
+        cover_url: String,
+        local_path: PathBuf,
+    },
 }
 
 pub struct Worker {
@@ -836,6 +843,107 @@ impl Worker {
                     recent_files,
                 },
             );
+        });
+    }
+
+    /// 异步下载或回填书架专辑封面到本地 `config/covers/`，完成后通知 UI 载入 GPU 纹理。
+    pub fn fetch_book_cover(
+        &self,
+        cfg: AppConfig,
+        platform: String,
+        album_id: String,
+        cover_url: String,
+    ) {
+        self.spawn(move |tx, waker, _cache| {
+            let local_path = settings::cover_cache_path(&platform, &album_id);
+            if file_exists_non_empty(&local_path) {
+                Self::emit(
+                    &tx,
+                    &waker,
+                    WorkerEvent::CoverReady {
+                        platform,
+                        album_id,
+                        cover_url,
+                        local_path,
+                    },
+                );
+                return;
+            }
+
+            let mut resolved_url = cover_url.trim().to_string();
+            if resolved_url.is_empty() {
+                resolved_url = match platform.as_str() {
+                    "lrts" => {
+                        let client = LrtsClient::new(cfg.lrts_mode, cfg.lrts_cookie, cfg.lrts_auth);
+                        client.fetch_cover_url(&album_id).unwrap_or_default()
+                    }
+                    "ximalaya" => {
+                        let client = XimalayaClient::new(cfg.ximalaya_cookie);
+                        client.fetch_cover_url(&album_id).unwrap_or_default()
+                    }
+                    "qidian" => {
+                        let client = QidianClient::new(cfg.qidian_cookie);
+                        client.fetch_cover_url(&album_id).unwrap_or_default()
+                    }
+                    _ => String::new(),
+                };
+            }
+            if resolved_url.is_empty() {
+                return;
+            }
+
+            let client = reqwest::blocking::Client::builder()
+                .connect_timeout(std::time::Duration::from_secs(8))
+                .timeout(std::time::Duration::from_secs(15))
+                .build()
+                .unwrap_or_else(|_| reqwest::blocking::Client::new());
+            let referer = match platform.as_str() {
+                "lrts" => "https://m.lrts.me/",
+                "ximalaya" => "https://www.ximalaya.com/",
+                "qidian" => "https://my.qidian.com/",
+                _ => "",
+            };
+            let mut req = client
+                .get(&resolved_url)
+                .header(
+                    reqwest::header::USER_AGENT,
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                );
+            if !referer.is_empty() {
+                req = req.header(reqwest::header::REFERER, referer);
+            }
+            match req.send() {
+                Ok(resp) if resp.status().is_success() => {
+                    if let Ok(bytes) = resp.bytes() {
+                        if bytes.len() > 128 {
+                            if let Some(parent) = local_path.parent() {
+                                let _ = std::fs::create_dir_all(parent);
+                            }
+                            if std::fs::write(&local_path, &bytes).is_ok() {
+                                Self::emit(
+                                    &tx,
+                                    &waker,
+                                    WorkerEvent::CoverReady {
+                                        platform,
+                                        album_id,
+                                        cover_url: resolved_url,
+                                        local_path,
+                                    },
+                                );
+                            }
+                        }
+                    }
+                }
+                Ok(resp) => {
+                    logger::warn(
+                        "worker",
+                        &format!("封面下载 HTTP {}：{resolved_url}", resp.status()),
+                    );
+                }
+                Err(e) => {
+                    logger::warn("worker", &format!("封面下载失败 ({resolved_url})：{e}"));
+                }
+            }
         });
     }
 }

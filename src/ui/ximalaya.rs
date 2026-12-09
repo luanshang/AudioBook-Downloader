@@ -169,7 +169,8 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                                         let id = s.xm_album_id.clone();
                                         let title = s.xm_album_title.clone();
                                         let sub = format!("共 {} 集", s.xm_tracks.len());
-                                        s.toggle_bookshelf("ximalaya", id, title, sub);
+                                        let cover = s.xm_album_cover.clone();
+                                        s.toggle_bookshelf("ximalaya", id, title, sub, cover);
                                     })
                                     .child(
                                         text(if in_shelf { "★ 已在书架" } else { "+ 加入书架" })

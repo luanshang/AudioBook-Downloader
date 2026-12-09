@@ -559,6 +559,9 @@ fn side_nav_item(
         .on_press(move |s: &mut AppState| {
             s.page = page;
             s.open_select = None;
+            if page == NavPage::Bookshelf {
+                s.ensure_bookshelf_covers();
+            }
         });
 
     if let Some(img) = icon {

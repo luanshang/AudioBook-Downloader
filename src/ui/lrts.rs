@@ -379,8 +379,17 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                             } else {
                                 id.clone()
                             };
+                            let cover = if !s.lrts_album_cover.trim().is_empty() {
+                                s.lrts_album_cover.clone()
+                            } else {
+                                s.lrts_results
+                                    .iter()
+                                    .find(|r| r.book_id == id)
+                                    .map(|r| r.cover.clone())
+                                    .unwrap_or_default()
+                            };
                             let sub = format!("共 {} 集", s.lrts_tracks.len());
-                            s.toggle_bookshelf("lrts", id, title, sub);
+                            s.toggle_bookshelf("lrts", id, title, sub, cover);
                         })
                         .child(
                             text(if in_shelf { "★ 已在书架" } else { "+ 加入书架" })

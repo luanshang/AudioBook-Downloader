@@ -64,11 +64,12 @@ fn main() {
                         title: (*title).to_string(),
                         subtitle: "精品有声书".to_string(),
                         added_at: "2026-12-09".to_string(),
-                        pose: "stand".to_string(),
+                        pose: "upright".to_string(),
+                        cover_url: String::new(),
                     });
                 }
             }
-            s.bookshelf_hovered = Some(0);
+            s.bookshelf_hovered = Some(1);
         }),
         ("lrts", |s| {
             s.show_disclaimer_modal = false;

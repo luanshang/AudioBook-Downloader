@@ -30,6 +30,8 @@ pub struct XimalayaAlbumResult {
     pub title: String,
     pub intro: String,
     pub tracks: Vec<XimalayaTrack>,
+    #[serde(default)]
+    pub cover: String,
 }
 
 pub struct XimalayaClient {
@@ -110,6 +112,14 @@ impl XimalayaClient {
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string();
+        let cover = normalize_xima_cover(
+            data.pointer("/data/album/cover")
+                .or_else(|| data.pointer("/data/album/coverLarge"))
+                .or_else(|| data.pointer("/data/album/coverMiddle"))
+                .or_else(|| data.pointer("/data/album/coverUrl"))
+                .and_then(Value::as_str)
+                .unwrap_or(""),
+        );
 
         let mut tracks = Vec::new();
         Self::collect_tracks(&data, &mut tracks);
@@ -147,7 +157,33 @@ impl XimalayaClient {
             title,
             intro,
             tracks,
+            cover,
         })
+    }
+
+    pub fn fetch_cover_url(&self, album_id: &str) -> Result<String, String> {
+        let url = format!("{PC_BASE}/simple-revision-for-pc/album/v1/getTracksList");
+        let resp = self
+            .client
+            .get(&url)
+            .query(&[
+                ("albumId", album_id),
+                ("pageNum", "1"),
+                ("pageSize", "1"),
+                ("sort", "0"),
+            ])
+            .headers(self.headers())
+            .send()
+            .map_err(|e| format!("网络请求失败：{e}"))?;
+        let data: Value = resp.json().map_err(|e| format!("解析 JSON 失败：{e}"))?;
+        let raw = data
+            .pointer("/data/album/cover")
+            .or_else(|| data.pointer("/data/album/coverLarge"))
+            .or_else(|| data.pointer("/data/album/coverMiddle"))
+            .or_else(|| data.pointer("/data/album/coverUrl"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        Ok(normalize_xima_cover(raw))
     }
 
     fn collect_tracks(data: &Value, out: &mut Vec<XimalayaTrack>) {
@@ -241,6 +277,20 @@ impl XimalayaClient {
             return Ok(resolved);
         }
         Err("音频链接解密失败或均为加密音频".into())
+    }
+}
+
+fn normalize_xima_cover(raw: &str) -> String {
+    let s = raw.trim();
+    if s.is_empty() {
+        return String::new();
+    }
+    if s.starts_with("http://") || s.starts_with("https://") {
+        s.to_string()
+    } else if s.starts_with("//") {
+        format!("https:{s}")
+    } else {
+        format!("https://imagev2.xmcdn.com/{}", s.trim_start_matches('/'))
     }
 }
 

@@ -19,6 +19,9 @@ pub struct BookshelfItem {
     /// 3D 书架单本摆放姿态："upright"(竖立) | "flat"(平躺) | "lean_left"(左倾) | "lean_right"(右倾) | "display"(展陈)
     #[serde(default)]
     pub pose: String,
+    /// 专辑封面图片 URL（用于拟真书脊直接截取封面与网格封面展示）
+    #[serde(default)]
+    pub cover_url: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -55,7 +58,7 @@ impl Default for BookshelfSettings {
             hide_title_meta: false,
             book_width: 36.0,
             book_height: 172.0,
-            cover_spine_pattern: false,
+            cover_spine_pattern: true,
             hide_rotate_button: false,
             cover_style: "solid".to_string(),
             shelf_style: "3d".to_string(),
@@ -190,6 +193,20 @@ fn settings_file() -> PathBuf {
 
 fn cache_file() -> PathBuf {
     config_dir().join("search_cache.json")
+}
+
+pub fn covers_dir() -> PathBuf {
+    let dir = config_dir().join("covers");
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+pub fn cover_cache_key(platform: &str, album_id: &str) -> String {
+    format!("{}_{}", sanitize_name(platform, "p"), sanitize_name(album_id, "id"))
+}
+
+pub fn cover_cache_path(platform: &str, album_id: &str) -> PathBuf {
+    covers_dir().join(format!("{}.img", cover_cache_key(platform, album_id)))
 }
 
 pub fn read_lrts_auth_file() -> Option<Map<String, Value>> {

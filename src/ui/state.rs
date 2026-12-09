@@ -5,14 +5,15 @@ use crate::core::logger;
 use crate::core::lrts_api::{LrtsSearchItem, LrtsSectionReq, LrtsTrack};
 use crate::core::qidian_api::{QidianBook, QidianChapter};
 use crate::core::settings::{
-    self, AppConfig, BookshelfItem, ensure_dir, normalize_cookie, resolve_download_dir,
-    write_lrts_auth_file,
+    self, AppConfig, BookshelfItem, cover_cache_key, cover_cache_path, ensure_dir,
+    normalize_cookie, resolve_download_dir, write_lrts_auth_file,
 };
 use crate::core::ximalaya_api::XimalayaTrack;
 use crate::player::AudioPlayer;
 use crate::worker::{LrtsLoadMode, Platform, Worker, WorkerEvent};
 use rune::{ColorScheme, Image, ImageCache, Player, TextEdit, Tx, Waker};
 use serde_json::Value;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,6 +117,8 @@ pub struct AppState {
     pub bookshelf_pose_target: Option<usize>,
     pub bookshelf_hovered: Option<usize>,
     pub bookshelf_settings_open: bool,
+    pub book_covers: HashMap<String, Image>,
+    pub book_cover_inflight: HashSet<String>,
     pub appearance: ColorScheme,
     pub show_disclaimer_modal: bool,
     pub open_select: Option<OpenSelect>,
@@ -153,6 +156,7 @@ pub struct AppState {
     pub lrts_selected_result: Option<usize>,
     pub lrts_album_id: String,
     pub lrts_album_title: String,
+    pub lrts_album_cover: String,
     pub lrts_tracks: Vec<LrtsTrack>,
     pub lrts_current_track: Option<usize>,
     pub lrts_page: usize,
@@ -173,6 +177,7 @@ pub struct AppState {
     pub xm_loading: bool,
     pub xm_album_id: String,
     pub xm_album_title: String,
+    pub xm_album_cover: String,
     pub xm_album_intro: String,
     pub xm_tracks: Vec<XimalayaTrack>,
     pub xm_show_all: bool,
@@ -189,6 +194,7 @@ pub struct AppState {
     pub qd_selected_book: Option<usize>,
     pub qd_current_adid: String,
     pub qd_current_title: String,
+    pub qd_current_cover: String,
     pub qd_chapters: Vec<QidianChapter>,
     pub qd_show_all: bool,
     pub qd_current_chapter: Option<usize>,
@@ -253,6 +259,8 @@ impl AppState {
             bookshelf_pose_target: None,
             bookshelf_hovered: None,
             bookshelf_settings_open: false,
+            book_covers: HashMap::new(),
+            book_cover_inflight: HashSet::new(),
             appearance,
             show_disclaimer_modal,
             open_select: None,
@@ -286,6 +294,7 @@ impl AppState {
             lrts_selected_result: None,
             lrts_album_id: String::new(),
             lrts_album_title: String::new(),
+            lrts_album_cover: String::new(),
             lrts_tracks: Vec::new(),
             lrts_current_track: None,
             lrts_page: 1,
@@ -303,6 +312,7 @@ impl AppState {
             xm_loading: false,
             xm_album_id: String::new(),
             xm_album_title: String::new(),
+            xm_album_cover: String::new(),
             xm_album_intro: String::new(),
             xm_tracks: Vec::new(),
             xm_show_all: false,
@@ -318,6 +328,7 @@ impl AppState {
             qd_selected_book: None,
             qd_current_adid: String::new(),
             qd_current_title: String::new(),
+            qd_current_cover: String::new(),
             qd_chapters: Vec::new(),
             qd_show_all: false,
             qd_current_chapter: None,
@@ -352,6 +363,35 @@ impl AppState {
             self.load_custom_video_wallpaper(p, false);
         }
         self.worker.scan_local_library(self.config.save_dir.clone());
+        self.ensure_bookshelf_covers();
+    }
+
+    /// 为书架中所有书籍加载本地缓存封面，缺失时在后台静默拉取并缓存。
+    pub fn ensure_bookshelf_covers(&mut self) {
+        let items: Vec<(String, String, String)> = self
+            .config
+            .bookshelf
+            .iter()
+            .map(|b| (b.platform.clone(), b.album_id.clone(), b.cover_url.clone()))
+            .collect();
+        for (platform, album_id, cover_url) in items {
+            let key = cover_cache_key(&platform, &album_id);
+            if self.book_covers.contains_key(&key) {
+                continue;
+            }
+            let local_path = cover_cache_path(&platform, &album_id);
+            if local_path.is_file() && std::fs::metadata(&local_path).map(|m| m.len() > 128).unwrap_or(false) {
+                if let Some(icons) = &self.icons {
+                    let path_str = local_path.to_string_lossy().to_string();
+                    self.book_covers.insert(key, icons.cache.file(&path_str, 360.0, 1.0));
+                    continue;
+                }
+            }
+            if self.book_cover_inflight.insert(key) {
+                self.worker
+                    .fetch_book_cover(self.config.clone(), platform, album_id, cover_url);
+            }
+        }
     }
 
     pub fn set_wallpaper_preset(&mut self, preset: usize) {
@@ -572,6 +612,7 @@ impl AppState {
         album_id: String,
         title: String,
         subtitle: String,
+        cover_url: String,
     ) {
         if album_id.trim().is_empty() {
             self.push_toast_now("请先打开要收藏的专辑");
@@ -602,9 +643,11 @@ impl AppState {
                     subtitle,
                     added_at,
                     pose: "upright".to_string(),
+                    cover_url,
                 },
             );
             self.worker.save_config_async(self.config.clone());
+            self.ensure_bookshelf_covers();
             self.push_toast_now(format!("已加入书架：{display_title}"));
         }
     }
@@ -1185,6 +1228,15 @@ impl AppState {
                             {
                                 self.lrts_album_title = found.title.clone();
                             }
+                            if !album.cover.trim().is_empty() {
+                                self.lrts_album_cover = album.cover;
+                            } else if let Some(found) = self
+                                .lrts_results
+                                .iter()
+                                .find(|r| r.book_id == album.album_id)
+                            {
+                                self.lrts_album_cover = found.cover.clone();
+                            }
                             let count = album.tracks.len();
                             self.lrts_tracks = album.tracks;
                             self.lrts_page = self.lrts_page.min(self.lrts_total_pages()).max(1);
@@ -1210,6 +1262,7 @@ impl AppState {
                         Ok((album, cached)) => {
                             self.xm_album_id = album.album_id;
                             self.xm_album_title = album.title;
+                            self.xm_album_cover = album.cover;
                             self.xm_album_intro = album.intro;
                             let count = album.tracks.len();
                             self.xm_tracks = album.tracks;
@@ -1252,6 +1305,7 @@ impl AppState {
                         Ok((book, cached)) => {
                             self.qd_current_adid = book.adid;
                             self.qd_current_title = book.title;
+                            self.qd_current_cover = book.cover;
                             let count = book.chapters.len();
                             self.qd_chapters = book.chapters;
                             self.qd_show_all = false;
@@ -1348,6 +1402,32 @@ impl AppState {
                     self.local_audio_bytes = total_bytes;
                     self.cache_entries = cache_entries;
                     self.recent_files = recent_files;
+                }
+                WorkerEvent::CoverReady {
+                    platform,
+                    album_id,
+                    cover_url,
+                    local_path,
+                } => {
+                    let key = cover_cache_key(&platform, &album_id);
+                    self.book_cover_inflight.remove(&key);
+                    if let Some(icons) = &self.icons {
+                        let path_str = local_path.to_string_lossy().to_string();
+                        self.book_covers
+                            .insert(key, icons.cache.file(&path_str, 360.0, 1.0));
+                    }
+                    if !cover_url.is_empty() {
+                        let mut updated = false;
+                        for b in &mut self.config.bookshelf {
+                            if b.platform == platform && b.album_id == album_id && b.cover_url.is_empty() {
+                                b.cover_url = cover_url.clone();
+                                updated = true;
+                            }
+                        }
+                        if updated {
+                            self.worker.save_config_async(self.config.clone());
+                        }
+                    }
                 }
             }
         }

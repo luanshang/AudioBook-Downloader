@@ -22,6 +22,8 @@ pub struct LrtsSearchItem {
     pub subtitle: String,
     pub book_id: String,
     pub is_anchor: bool,
+    #[serde(default)]
+    pub cover: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -61,6 +63,8 @@ pub struct LrtsAlbumResult {
     pub album_title: String,
     pub tracks: Vec<LrtsTrack>,
     pub total_sections: usize,
+    #[serde(default)]
+    pub cover: String,
 }
 
 pub struct LrtsClient {
@@ -326,21 +330,25 @@ impl LrtsClient {
         let mut items = Vec::new();
         if let Some(books) = d.get("bookResult").and_then(|b| b.get("list")).and_then(Value::as_array) {
             for b in books {
+                let raw_cover = val_str(b.get("cover").or_else(|| b.get("coverUrl")).or_else(|| b.get("imgUrl")));
                 items.push(LrtsSearchItem {
                     title: val_str(b.get("name")),
                     subtitle: val_str(b.get("subTitle")),
                     book_id: val_id(b.get("id")),
                     is_anchor: false,
+                    cover: normalize_lrts_cover(&raw_cover),
                 });
             }
         }
         if let Some(anchors) = d.get("announcerResult").and_then(|a| a.get("list")).and_then(Value::as_array) {
             for a in anchors {
+                let raw_cover = val_str(a.get("cover").or_else(|| a.get("headImg")).or_else(|| a.get("avatar")));
                 items.push(LrtsSearchItem {
                     title: val_str(a.get("name")),
                     subtitle: val_str(a.get("description")),
                     book_id: val_id(a.get("userId")),
                     is_anchor: true,
+                    cover: normalize_lrts_cover(&raw_cover),
                 });
             }
         }
@@ -349,6 +357,17 @@ impl LrtsClient {
 
     pub fn album_detail(&self, book_id: &str) -> Result<Value, String> {
         self.web_get("/ajax/getBookDetail", &[("bookId", book_id.to_string())])
+    }
+
+    pub fn fetch_cover_url(&self, book_id: &str) -> Result<String, String> {
+        let detail = self.album_detail(book_id)?;
+        let raw = detail
+            .pointer("/data/bookDetail/cover")
+            .or_else(|| detail.pointer("/data/bookDetail/coverUrl"))
+            .or_else(|| detail.pointer("/data/cover"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        Ok(normalize_lrts_cover(raw))
     }
 
     pub fn album_menu(&self, book_id: &str, page: usize, page_size: usize) -> Result<Value, String> {
@@ -380,6 +399,14 @@ impl LrtsClient {
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string();
+        let album_cover = normalize_lrts_cover(
+            detail
+                .pointer("/data/bookDetail/cover")
+                .or_else(|| detail.pointer("/data/bookDetail/coverUrl"))
+                .or_else(|| detail.pointer("/data/cover"))
+                .and_then(Value::as_str)
+                .unwrap_or(""),
+        );
 
         let mut raw_tracks = Vec::new();
         let mut total_sections = 0usize;
@@ -499,6 +526,7 @@ impl LrtsClient {
             album_title,
             tracks,
             total_sections,
+            cover: album_cover,
         })
     }
 
@@ -780,5 +808,21 @@ fn val_id(v: Option<&Value>) -> String {
         Some(Value::String(s)) => s.clone(),
         Some(Value::Number(n)) => n.to_string(),
         _ => String::new(),
+    }
+}
+
+fn normalize_lrts_cover(raw: &str) -> String {
+    let s = raw.trim();
+    if s.is_empty() {
+        return String::new();
+    }
+    if s.starts_with("http://") || s.starts_with("https://") {
+        s.to_string()
+    } else if s.starts_with("//") {
+        format!("https:{s}")
+    } else if s.starts_with('/') {
+        format!("https://img.lrts.me{s}")
+    } else {
+        format!("https://img.lrts.me/{s}")
     }
 }
