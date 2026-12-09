@@ -833,6 +833,21 @@ impl AppState {
         }
     }
 
+    pub fn set_glass_material(&mut self, material: &str) {
+        self.config.glass_material = match material {
+            "acrylic" => "acrylic".to_string(),
+            _ => "liquid_glass".to_string(),
+        };
+        self.worker.save_config_async(self.config.clone());
+    }
+
+    pub fn set_page_opacity(&mut self, opacity: f32, save: bool) {
+        self.config.page_opacity = opacity.clamp(0.20, 1.0);
+        if save {
+            self.worker.save_config_async(self.config.clone());
+        }
+    }
+
     pub fn set_accent_index(&mut self, idx: usize) {
         self.config.accent_index = idx.min(crate::ui::glass::ACCENT_PRESETS.len().saturating_sub(1));
         self.worker.save_config_async(self.config.clone());

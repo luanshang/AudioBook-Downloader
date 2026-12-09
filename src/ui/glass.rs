@@ -132,20 +132,33 @@ pub const ACCENT_PRESETS: [(&str, Color); 6] = [
 #[derive(Clone, Copy)]
 pub struct GlassTheme {
     pub dark: bool,
+    pub is_liquid: bool,
+    pub page_opacity: f32,
     pub blur: f32,
+    pub sheet_blur: f32,
+    pub card_blur: f32,
+    pub modal_blur: f32,
+    pub sheet_radius: f32,
+    pub card_radius: f32,
+    pub rim_w: f32,
     pub accent: Color,
     pub accent_solid: Color,
     pub accent_contrast: Color,
     pub accent_soft: Color,
     pub accent_border: Color,
-    /// Prism 实色层级（用于右侧主内容 Sheet 及内部卡片）
+    /// 主内容玻璃画布与卡片（受 page_opacity 与液态玻璃 / 亚克力材质控制）
+    #[allow(dead_code)]
     pub sheet_bg: Color,
+    pub sheet_top: Color,
+    pub sheet_bot: Color,
+    pub modal_top: Color,
+    pub modal_bot: Color,
     pub surface_card: Color,
     pub surface_sunken: Color,
     pub surface_row: Color,
     pub surface_row_hover: Color,
     pub surface_pill: Color,
-    /// 玻璃层级（用于左侧悬浮导航栏、底栏与浮层）
+    /// 侧边栏与悬浮玻璃层
     pub glass_sidebar: Color,
     pub glass_strong: Color,
     pub rim_top: Color,
@@ -174,91 +187,207 @@ impl GlassTheme {
         } else {
             (spec.light_text, spec.light_solid, spec.light_contrast)
         };
+        let is_liquid = s.config.glass_material != "acrylic";
+        let page_opacity = s.config.page_opacity.clamp(0.20, 1.0);
         let blur = s.config.glass_blur.clamp(0.0, 40.0);
         let op = s.config.glass_opacity.clamp(0.04, 0.36);
 
+        let (sheet_blur, card_blur, modal_blur, sheet_radius, card_radius, rim_w) = if is_liquid {
+            (
+                (blur * 1.35).clamp(24.0, 44.0),
+                (blur * 0.75).clamp(12.0, 28.0),
+                (blur * 1.45).clamp(26.0, 48.0),
+                18.0,
+                14.0,
+                1.2,
+            )
+        } else {
+            (
+                (blur * 1.05).clamp(14.0, 34.0),
+                (blur * 0.45).clamp(6.0, 20.0),
+                (blur * 1.15).clamp(18.0, 36.0),
+                10.0,
+                10.0,
+                1.0,
+            )
+        };
+
         if dark {
-            // Prism "Obsidian" Dark Theme
-            let sidebar_a = (0.50 + op * 0.75).clamp(0.52, 0.80);
+            let sidebar_a = (page_opacity * (if is_liquid { 0.86 } else { 0.96 }) + op * 0.25)
+                .clamp(0.22, 0.94);
+            let (sheet_top, sheet_bot, modal_top, modal_bot, card_bg, sunken_bg, rim_top, rim_bottom, rim_subtle) =
+                if is_liquid {
+                    // iOS 液态玻璃深色：顶边高光折射 + 低明度高饱和深海玻璃渐变（参考 深色液态磨砂玻璃.html）
+                    (
+                        rgba(38, 42, 54, (page_opacity * 0.90).clamp(0.18, 0.96)),
+                        rgba(14, 16, 22, (page_opacity * 1.08).clamp(0.22, 0.98)),
+                        rgba(34, 38, 50, (page_opacity * 0.92).clamp(0.28, 0.90)),
+                        rgba(13, 15, 22, (page_opacity * 1.06).clamp(0.34, 0.94)),
+                        rgba(255, 255, 255, (0.055 + op * 0.16).clamp(0.055, 0.13)),
+                        rgba(10, 12, 18, (page_opacity * 0.56).clamp(0.18, 0.72)),
+                        Color::WHITE.alpha(0.32),
+                        Color::WHITE.alpha(0.08),
+                        Color::WHITE.alpha(0.14),
+                    )
+                } else {
+                    // Windows Fluent 亚克力磨砂深色：哑光均匀雾面 + 克制细边框
+                    let a = (page_opacity * 1.06).clamp(0.26, 0.98);
+                    (
+                        rgba(24, 26, 33, a),
+                        rgba(20, 22, 29, a),
+                        rgba(26, 28, 36, (page_opacity * 1.10).clamp(0.36, 0.95)),
+                        rgba(22, 24, 31, (page_opacity * 1.10).clamp(0.36, 0.95)),
+                        rgba(34, 37, 46, (page_opacity * 0.78).clamp(0.24, 0.86)),
+                        rgba(14, 16, 22, (page_opacity * 0.72).clamp(0.22, 0.82)),
+                        Color::WHITE.alpha(0.15),
+                        Color::WHITE.alpha(0.06),
+                        Color::WHITE.alpha(0.10),
+                    )
+                };
             Self {
                 dark: true,
+                is_liquid,
+                page_opacity,
                 blur,
+                sheet_blur,
+                card_blur,
+                modal_blur,
+                sheet_radius,
+                card_radius,
+                rim_w,
                 accent,
                 accent_solid,
                 accent_contrast,
-                accent_soft: accent_solid.alpha(0.16),
-                accent_border: accent.alpha(0.36),
-                sheet_bg: rgba(13, 14, 19, 0.95),     // #0d0e13
-                surface_card: rgba(20, 21, 28, 0.97), // #14151c
-                surface_sunken: rgba(9, 10, 14, 0.96),// #090a0e
-                surface_row: Color::WHITE.alpha(0.03),
-                surface_row_hover: Color::WHITE.alpha(0.065),
-                surface_pill: Color::WHITE.alpha(0.075),
-                glass_sidebar: rgba(22, 23, 31, sidebar_a),
-                glass_strong: rgba(24, 25, 34, 0.90),
-                rim_top: Color::WHITE.alpha(0.18),
-                rim_bottom: Color::WHITE.alpha(0.05),
-                rim_subtle: Color::WHITE.alpha(0.08),
-                divider: Color::WHITE.alpha(0.06),
-                text_primary: rgb(236, 238, 244),   // #eceef4
-                text_secondary: rgb(163, 167, 181), // #a3a7b5
-                text_muted: rgb(136, 141, 161),     // #888da1
-                shadow_card: Color { r: 0.0, g: 0.0, b: 0.0, a: 0.42 },
+                accent_soft: accent_solid.alpha(0.20),
+                accent_border: accent.alpha(0.42),
+                sheet_bg: sheet_bot,
+                sheet_top,
+                sheet_bot,
+                modal_top,
+                modal_bot,
+                surface_card: card_bg,
+                surface_sunken: sunken_bg,
+                surface_row: Color::WHITE.alpha(0.045),
+                surface_row_hover: Color::WHITE.alpha(0.095),
+                surface_pill: Color::WHITE.alpha(0.10),
+                glass_sidebar: rgba(24, 26, 36, sidebar_a),
+                glass_strong: rgba(24, 26, 36, (page_opacity * 1.18).clamp(0.55, 0.94)),
+                rim_top,
+                rim_bottom,
+                rim_subtle,
+                divider: Color::WHITE.alpha(0.09),
+                text_primary: rgb(242, 244, 250),
+                text_secondary: rgb(180, 185, 200),
+                text_muted: rgb(146, 152, 172),
+                shadow_card: Color { r: 0.0, g: 0.0, b: 0.0, a: if is_liquid { 0.48 } else { 0.36 } },
                 shadow_glow: accent_solid.alpha(0.42),
-                danger: rgb(255, 107, 107),         // #ff6b6b
-                warning: rgb(245, 181, 68),         // #f5b544
-                success: rgb(61, 214, 140),         // #3dd68c
-                info: rgb(92, 200, 240),            // #5cc8f0
+                danger: rgb(255, 107, 107),
+                warning: rgb(245, 181, 68),
+                success: rgb(61, 214, 140),
+                info: rgb(92, 200, 240),
             }
         } else {
-            // Prism "Porcelain" Light Theme
             let ink = rgb(17, 19, 24);
-            let sidebar_a = (0.58 + op * 0.65).clamp(0.60, 0.86);
+            let sidebar_a = (page_opacity * (if is_liquid { 0.92 } else { 1.02 }) + op * 0.20)
+                .clamp(0.28, 0.95);
+            let (sheet_top, sheet_bot, modal_top, modal_bot, card_bg, sunken_bg, rim_top, rim_bottom, rim_subtle) =
+                if is_liquid {
+                    // iOS 液态玻璃浅色：高通透水光白渐变 + 锐利纯白顶边高光（参考 液态磨砂玻璃.txt）
+                    (
+                        rgba(255, 255, 255, (page_opacity * 1.08).clamp(0.26, 0.96)),
+                        rgba(242, 246, 254, (page_opacity * 0.84).clamp(0.20, 0.92)),
+                        rgba(255, 255, 255, (page_opacity * 1.12).clamp(0.36, 0.94)),
+                        rgba(244, 247, 254, (page_opacity * 0.92).clamp(0.30, 0.90)),
+                        rgba(255, 255, 255, (0.42 + page_opacity * 0.36).clamp(0.32, 0.86)),
+                        rgba(235, 239, 248, (0.34 + page_opacity * 0.34).clamp(0.24, 0.80)),
+                        Color::WHITE.alpha(0.96),
+                        Color::WHITE.alpha(0.45),
+                        Color::WHITE.alpha(0.70),
+                    )
+                } else {
+                    // Windows Fluent 亚克力磨砂浅色：柔和雾白平面 + 细腻灰边
+                    let a = (page_opacity * 1.10).clamp(0.34, 0.98);
+                    (
+                        rgba(248, 249, 252, a),
+                        rgba(244, 245, 250, a),
+                        rgba(250, 251, 254, (page_opacity * 1.14).clamp(0.42, 0.96)),
+                        rgba(246, 247, 252, (page_opacity * 1.14).clamp(0.42, 0.96)),
+                        rgba(255, 255, 255, (0.58 + page_opacity * 0.30).clamp(0.45, 0.92)),
+                        rgba(236, 238, 245, (0.50 + page_opacity * 0.30).clamp(0.38, 0.88)),
+                        Color::WHITE.alpha(0.72),
+                        ink.alpha(0.10),
+                        ink.alpha(0.10),
+                    )
+                };
             Self {
                 dark: false,
+                is_liquid,
+                page_opacity,
                 blur,
+                sheet_blur,
+                card_blur,
+                modal_blur,
+                sheet_radius,
+                card_radius,
+                rim_w,
                 accent,
                 accent_solid,
                 accent_contrast,
-                accent_soft: accent_solid.alpha(0.12),
-                accent_border: accent_solid.alpha(0.32),
-                sheet_bg: rgba(251, 251, 253, 0.97),   // #fbfbfd
-                surface_card: rgba(255, 255, 255, 0.99), // #ffffff
-                surface_sunken: rgba(240, 241, 245, 0.98), // #f0f1f5
-                surface_row: ink.alpha(0.025),
-                surface_row_hover: ink.alpha(0.055),
-                surface_pill: ink.alpha(0.055),
-                glass_sidebar: rgba(248, 249, 252, sidebar_a),
-                glass_strong: rgba(250, 250, 253, 0.92),
-                rim_top: Color::WHITE.alpha(0.92),
-                rim_bottom: ink.alpha(0.08),
-                rim_subtle: ink.alpha(0.08),
-                divider: ink.alpha(0.075),
-                text_primary: rgb(17, 19, 24),      // #111318
-                text_secondary: rgb(74, 79, 92),    // #4a4f5c
-                text_muted: rgb(94, 99, 115),       // #5e6373
-                shadow_card: Color { r: 16.0 / 255.0, g: 20.0 / 255.0, b: 40.0 / 255.0, a: 0.10 },
+                accent_soft: accent_solid.alpha(0.14),
+                accent_border: accent_solid.alpha(0.34),
+                sheet_bg: sheet_bot,
+                sheet_top,
+                sheet_bot,
+                modal_top,
+                modal_bot,
+                surface_card: card_bg,
+                surface_sunken: sunken_bg,
+                surface_row: ink.alpha(0.032),
+                surface_row_hover: ink.alpha(0.068),
+                surface_pill: ink.alpha(0.065),
+                glass_sidebar: rgba(250, 251, 255, sidebar_a),
+                glass_strong: rgba(252, 253, 255, (page_opacity * 1.22).clamp(0.62, 0.95)),
+                rim_top,
+                rim_bottom,
+                rim_subtle,
+                divider: ink.alpha(0.09),
+                text_primary: rgb(17, 19, 24),
+                text_secondary: rgb(64, 70, 84),
+                text_muted: rgb(92, 98, 114),
+                shadow_card: Color { r: 16.0 / 255.0, g: 20.0 / 255.0, b: 40.0 / 255.0, a: 0.12 },
                 shadow_glow: accent_solid.alpha(0.28),
-                danger: rgb(196, 47, 53),           // #c42f35
-                warning: rgb(154, 88, 0),           // #9a5800
-                success: rgb(10, 125, 80),          // #0a7d50
-                info: rgb(10, 112, 160),            // #0a70a0
+                danger: rgb(196, 47, 53),
+                warning: rgb(154, 88, 0),
+                success: rgb(10, 125, 80),
+                info: rgb(10, 112, 160),
             }
         }
     }
 }
 
-/// Prism 实色抬升卡片（--surface-raised + 1px 柔和边框 + 轻投影，清晰克制）
+/// 液态玻璃 / 亚克力内层卡片（带实时背景模糊 + 顶边折射高光描边 + 空间投影）
 pub fn glass_card(g: &GlassTheme) -> El {
     col()
-        .radius(12.0)
+        .radius(g.card_radius)
+        .backdrop_blur(g.card_blur)
         .fill(g.surface_card)
-        .border_gradient(1.0, g.rim_subtle, g.rim_bottom)
-        .shadow(4.0, 14.0, g.shadow_card)
+        .border_gradient(g.rim_w, g.rim_top, g.rim_bottom)
+        .shadow(6.0, 18.0, g.shadow_card)
         .padding(14.0)
         .gap(10.0)
         .min_h(0.0)
         .motion(motion::DEFAULT)
+}
+
+/// 液态玻璃 / 亚克力悬浮弹窗容器（用于设置弹窗、编辑书籍信息等半透明浮层）
+pub fn glass_modal_panel(g: &GlassTheme) -> El {
+    col()
+        .radius(g.sheet_radius)
+        .backdrop_blur(g.modal_blur)
+        .gradient(g.modal_top, g.modal_bot)
+        .border_gradient(g.rim_w, g.rim_top, g.rim_bottom)
+        .shadow(16.0, 42.0, Color { r: 0.0, g: 0.0, b: 0.0, a: if g.dark { 0.56 } else { 0.18 } })
+        .min_h(0.0)
 }
 
 /// Prism 列表行（8px 圆角、极简悬停层、选中态柔光强调边框）

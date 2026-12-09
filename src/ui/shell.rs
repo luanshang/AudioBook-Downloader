@@ -5,7 +5,9 @@
 //! - 右下角自动消失且可复制的悬浮玻璃 Toast 提示
 //! - 首次启动版权与免责声明弹窗
 
-use crate::ui::glass::{GlassTheme, equalizer_bars, glass_badge, glass_squircle};
+use crate::ui::glass::{
+    GlassTheme, equalizer_bars, glass_badge, glass_modal_panel, glass_squircle,
+};
 use crate::ui::state::{AppState, NavPage};
 use crate::ui::{
     DISCLAIMER_SHORT, bookshelf, fmt_duration, lrts, overview, qidian, settings, svg_icon,
@@ -331,16 +333,28 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     }
     .transition(Transition::blur_replace());
 
-    let content_sheet = col()
+    let mut content_sheet = col()
         .key("prism-sheet")
         .grow(1.0)
         .min_w(0.0)
         .h_full()
         .min_h(0.0)
-        .radius(12.0)
-        .fill(g.sheet_bg)
-        .border(1.0, g.rim_subtle)
-        .shadow(6.0, 22.0, g.shadow_card)
+        .radius(g.sheet_radius)
+        .backdrop_blur(g.sheet_blur)
+        .gradient(g.sheet_top, g.sheet_bot)
+        .border_gradient(g.rim_w, g.rim_top, g.rim_bottom)
+        .shadow(10.0, 32.0, g.shadow_card);
+
+    // iOS 液态玻璃专属顶边折射高光线（模拟光线打在曲面玻璃顶边的内高光）
+    if g.is_liquid {
+        content_sheet = content_sheet.child(
+            el().pin(Some(24.0), Some(0.0), Some(24.0), None)
+                .h(1.0)
+                .fill(Color::WHITE.alpha(if g.dark { 0.34 } else { 0.92 })),
+        );
+    }
+
+    let content_sheet = content_sheet
         .child(sheet_header)
         .child(
             col()
@@ -352,28 +366,80 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         );
 
     // ===================================================================== //
-    // 2.5 弹出式设置窗口（由左下角「设置」按钮触发，内含通用/壁纸/免责/关于）
+    // 2.5 弹出式设置窗口（加大至 1140×680 液态玻璃/亚克力半透明浮层，彻底避免内容溢出）
     // ===================================================================== //
     if s.settings_open {
         let mut settings_dropdowns = Vec::new();
-        let settings_body = el()
+        let settings_header = row()
             .w_full()
-            .h(580.0)
-            .px(16.0)
-            .pb(16.0)
-            .child(settings::view(s, &k, &g, &mut settings_dropdowns));
+            .h(46.0)
+            .px(20.0)
+            .center_y()
+            .justify_between()
+            .border_sides([0.0, 0.0, 1.0, 0.0], g.divider)
+            .child(
+                row()
+                    .center_y()
+                    .gap(8.0)
+                    .child(
+                        text("系统设置")
+                            .font(TextStyle::new(15.5, 650.0))
+                            .color(g.text_primary),
+                    )
+                    .child(glass_badge(
+                        &g,
+                        if g.is_liquid { "iOS 液态玻璃" } else { "亚克力磨砂" },
+                        Some(g.accent),
+                    )),
+            )
+            .child(
+                row()
+                    .key("settings-modal-close")
+                    .role("button")
+                    .label("关闭设置")
+                    .size(28.0, 28.0)
+                    .center()
+                    .radius(8.0)
+                    .fill(g.surface_pill)
+                    .hover(g.surface_row_hover)
+                    .cursor(Cursor::Pointer)
+                    .on_press(|s: &mut AppState| {
+                        s.settings_open = false;
+                        s.open_select = None;
+                        s.recording_shortcut = None;
+                    })
+                    .child(text("✕").font(TextStyle::new(12.0, 600.0)).color(g.text_secondary)),
+            );
 
-        Dialog::new("settings-modal", "设置")
-            .open(true)
-            .width(960.0)
-            .fit()
-            .on_close(|s: &mut AppState| {
+        let settings_panel = glass_modal_panel(&g)
+            .key("settings-modal")
+            .w(1140.0)
+            .h(680.0)
+            .child(settings_header)
+            .child(
+                el().w_full()
+                    .grow(1.0)
+                    .min_h(0.0)
+                    .padding(16.0)
+                    .child(settings::view(s, &k, &g, &mut settings_dropdowns)),
+            );
+
+        let backdrop = row()
+            .key("settings-modal-backdrop")
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .center()
+            .fill(Color::BLACK.alpha(if g.dark { 0.34 } else { 0.18 }))
+            .on_press(|s: &mut AppState| {
                 s.settings_open = false;
                 s.open_select = None;
                 s.recording_shortcut = None;
             })
-            .child(settings_body)
-            .build(&k, &mut layer);
+            .child(
+                el().on_press(|_: &mut AppState| {})
+                    .child(settings_panel),
+            );
+
+        layer.push(backdrop);
 
         // 下拉菜单浮层置于设置弹窗之上，避免被模态框遮挡
         layer.extend(settings_dropdowns);

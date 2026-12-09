@@ -15,7 +15,7 @@ const THEME_OPTIONS: [&str; 3] = ["跟随系统", "亮色", "暗色"];
 pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
     let nav = glass_card(g)
         .key("settings-nav")
-        .w(196.0)
+        .w(188.0)
         .h_full()
         .gap(8.0)
         .child(
@@ -33,26 +33,31 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
     let right_pane = match s.settings_cat {
         SettingsCategory::Wallpaper => el()
             .grow(1.0)
+            .min_w(0.0)
             .h_full()
             .min_h(0.0)
             .child(wallpaper_page::view(s, k, g)),
         SettingsCategory::General => glass_card(g)
             .grow(1.0)
+            .min_w(0.0)
             .h_full()
             .padding(20.0)
             .child(general_view(s, k, g, layer)),
         SettingsCategory::Shortcuts => glass_card(g)
             .grow(1.0)
+            .min_w(0.0)
             .h_full()
             .padding(20.0)
             .child(shortcuts_view(s, k, g)),
         SettingsCategory::Disclaimer => glass_card(g)
             .grow(1.0)
+            .min_w(0.0)
             .h_full()
             .padding(20.0)
             .child(disclaimer_view(s, k, g)),
         SettingsCategory::About => glass_card(g)
             .grow(1.0)
+            .min_w(0.0)
             .h_full()
             .padding(20.0)
             .child(about_view(s, k, g)),
@@ -450,6 +455,8 @@ fn general_view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> E
                     text("当高清/极致等音质返回加密音频（如 .mgg/.xm）或无权限时，自动降级获取低一档普通音质（懒人听书 / 喜马拉雅 / 起点听书通用）")
                         .font(TextStyle::new(11.5, 400.0))
                         .color(g.text_muted)
+                        .wrap()
+                        .w_full()
                         .pl(118.0),
                 ),
         )

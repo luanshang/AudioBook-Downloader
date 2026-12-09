@@ -174,6 +174,10 @@ pub struct AppConfig {
     pub glass_opacity: f32,
     /// 背景暗化遮罩 (0.0 .. 0.65)
     pub wallpaper_dim: f32,
+    /// 页面玻璃材质："liquid_glass"(iOS 液态玻璃，默认) | "acrylic"(亚克力磨砂)
+    pub glass_material: String,
+    /// 页面不透明度 (0.20 .. 1.0，默认 0.60 即 60%)
+    pub page_opacity: f32,
     /// 强调色预设：0=棱镜紫蓝 1=极光青 2=翡翠绿 3=琥珀金 4=玫瑰红 5=石墨灰（默认）
     pub accent_index: usize,
     /// 自定义快捷键与鼠标侧键配置
@@ -205,6 +209,8 @@ impl Default for AppConfig {
             glass_blur: 22.0,
             glass_opacity: 0.12,
             wallpaper_dim: 0.18,
+            glass_material: "liquid_glass".to_string(),
+            page_opacity: 0.60,
             accent_index: 5,
             shortcuts: ShortcutSettings::default(),
         }

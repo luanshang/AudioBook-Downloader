@@ -154,11 +154,10 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
             .w_full(),
         );
 
-    let left_col = col()
-        .grow(1.35)
-        .h_full()
-        .min_h(0.0)
+    let left_content = col()
+        .w_full()
         .gap(12.0)
+        .pb(4.0)
         .child(
             glass_card(g)
                 .w_full()
@@ -170,6 +169,13 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
                 .child(presets_grid),
         )
         .child(custom_card);
+
+    let left_col = el()
+        .grow(1.25)
+        .min_w(0.0)
+        .h_full()
+        .min_h(0.0)
+        .child(scrollable_box("wp-left-scroll", k, left_content));
 
     // 右侧：Prism 主题切换 + 6 套校准强调色 + 侧栏玻璃材质微调
     let mut swatches = col().w_full().gap(8.0);
@@ -242,9 +248,65 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
                 ),
         );
 
+    let is_liquid = s.config.glass_material != "acrylic";
+    let material_pills = row()
+        .w_full()
+        .gap(8.0)
+        .child(
+            glass_pill(g, is_liquid)
+                .key("material-liquid-glass")
+                .grow(1.0)
+                .h(34.0)
+                .on_press(|s: &mut AppState| s.set_glass_material("liquid_glass"))
+                .child(
+                    text("iOS 液态玻璃")
+                        .font(TextStyle::new(12.0, 600.0))
+                        .color(if is_liquid { g.accent_contrast } else { g.text_primary }),
+                ),
+        )
+        .child(
+            glass_pill(g, !is_liquid)
+                .key("material-acrylic")
+                .grow(1.0)
+                .h(34.0)
+                .on_press(|s: &mut AppState| s.set_glass_material("acrylic"))
+                .child(
+                    text("亚克力磨砂")
+                        .font(TextStyle::new(12.0, 600.0))
+                        .color(if !is_liquid { g.accent_contrast } else { g.text_primary }),
+                ),
+        );
+
     let controls_inner = col()
         .w_full()
-        .gap(14.0)
+        .gap(12.0)
+        .pb(6.0)
+        .child(
+            col()
+                .w_full()
+                .gap(6.0)
+                .child(
+                    text("页面玻璃材质（默认 iOS 液态玻璃）")
+                        .font(TextStyle::new(13.0, 600.0))
+                        .color(g.text_primary),
+                )
+                .child(material_pills),
+        )
+        .child(
+            slider_row(
+                g,
+                k,
+                "页面不透明度（默认 60%）",
+                &format!("{:.0}%", s.config.page_opacity * 100.0),
+                Slider::new("page-opacity-slider", s.config.page_opacity)
+                    .range(0.20..=1.0)
+                    .width(260.0)
+                    .label("页面不透明度")
+                    .hide_label()
+                    .on_change(|s: &mut AppState, v, done| s.set_page_opacity(v, done))
+                    .build(k),
+            ),
+        )
         .child(
             text("深浅主题（改变背景氛围，保持玻璃组件通透）")
                 .font(TextStyle::new(13.0, 600.0))
@@ -259,7 +321,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
                 &format!("{:.0} pt", s.config.glass_blur),
                 Slider::new("glass-blur-slider", s.config.glass_blur)
                     .range(0.0..=36.0)
-                    .width(240.0)
+                    .width(260.0)
                     .label("玻璃模糊强度")
                     .hide_label()
                     .on_change(|s: &mut AppState, v, done| s.set_glass_blur(v, done))
@@ -274,7 +336,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
                 &format!("{:.0}%", s.config.glass_opacity * 100.0),
                 Slider::new("glass-opacity-slider", s.config.glass_opacity)
                     .range(0.04..=0.36)
-                    .width(240.0)
+                    .width(260.0)
                     .label("玻璃磨砂透光")
                     .hide_label()
                     .on_change(|s: &mut AppState, v, done| s.set_glass_opacity(v, done))
@@ -289,7 +351,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
                 &format!("{:.0}%", s.config.wallpaper_dim * 100.0),
                 Slider::new("wp-dim-slider", s.config.wallpaper_dim)
                     .range(0.0..=0.65)
-                    .width(240.0)
+                    .width(260.0)
                     .label("壁纸柔光遮罩")
                     .hide_label()
                     .on_change(|s: &mut AppState, v, done| s.set_wallpaper_dim(v, done))
@@ -311,9 +373,10 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
     let right_col = glass_card(g)
         .key("wp-tuning-card")
         .grow(1.0)
+        .min_w(0.0)
         .h_full()
         .child(
-            text("液态玻璃材质参数")
+            text("玻璃材质与透明度参数")
                 .font(TextStyle::new(14.5, 600.0))
                 .color(g.text_primary),
         )

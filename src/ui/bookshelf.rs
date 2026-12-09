@@ -2,7 +2,9 @@
 //! （竖立 / 平躺 / 左倾 / 右倾 / 展陈）、右侧竖型快速切换条，以及完整的「书架设置」弹窗。
 
 use crate::core::settings::{BookshelfItem, BookshelfSettings, cover_cache_key};
-use crate::ui::glass::{GlassTheme, glass_badge, glass_card, glass_pill, glass_row, rgb};
+use crate::ui::glass::{
+    GlassTheme, glass_badge, glass_card, glass_modal_panel, glass_pill, glass_row, rgb,
+};
 use crate::ui::scrollable_box;
 use crate::ui::state::AppState;
 use rune::tok::motion;
@@ -575,12 +577,8 @@ fn realistic_shelf_item(
     shelf_h: f32,
 ) -> El {
     let pose = normalize_pose(&item.pose);
-    let base_slot_w = realistic_slot_width(item, base_spine_w, base_cover_w, base_h);
-    // 悬停抽书时按 pull_t 平滑展开槽位（+10.5px），让右侧 3D 封面紧贴书体且绝不遮挡邻书
-    let slot_w = match pose {
-        "flat" | "display" => base_slot_w,
-        _ => base_slot_w + 10.5 * pull_t,
-    };
+    // 书架槽位宽度严格固定：悬停抽书绝不挤压、推动左右邻书！
+    let slot_w = realistic_slot_width(item, base_spine_w, base_cover_w, base_h);
 
     let book_el = match pose {
         "flat" => render_flat_book(
@@ -636,12 +634,14 @@ fn render_spine_book(
     let t = pull_t.clamp(0.0, 1.0);
     let pulled = hovered || selected || t > 0.15;
 
-    // 连续 3D 抽书几何参数：
-    // t=0 时 side_dx=0, pull_dy=0 -> 顶部仅为 1px 细线，书底牢牢齐平搁板底座
-    // t=1 时 side_dx=12, pull_dy=9 -> 顶部平滑展开为斜向米白平行四边形，书底微探落于搁板前沿不穿底
-    let side_dx = 12.0 * t;
+    // 连续 3D 抽书投影（严格保持 front_w + side_dx == w）：
+    // - t=0 时 side_dx=0, front_w=w, pull_dy=0 -> 顶部仅为 1px 细线，书底齐平搁板
+    // - t=1 时书体微转抽出，正面透视略收窄为 front_w，右侧露出 side_dx 立体侧封，
+    //   总宽始终严格等于 w：既绝不挤压推动邻书，也绝不遮挡邻书！
+    let max_side = (w * 0.28).clamp(7.0, 12.0);
+    let side_dx = max_side * t;
     let pull_dy = 9.0 * t;
-    let front_w = (w - 1.5 * t).max(18.0);
+    let front_w = (w - side_dx).max(16.0);
     let total_w = front_w + side_dx;
 
     let font_scale = (w / 38.0).min(h / 172.0).clamp(0.58, 1.35);
@@ -698,7 +698,7 @@ fn render_spine_book(
                     .color(title_color),
             );
         }
-        // 按不同装帧款式处理书名容器（文库贴签严格限制在书脊宽度与高度内，绝不溢出至书架）
+        // 仅文库贴签使用米白纸签容器，其余书脊直接呈现纯净竖排文字（不添加阴影背景）
         if resolved_style == "bunko" {
             let label_w = (front_w - 6.0).max(12.0);
             vertical_title = vertical_title
@@ -708,12 +708,6 @@ fn render_spine_book(
                 .radius(2.0)
                 .fill(rgb(236, 230, 214))
                 .border(0.8, Color::BLACK.alpha(0.18));
-        } else if active_spine_img.is_some() {
-            vertical_title = vertical_title
-                .px(2.5)
-                .py(4.0)
-                .radius(4.0)
-                .fill(Color::BLACK.alpha(0.32));
         }
     }
 
@@ -2412,39 +2406,112 @@ fn build_book_editor_dialog(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut V
                 ),
         );
 
-    let body = col()
+    // 右侧悬浮半透明「编辑书籍信息」面板：不遮暗左侧书架，调节尺寸/款式时实时直观预览书脊效果！
+    let header = row()
         .w_full()
-        .h(650.0)
-        .px(20.0)
-        .pb(14.0)
-        .gap(10.0)
-        .child(scrollable_box("book-editor-scroll", k, content))
+        .h(46.0)
+        .px(18.0)
+        .center_y()
+        .justify_between()
+        .border_sides([0.0, 0.0, 1.0, 0.0], g.divider)
         .child(
             row()
-                .w_full()
-                .justify_end()
+                .center_y()
                 .gap(8.0)
                 .child(
-                    Button::new("取消")
-                        .variant(ButtonVariant::Ghost)
-                        .on_press(|s: &mut AppState| s.book_edit_index = None)
-                        .build(k),
+                    text("编辑书籍信息")
+                        .font(TextStyle::new(15.0, 650.0))
+                        .color(g.text_primary),
                 )
                 .child(
-                    Button::new("保存修改")
-                        .variant(ButtonVariant::Contrast)
-                        .on_press(|s: &mut AppState| s.save_book_editor())
-                        .build(k),
+                    text("· 左侧实时预览书架效果")
+                        .font(TextStyle::new(11.5, 400.0))
+                        .color(g.text_muted),
+                ),
+        )
+        .child(
+            row()
+                .key("book-editor-close")
+                .role("button")
+                .label("关闭")
+                .size(26.0, 26.0)
+                .center()
+                .radius(7.0)
+                .fill(g.surface_pill)
+                .hover(g.surface_row_hover)
+                .cursor(Cursor::Pointer)
+                .on_press(|s: &mut AppState| s.book_edit_index = None)
+                .child(text("✕").font(TextStyle::new(11.5, 600.0)).color(g.text_secondary)),
+        );
+
+    let panel_alpha_top = if g.dark {
+        Color {
+            r: g.modal_top.r,
+            g: g.modal_top.g,
+            b: g.modal_top.b,
+            a: (g.page_opacity * 0.72).clamp(0.26, 0.72),
+        }
+    } else {
+        Color {
+            r: g.modal_top.r,
+            g: g.modal_top.g,
+            b: g.modal_top.b,
+            a: (g.page_opacity * 0.84).clamp(0.34, 0.78),
+        }
+    };
+    let panel_alpha_bot = if g.dark {
+        Color {
+            r: g.modal_bot.r,
+            g: g.modal_bot.g,
+            b: g.modal_bot.b,
+            a: (g.page_opacity * 0.80).clamp(0.30, 0.78),
+        }
+    } else {
+        Color {
+            r: g.modal_bot.r,
+            g: g.modal_bot.g,
+            b: g.modal_bot.b,
+            a: (g.page_opacity * 0.74).clamp(0.30, 0.74),
+        }
+    };
+
+    let editor_panel = glass_modal_panel(g)
+        .key("book-editor-dialog")
+        .pin(None, Some(56.0), Some(18.0), Some(20.0))
+        .w(540.0)
+        .gradient(panel_alpha_top, panel_alpha_bot)
+        .child(header)
+        .child(
+            col()
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .px(16.0)
+                .pt(12.0)
+                .pb(14.0)
+                .gap(10.0)
+                .child(scrollable_box("book-editor-scroll", k, content))
+                .child(
+                    row()
+                        .w_full()
+                        .justify_end()
+                        .gap(8.0)
+                        .child(
+                            Button::new("取消")
+                                .variant(ButtonVariant::Ghost)
+                                .on_press(|s: &mut AppState| s.book_edit_index = None)
+                                .build(k),
+                        )
+                        .child(
+                            Button::new("保存修改")
+                                .variant(ButtonVariant::Contrast)
+                                .on_press(|s: &mut AppState| s.save_book_editor())
+                                .build(k),
+                        ),
                 ),
         );
 
-    Dialog::new("book-editor-dialog", "编辑书籍信息")
-        .open(true)
-        .width(600.0)
-        .fit()
-        .on_close(|s: &mut AppState| s.book_edit_index = None)
-        .child(body)
-        .build(k, layer);
+    layer.push(editor_panel);
 }
 
 fn setting_toggle_row(
