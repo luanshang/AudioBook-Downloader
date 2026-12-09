@@ -170,6 +170,9 @@ mod tests {
         let mut rt = Runtime::new(state, shell::view, (1420.0, 860.0), Env::new(true, 1.0));
         rt.frame(0.0);
         assert!(rt.find("page-overview").is_some());
+        // 设置右侧的快捷打开目录按钮已移除，改由概览「本地有声书库」内凹右上角箭头按钮跳转
+        assert!(rt.find("quick-open-dir").is_none());
+        assert!(rt.find("kpi-downloads-go").is_some());
 
         for (nav_key, expected_page, page_key) in [
             ("nav-bookshelf", NavPage::Bookshelf, "page-bookshelf"),

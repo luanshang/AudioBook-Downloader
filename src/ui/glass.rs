@@ -9,7 +9,7 @@
 
 use crate::ui::state::AppState;
 use rune::tok::motion;
-use rune::{Color, Cursor, El, TextStyle, col, el, row, text};
+use rune::{Color, Cursor, El, LineCap, Shape, TextStyle, Tx, col, el, row, text};
 use rune_kit::{Kit, RollingText};
 
 /// Prism 6 套双主题校准强调色：(名称, 暗色文本强调, 暗色实心按钮, 暗色按钮文字, 浅色文本强调, 浅色实心按钮, 浅色按钮文字)
@@ -469,7 +469,59 @@ pub fn glass_badge(g: &GlassTheme, label: &str, color: Option<Color>) -> El {
         )
 }
 
-/// Prism 风格统计 KPI 卡片（大号等宽数字 + 顶部快捷跳转 + 底栏双指标）
+/// 精绘 45° 右上跳转箭头（参考 SEDELA 液态玻璃规范：1.9px 圆角等宽描边 + 90° 开放折角箭头）
+pub fn arrow_ne_icon(size: f32, color: Color) -> El {
+    let shape = Shape::new()
+        .view_box(24.0, 24.0)
+        .stroke_svg("M7 17 L17 7 M9 7 H17 V15", 1.9, LineCap::Round, color);
+    el().size(size, size).shape(shape).inert()
+}
+
+/// 精绘水平向右跳转箭头（用于列表行与平台直达圆形液态玻璃按钮）
+pub fn arrow_right_icon(size: f32, color: Color) -> El {
+    let shape = Shape::new()
+        .view_box(24.0, 24.0)
+        .stroke_svg("M5 12 H19 M13 6 L19 12 L13 18", 1.9, LineCap::Round, color);
+    el().size(size, size).shape(shape).inert()
+}
+
+/// 圆形液态玻璃跳转按钮（参考示例：高通透玻璃底 + 1.2px 定向白光折射描边 + 悬停亮色反馈）
+pub fn glass_arrow_circle(g: &GlassTheme, size: f32, diagonal: bool) -> El {
+    let r = size * 0.5;
+    let icon_sz = (size * 0.44).clamp(13.0, 18.0);
+    let fill = if g.dark {
+        Color::WHITE.alpha(0.09)
+    } else {
+        Color::WHITE.alpha(0.56)
+    };
+    let hover_bg = g.accent_solid.alpha(0.92);
+    let rim_a = if g.dark { Color::WHITE.alpha(0.56) } else { Color::WHITE.alpha(0.96) };
+    let rim_b = if g.dark { Color::WHITE.alpha(0.18) } else { Color::WHITE.alpha(0.45) };
+    let icon_color = if g.dark { Color::WHITE.alpha(0.92) } else { g.text_primary };
+
+    row()
+        .size(size, size)
+        .center()
+        .radius(r)
+        .backdrop_blur(g.card_blur)
+        .fill(fill)
+        .hover(hover_bg)
+        .press(g.accent_solid)
+        .border_gradient(1.2, rim_a, rim_b)
+        .shadow(4.0, 14.0, g.shadow_card)
+        .cursor(Cursor::Pointer)
+        .motion(motion::SNAPPY)
+        .child(if diagonal {
+            arrow_ne_icon(icon_sz, icon_color)
+        } else {
+            arrow_right_icon(icon_sz, icon_color)
+        })
+}
+
+/// SEDELA 液态玻璃内凹缺口 KPI 卡片：
+/// - 卡片右上角做同心内凹弧形裁切（Concave Cutout Pocket），形成 8px 均匀通透间隙；
+/// - 独立圆形 ↗ 跳转按钮与卡片外框顶/右齐平嵌于凹槽内，带定向白光折射边与矢量 45° 箭头；
+/// - 卡片主体与凹槽内壁统一描刻 1px 液态玻璃高光轮廓，底层模糊光影透过间隙自然显露。
 #[allow(clippy::too_many_arguments)]
 pub fn kpi_card(
     g: &GlassTheme,
@@ -482,41 +534,62 @@ pub fn kpi_card(
     sub_left_val: &str,
     sub_right_label: &str,
     sub_right_val: &str,
-    on_action: fn(&mut AppState),
+    action_label: &'static str,
+    on_action: fn(&mut AppState, &mut Tx),
 ) -> El {
+    // 内凹缺口玻璃轮廓（viewBox 278×154，外圆角 R=22，右上凹槽 N=48，同心内凹弧 r_in=28 贴合 40×40 圆形按钮）
+    let card_d = "M 22 0 L 214 0 A 16 16 0 0 1 230 16 L 230 20 A 28 28 0 0 0 258 48 L 262 48 A 16 16 0 0 1 278 64 L 278 132 A 22 22 0 0 1 256 154 L 22 154 A 22 22 0 0 1 0 132 L 0 22 A 22 22 0 0 1 22 0 Z";
+    // 定向受光高光边（左上圆角 + 顶边 + 内凹玻璃切面受光弧）
+    let glint_d = "M 0 38 L 0 22 A 22 22 0 0 1 22 0 L 214 0 A 16 16 0 0 1 230 16 L 230 20 A 28 28 0 0 0 258 48 L 262 48 A 16 16 0 0 1 278 64";
+
+    let glass_fill = if g.dark {
+        Color::WHITE.alpha(if g.is_liquid { 0.075 } else { 0.10 })
+    } else {
+        Color::WHITE.alpha(if g.is_liquid { 0.56 } else { 0.72 })
+    };
+    let border_base = if g.dark {
+        Color::WHITE.alpha(0.16)
+    } else {
+        Color::WHITE.alpha(0.68)
+    };
+    let border_glint = if g.dark {
+        Color::WHITE.alpha(if g.is_liquid { 0.44 } else { 0.22 })
+    } else {
+        Color::WHITE.alpha(0.96)
+    };
+
+    let notched_bg = el()
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .shape(
+            Shape::new()
+                .view_box(278.0, 154.0)
+                .fill_svg(card_d, glass_fill)
+                .stroke_svg(card_d, 1.0, LineCap::Round, border_base)
+                .stroke_svg(glint_d, if g.is_liquid { 1.25 } else { 1.0 }, LineCap::Round, border_glint),
+        )
+        .inert();
+
     let header = row()
         .w_full()
+        .pr(50.0)
         .center_y()
-        .justify_between()
+        .gap(10.0)
         .child(
-            row()
-                .center_y()
-                .gap(9.0)
+            glass_squircle(g, 34.0)
+                .radius(10.0)
+                .fill(if g.dark { Color::WHITE.alpha(0.08) } else { g.accent_soft })
+                .border_gradient(1.0, g.rim_top, g.rim_bottom)
                 .child(
-                    glass_squircle(g, 30.0)
-                        .fill(g.accent_soft)
-                        .border(1.0, g.accent_border)
-                        .child(
-                            text(icon_glyph)
-                                .font(TextStyle::new(13.5, 600.0))
-                                .color(g.accent),
-                        ),
-                )
-                .child(
-                    text(title)
-                        .font(TextStyle::new(12.5, 500.0))
-                        .color(g.text_secondary),
+                    text(icon_glyph)
+                        .font(TextStyle::new(14.5, 500.0))
+                        .color(if g.dark { Color::WHITE.alpha(0.92) } else { g.accent }),
                 ),
         )
         .child(
-            glass_squircle(g, 28.0)
-                .key(format!("{key}-go"))
-                .on_press(on_action)
-                .child(
-                    text("↗")
-                        .font(TextStyle::new(12.5, 600.0))
-                        .color(g.text_secondary),
-                ),
+            text(title)
+                .font(TextStyle::new(13.0, 500.0))
+                .color(g.text_secondary)
+                .truncate(),
         );
 
     let footer = row()
@@ -537,17 +610,34 @@ pub fn kpi_card(
                 .child(text(sub_right_val).font(TextStyle::new(12.0, 500.0)).color(g.text_primary)),
         );
 
-    glass_card(g)
-        .key(key)
+    // 嵌于右上内凹槽内的独立圆形 ↗ 跳转按钮（与卡片外框顶/右齐平，四周留出 8px 同心通透间隙）
+    let jump_btn = glass_arrow_circle(g, 40.0, true)
+        .key(format!("{key}-go"))
+        .role("button")
+        .label(action_label)
+        .pin(None, Some(0.0), Some(0.0), None)
+        .on_press_tx(on_action);
+
+    el().key(key)
         .grow(1.0)
-        .child(header)
+        .h(154.0)
+        .shadow(8.0, 22.0, g.shadow_card)
+        .child(notched_bg)
         .child(
-            RollingText::new(format!("{key}-val"), big_value)
-                .font(TextStyle::new(26.0, 600.0).features("'tnum' 1"))
-                .color(g.text_primary)
-                .build(k),
+            col()
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .padding(14.0)
+                .justify_between()
+                .child(header)
+                .child(
+                    RollingText::new(format!("{key}-val"), big_value)
+                        .font(TextStyle::new(28.0, 500.0).features("'tnum' 1"))
+                        .color(g.text_primary)
+                        .build(k),
+                )
+                .child(footer),
         )
-        .child(footer)
+        .child(jump_btn)
 }
 
 /// 4 柱实时播放频谱动画条（Prism 光谱色渐变）

@@ -1,7 +1,8 @@
 //! 液态玻璃「概览」仪表盘页面（融合 SEDELA 4-KPI 卡片、文件夹标签玻璃面板与 RETRADE 分布状态卡）。
 
 use crate::ui::glass::{
-    GlassTheme, glass_badge, glass_card, glass_pill, glass_row, glass_squircle, kpi_card,
+    GlassTheme, glass_arrow_circle, glass_badge, glass_card, glass_pill, glass_row,
+    glass_squircle, kpi_card,
 };
 use crate::ui::state::{AppState, NavPage, OverviewTab, SettingsCategory};
 use crate::ui::{scrollable_box, svg_icon};
@@ -23,10 +24,10 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
         _ => "内置流光",
     };
 
-    // Row 1: 4 栏液态玻璃 KPI 卡片
+    // Row 1: 4 栏 SEDELA 内凹缺口液态玻璃 KPI 卡片
     let kpi_row = row()
         .w_full()
-        .gap(12.0)
+        .gap(14.0)
         .child(kpi_card(
             g,
             k,
@@ -36,9 +37,10 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
             &format!("{}", s.local_audio_count),
             "占用空间",
             &format!("{mb:.1} MB"),
-            "最近扫描",
-            "已就绪",
-            |s| s.worker.scan_local_library(s.config.save_dir.clone()),
+            "保存目录",
+            "点击右上↗打开",
+            "打开本地有声书保存目录",
+            |s, tx| s.open_download_dir("", tx),
         ))
         .child(kpi_card(
             g,
@@ -51,7 +53,8 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
             &format!("{checked_count} 集"),
             "懒人 / 喜马",
             &format!("{} / {}", s.lrts_tracks.len(), s.xm_tracks.len()),
-            |s| s.page = NavPage::Lrts,
+            "前往懒人听书",
+            |s, _| s.navigate_to(NavPage::Lrts),
         ))
         .child(kpi_card(
             g,
@@ -64,7 +67,8 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
             "支持强制刷新",
             "状态",
             "自动持久化",
-            |s| s.page = NavPage::Ximalaya,
+            "前往喜马拉雅",
+            |s, _| s.navigate_to(NavPage::Ximalaya),
         ))
         .child(kpi_card(
             g,
@@ -72,12 +76,13 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
             "kpi-theme",
             "✦",
             "液态玻璃外观",
-            &format!("{}pt", s.config.glass_blur.round() as i32),
+            &format!("{:.0}%", s.config.window_opacity * 100.0),
             "认证模式",
             mode_text,
             "当前壁纸",
             wp_text,
-            |s| {
+            "打开壁纸与液态玻璃设置",
+            |s, _| {
                 s.settings_open = true;
                 s.settings_cat = SettingsCategory::Wallpaper;
             },
@@ -102,10 +107,10 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
                 })),
         )
         .child(
-            glass_squircle(g, 30.0)
+            glass_arrow_circle(g, 32.0, true)
                 .key("ov-open-dl")
-                .on_press_tx(|s: &mut AppState, tx: &mut Tx| s.open_download_dir("", tx))
-                .child(text("↗").font(TextStyle::new(13.0, 600.0)).color(g.text_primary)),
+                .label("打开有声书保存目录")
+                .on_press_tx(|s: &mut AppState, tx: &mut Tx| s.open_download_dir("", tx)),
         );
 
     let tab_body = match s.overview_tab {
@@ -158,12 +163,12 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
                             )
                             .child(glass_badge(g, &format!("{size_mb:.1} MB"), None))
                             .child(
-                                glass_squircle(g, 28.0)
+                                glass_arrow_circle(g, 30.0, false)
+                                    .label("打开所在目录")
                                     .on_press_tx(move |s: &mut AppState, tx: &mut Tx| {
                                         let target = if album_clone == "默认目录" { "" } else { &album_clone };
                                         s.open_download_dir(target, tx);
-                                    })
-                                    .child(text("→").font(TextStyle::new(12.0, 600.0)).color(g.text_primary)),
+                                    }),
                             ),
                     );
                 }
@@ -426,10 +431,7 @@ fn platform_row(
                 ),
         )
         .child(glass_badge(g, badge, Some(g.accent)))
-        .child(
-            glass_squircle(g, 30.0)
-                .child(text("→").font(TextStyle::new(13.0, 600.0)).color(g.text_primary)),
-        )
+        .child(glass_arrow_circle(g, 32.0, false))
 }
 
 fn tip_row(g: &GlassTheme, title: &str, body: &str) -> El {

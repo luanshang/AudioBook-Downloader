@@ -191,13 +191,6 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                         .font(TextStyle::new(13.0, 600.0))
                         .color(g.text_primary),
                 ),
-        )
-        .child(
-            glass_squircle(&g, 30.0)
-                .key("quick-open-dir")
-                .label("打开下载目录")
-                .on_press_tx(|s: &mut AppState, tx: &mut Tx| s.open_download_dir("", tx))
-                .child(text("↗").font(TextStyle::new(13.0, 600.0)).color(g.text_primary)),
         );
 
     let mut sidebar = col()
