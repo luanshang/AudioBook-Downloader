@@ -200,16 +200,24 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                 .child(text("↗").font(TextStyle::new(13.0, 600.0)).color(g.text_primary)),
         );
 
-    let sidebar = col()
+    let mut sidebar = col()
         .key("prism-sidebar")
         .w(224.0)
         .h_full()
         .min_h(0.0)
-        .radius(14.0)
-        .backdrop_blur(g.blur)
+        .radius(g.sheet_radius)
+        .backdrop_blur(g.sheet_blur)
         .fill(g.glass_sidebar)
-        .border_gradient(1.0, g.rim_top, g.rim_bottom)
-        .shadow(8.0, 26.0, g.shadow_card)
+        .border_gradient(g.rim_w, g.rim_top, g.rim_bottom)
+        .shadow(8.0, 26.0, g.shadow_card);
+    if g.is_liquid {
+        sidebar = sidebar.child(
+            el().pin(Some(18.0), Some(0.0), Some(18.0), None)
+                .h(1.0)
+                .fill(Color::WHITE.alpha(if g.dark { 0.36 } else { 0.92 })),
+        );
+    }
+    let sidebar = sidebar
         .child(brand)
         .child(nav_col)
         .child(status_card)
@@ -569,12 +577,13 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         .child(sidebar)
         .child(content_sheet);
 
+    let backdrop_active = cx.window_backdrop().is_active();
     let root_canvas = el()
         .key("app-root")
         .w_full()
         .h_full()
         .min_h(0.0)
-        .child(wallpaper::view(s, dark))
+        .child(wallpaper::view(s, dark, backdrop_active))
         .child(foreground);
 
     rune_kit::root(root_canvas, layer)
@@ -612,9 +621,6 @@ fn side_nav_item(
     count: Option<usize>,
 ) -> El {
     let active = s.page == page;
-    let bg = if active { g.accent_soft } else { Color::TRANSPARENT };
-    let border = if active { g.accent_border } else { Color::TRANSPARENT };
-
     let mut item = row()
         .key(key)
         .role("tab")
@@ -624,15 +630,32 @@ fn side_nav_item(
         .px(10.0)
         .gap(9.0)
         .center_y()
-        .radius(8.0)
-        .fill(bg)
-        .hover(if active { g.accent_solid.alpha(0.22) } else { g.surface_row_hover })
-        .border(1.0, border)
+        .radius(if g.is_liquid { 11.0 } else { 8.0 })
         .cursor(Cursor::Pointer)
         .motion(motion::SNAPPY)
         .on_press(move |s: &mut AppState| {
             s.navigate_to(page);
         });
+
+    if active && g.is_liquid {
+        // 参考示例 .dark-pill-active / .glass-pill-active 液态高光胶囊
+        let (pill_a, pill_b, pill_rim) = if g.dark {
+            (Color::WHITE.alpha(0.18), Color::WHITE.alpha(0.06), Color::WHITE.alpha(0.32))
+        } else {
+            (Color::WHITE.alpha(0.76), Color::WHITE.alpha(0.42), Color::WHITE.alpha(0.95))
+        };
+        item = item
+            .gradient(pill_a, pill_b)
+            .hover(if g.dark { Color::WHITE.alpha(0.22) } else { Color::WHITE.alpha(0.84) })
+            .border(1.0, pill_rim);
+    } else {
+        let bg = if active { g.accent_soft } else { Color::TRANSPARENT };
+        let border = if active { g.accent_border } else { Color::TRANSPARENT };
+        item = item
+            .fill(bg)
+            .hover(if active { g.accent_solid.alpha(0.22) } else { g.surface_row_hover })
+            .border(1.0, border);
+    }
 
     if let Some(img) = icon {
         item = item.child(svg_icon(Some(img), 15.0, fallback, k));

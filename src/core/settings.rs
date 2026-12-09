@@ -176,7 +176,9 @@ pub struct AppConfig {
     pub wallpaper_dim: f32,
     /// 页面玻璃材质："liquid_glass"(iOS 液态玻璃，默认) | "acrylic"(亚克力磨砂)
     pub glass_material: String,
-    /// 页面不透明度 (0.20 .. 1.0，默认 0.60 即 60%)
+    /// 整个软件窗口透明度/玻璃浓度 (0.05 .. 1.0，默认 0.20 即 20% 通透液态玻璃)
+    pub window_opacity: f32,
+    /// 兼容旧配置的页面不透明度字段
     pub page_opacity: f32,
     /// 强调色预设：0=棱镜紫蓝 1=极光青 2=翡翠绿 3=琥珀金 4=玫瑰红 5=石墨灰（默认）
     pub accent_index: usize,
@@ -206,11 +208,12 @@ impl Default for AppConfig {
             wallpaper_preset: 0,
             wallpaper_image_path: String::new(),
             wallpaper_video_path: String::new(),
-            glass_blur: 22.0,
+            glass_blur: 28.0,
             glass_opacity: 0.12,
-            wallpaper_dim: 0.18,
+            wallpaper_dim: 0.0,
             glass_material: "liquid_glass".to_string(),
-            page_opacity: 0.60,
+            window_opacity: 0.20,
+            page_opacity: 0.20,
             accent_index: 5,
             shortcuts: ShortcutSettings::default(),
         }

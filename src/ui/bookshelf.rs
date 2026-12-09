@@ -9,10 +9,12 @@ use crate::ui::scrollable_box;
 use crate::ui::state::AppState;
 use rune::tok::motion;
 use rune::{
-    Color, Cursor, El, FileDialogOptions, Shape, SurfaceFit, TextStyle, Tx, col, el, row, text,
+    Color, Cursor, Drag, El, FileDialogOptions, Shape, SurfaceFit, TextStyle, Tx, col, el, row,
+    text,
 };
 use rune_kit::{Button, ButtonVariant, Dialog, Kit, Slider, TextInput};
 use std::f32::consts::FRAC_PI_2;
+use std::rc::Rc;
 
 const GRID_COLS: usize = 5;
 const BOOK_SLOT_W: f32 = 160.0;
@@ -359,6 +361,26 @@ fn build_pose_control_bar(s: &AppState, g: &GlassTheme) -> El {
         }
 
         r.child(el().grow(1.0))
+            .child(if idx > 0 {
+                glass_pill(g, false)
+                    .key("pose-move-left")
+                    .h(26.0)
+                    .px(8.0)
+                    .on_press(move |s: &mut AppState| s.move_bookshelf_item(idx, idx - 1))
+                    .child(text("← 左移").font(TextStyle::new(11.0, 500.0)).color(g.text_primary))
+            } else {
+                el()
+            })
+            .child(if idx + 1 < s.config.bookshelf.len() {
+                glass_pill(g, false)
+                    .key("pose-move-right")
+                    .h(26.0)
+                    .px(8.0)
+                    .on_press(move |s: &mut AppState| s.move_bookshelf_item(idx, idx + 1))
+                    .child(text("右移 →").font(TextStyle::new(11.0, 500.0)).color(g.text_primary))
+            } else {
+                el()
+            })
             .child(
                 glass_pill(g, false)
                     .key("pose-edit-book")
@@ -412,7 +434,7 @@ fn build_pose_control_bar(s: &AppState, g: &GlassTheme) -> El {
             )
     } else {
         bar.child(
-            text("点击任意书本即可单独切换姿态（竖立 / 平躺 / 左倾 / 右倾 / 展陈）")
+            text("点击任意书本调整姿态，或直接按住书本左右拖动自定义摆放顺序")
                 .font(TextStyle::new(12.0, 500.0))
                 .color(g.text_secondary)
                 .grow(1.0)
@@ -468,6 +490,22 @@ fn build_realistic_bookshelf(
         rows.push(cur_row);
     }
 
+    // 预计算每本书所在的 (真实索引, 行号, 槽位中心X)，用于任意混宽书脊/展陈/平躺书本的精准拖拽排序
+    let mut layout_vec: Vec<(usize, usize, f32)> = Vec::with_capacity(items.len());
+    for (row_idx, row_items) in rows.iter().enumerate() {
+        let mut cx_cursor = 18.0f32;
+        for (pos_in_row, &(idx, item)) in row_items.iter().enumerate() {
+            if pos_in_row > 0 {
+                cx_cursor += 1.5;
+            }
+            let sw = realistic_slot_width(item, base_spine_w, base_cover_w, base_h);
+            layout_vec.push((idx, row_idx, cx_cursor + sw * 0.5));
+            cx_cursor += sw;
+        }
+    }
+    let layout: Rc<[(usize, usize, f32)]> = Rc::from(layout_vec);
+    let row_stride_y = (base_h + 18.0 + 15.0 + 26.0).max(160.0);
+
     let mut shelves = col().w_full().pt(12.0).px(8.0).gap(26.0);
 
     for (row_idx, row_items) in rows.into_iter().enumerate() {
@@ -503,6 +541,8 @@ fn build_realistic_bookshelf(
                 base_cover_w,
                 base_h,
                 row_shelf_h,
+                &layout,
+                row_stride_y,
             ));
         }
 
@@ -575,42 +615,89 @@ fn realistic_shelf_item(
     base_cover_w: f32,
     base_h: f32,
     shelf_h: f32,
+    layout: &Rc<[(usize, usize, f32)]>,
+    row_stride_y: f32,
 ) -> El {
     let pose = normalize_pose(&item.pose);
     // 书架槽位宽度严格固定：悬停抽书绝不挤压、推动左右邻书！
     let slot_w = realistic_slot_width(item, base_spine_w, base_cover_w, base_h);
+    let drag_active = s.bookshelf_drag.as_ref().filter(|d| d.active);
+    let dragging_self = drag_active.filter(|d| d.from_idx == idx);
+    let drop_target = drag_active.filter(|d| d.to_idx == idx && d.from_idx != idx);
+    let eff_pull_t = if drag_active.is_some() { 0.0 } else { pull_t };
 
     let book_el = match pose {
         "flat" => render_flat_book(
-            s, g, bs, idx, item, selected, hovered, pull_t, edit_mode, base_spine_w, base_h,
+            s, g, bs, idx, item, selected, hovered, eff_pull_t, edit_mode, base_spine_w, base_h,
+            Rc::clone(layout), row_stride_y,
         ),
         "lean_left" => render_spine_book(
-            s, g, bs, idx, item, selected, hovered, pull_t, edit_mode, base_spine_w, base_h, -0.19,
+            s, g, bs, idx, item, selected, hovered, eff_pull_t, edit_mode, base_spine_w, base_h,
+            -0.19, Rc::clone(layout), row_stride_y,
         ),
         "lean_right" => render_spine_book(
-            s, g, bs, idx, item, selected, hovered, pull_t, edit_mode, base_spine_w, base_h, 0.19,
+            s, g, bs, idx, item, selected, hovered, eff_pull_t, edit_mode, base_spine_w, base_h,
+            0.19, Rc::clone(layout), row_stride_y,
         ),
         "display" => {
             let cw = item.custom_cover_width.unwrap_or(base_cover_w).clamp(84.0, 200.0);
             let ch = item.custom_height.unwrap_or(base_h).clamp(110.0, 260.0);
-            shelf_book_cover_inner(s, g, bs, idx, item, selected, edit_mode, true, cw, ch)
+            shelf_book_cover_inner(
+                s, g, bs, idx, item, selected, edit_mode, true, cw, ch,
+                Rc::clone(layout), row_stride_y,
+            )
         }
         _ => render_spine_book(
-            s, g, bs, idx, item, selected, hovered, pull_t, edit_mode, base_spine_w, base_h, 0.0,
+            s, g, bs, idx, item, selected, hovered, eff_pull_t, edit_mode, base_spine_w, base_h,
+            0.0, Rc::clone(layout), row_stride_y,
         ),
     };
 
-    col()
+    let mut slot = col()
         .key(format!("spine-slot-{idx}"))
         .w(slot_w)
         .h(shelf_h)
         .center_y()
-        .paint_order(if pull_t > 0.01 || selected { 20 } else { 0 })
-        .on_hover_change(move |s: &mut AppState, is_in: bool, tx: &mut Tx| {
-            s.set_bookshelf_hovered(idx, is_in, tx);
+        .paint_order(if dragging_self.is_some() {
+            60
+        } else if eff_pull_t > 0.01 || selected {
+            20
+        } else {
+            0
         })
-        .child(el().grow(1.0))
-        .child(book_el)
+        .on_hover_change(move |s: &mut AppState, is_in: bool, tx: &mut Tx| {
+            if !s.bookshelf_drag.as_ref().is_some_and(|d| d.active) {
+                s.set_bookshelf_hovered(idx, is_in, tx);
+            }
+        });
+
+    if let Some(drag) = dragging_self {
+        slot = slot
+            .offset(drag.dx, drag.dy)
+            .scale(1.04)
+            .opacity(0.92);
+    }
+
+    slot = slot.child(el().grow(1.0)).child(book_el);
+
+    if let Some(drag) = drop_target {
+        let on_left = drag.from_idx > idx;
+        slot = slot.child(
+            el().pin(
+                if on_left { Some(-1.5) } else { None },
+                Some(8.0),
+                if on_left { None } else { Some(-1.5) },
+                Some(2.0),
+            )
+            .w(3.0)
+            .radius(2.0)
+            .fill(g.accent)
+            .shadow(0.0, 10.0, g.shadow_glow)
+            .inert(),
+        );
+    }
+
+    slot
 }
 
 /// 竖立 / 左倾 / 右倾 拟真立体书脊（真实封面截取 + 仅左右边缘数像素曲面折光 + 60fps 平滑不遮挡 3D 抽书）
@@ -628,21 +715,23 @@ fn render_spine_book(
     base_w: f32,
     base_h: f32,
     angle_rad: f32,
+    layout: Rc<[(usize, usize, f32)]>,
+    row_stride_y: f32,
 ) -> El {
     let w = spine_thickness(item, base_w);
     let h = spine_height(item, base_h);
     let t = pull_t.clamp(0.0, 1.0);
     let pulled = hovered || selected || t > 0.15;
 
-    // 连续 3D 抽书投影（严格保持 front_w + side_dx == w）：
-    // - t=0 时 side_dx=0, front_w=w, pull_dy=0 -> 顶部仅为 1px 细线，书底齐平搁板
-    // - t=1 时书体微转抽出，正面透视略收窄为 front_w，右侧露出 side_dx 立体侧封，
-    //   总宽始终严格等于 w：既绝不挤压推动邻书，也绝不遮挡邻书！
-    let max_side = (w * 0.28).clamp(7.0, 12.0);
-    let side_dx = max_side * t;
+    // 连续 3D 抽书投影（书脊正面宽度 front_w == w 严格不变，槽位宽度 total_w == w 严格不变）：
+    // - t=0 时 side_dx=0, pull_dy=0 -> 顶部仅为 1px 细线，书底齐平搁板
+    // - t=1 时书体沿左下斜前方抽出 (-side_dx, +pull_dy)，书脊正面宽度始终保持原宽 w 不变，
+    //   后缘锚定在槽位 [0..w] 内（右侧立体封贴齐 x=w 不挤压也不遮挡右侧邻书）！
+    let side_dx = 10.0 * t;
     let pull_dy = 9.0 * t;
-    let front_w = (w - side_dx).max(16.0);
-    let total_w = front_w + side_dx;
+    let front_x = -side_dx;
+    let front_w = w;
+    let total_w = w;
 
     let font_scale = (w / 38.0).min(h / 172.0).clamp(0.58, 1.35);
     let title_fs = (12.0 * font_scale).clamp(8.0, 15.5);
@@ -726,74 +815,74 @@ fn render_spine_book(
     };
 
     // 连续插值的 3D 顶面平行四边形 + 紧密衔接的右侧立体封面：
-    // 未抽出 (t <= 0.002) 时书上方仅呈现 1px 细锐顶棱线；抽出过程平滑展开为平行四边形与侧封
+    // 未抽出 (t <= 0.002) 时书上方仅呈现 1px 细锐顶棱线；抽出过程书脊宽保持 w 不变，平滑向前左下方抽出
     let pull_shape = if t <= 0.002 {
         Shape::new().line(
             [0.5, 0.5],
-            [front_w - 0.5, 0.5],
+            [w - 0.5, 0.5],
             1.2,
             rune::LineCap::Butt,
             Color::WHITE.alpha(if g.dark { 0.34 } else { 0.55 }),
         )
     } else {
         let y_mid1 = pull_dy * 0.34;
-        let x_off1 = side_dx * 0.66;
+        let x_off1 = -side_dx * 0.34;
         let y_mid2 = pull_dy * 0.67;
-        let x_off2 = side_dx * 0.33;
+        let x_off2 = -side_dx * 0.67;
         Shape::new()
-            // 1. 顶面书页平行四边形（随 t 从 0px 线平滑展开）
+            // 1. 顶面书页平行四边形（后缘锚定 [0..w]，前缘随 t 滑至 [-side_dx..w-side_dx]，宽度恒为 w）
             .fill(
                 vec![
-                    [0.5, pull_dy],
-                    [front_w - 0.5, pull_dy],
-                    [front_w + side_dx - 0.5, 0.0],
-                    [side_dx + 0.5, 0.0],
+                    [front_x + 0.5, pull_dy],
+                    [front_x + w - 0.5, pull_dy],
+                    [w - 0.5, 0.0],
+                    [0.5, 0.0],
                 ],
                 paper_top,
             )
             // 顶面纸页纹理细线
             .line(
                 [x_off1 + 2.0, y_mid1],
-                [front_w + x_off1 - 2.0, y_mid1],
+                [w + x_off1 - 2.0, y_mid1],
                 0.7,
                 rune::LineCap::Butt,
                 paper_line,
             )
             .line(
                 [x_off2 + 2.0, y_mid2],
-                [front_w + x_off2 - 2.0, y_mid2],
+                [w + x_off2 - 2.0, y_mid2],
                 0.7,
                 rune::LineCap::Butt,
                 paper_line,
             )
             // 顶面硬壳封皮边框（左斜边、右斜边、后上棱、前交界线）
-            .line([0.5, pull_dy], [side_dx + 0.5, 0.0], 1.8, rune::LineCap::Butt, cover_rim)
-            .line([front_w - 0.5, pull_dy], [front_w + side_dx - 0.5, 0.0], 1.8, rune::LineCap::Butt, cover_rim)
-            .line([side_dx + 0.5, 0.5], [front_w + side_dx - 0.5, 0.5], 1.0, rune::LineCap::Butt, Color::WHITE.alpha(0.24 * t))
-            .line([0.5, pull_dy], [front_w - 0.5, pull_dy], 1.0, rune::LineCap::Butt, Color::BLACK.alpha(0.50 * t))
-            // 2. 右侧立体书封侧面（左缘无缝贴合书脊右棱，右缘紧贴槽位右界不遮挡右侧邻书）
+            .line([front_x + 0.5, pull_dy], [0.5, 0.0], 1.8, rune::LineCap::Butt, cover_rim)
+            .line([front_x + w - 0.5, pull_dy], [w - 0.5, 0.0], 1.8, rune::LineCap::Butt, cover_rim)
+            .line([0.5, 0.5], [w - 0.5, 0.5], 1.0, rune::LineCap::Butt, Color::WHITE.alpha(0.24 * t))
+            .line([front_x + 0.5, pull_dy], [front_x + w - 0.5, pull_dy], 1.0, rune::LineCap::Butt, Color::BLACK.alpha(0.50 * t))
+            // 2. 右侧立体书封侧面（左缘无缝贴合书脊右棱，右缘紧贴 x=w 槽位右界，不推动也不遮挡右侧邻书）
             .fill(
                 vec![
-                    [front_w, pull_dy],
-                    [front_w + side_dx, 0.0],
-                    [front_w + side_dx, h],
-                    [front_w, h + pull_dy],
+                    [front_x + w, pull_dy],
+                    [w, 0.0],
+                    [w, h],
+                    [front_x + w, h + pull_dy],
                 ],
                 side_cover,
             )
             // 侧封后半段自然纵深暗化（越靠书架深处越暗）
             .fill(
                 vec![
-                    [front_w + side_dx * 0.45, pull_dy * 0.55],
-                    [front_w + side_dx, 0.0],
-                    [front_w + side_dx, h],
-                    [front_w + side_dx * 0.45, h + pull_dy * 0.55],
+                    [w - side_dx * 0.55, pull_dy * 0.55],
+                    [w, 0.0],
+                    [w, h],
+                    [w - side_dx * 0.55, h + pull_dy * 0.55],
                 ],
                 Color::BLACK.alpha(0.32 * t),
             )
             // 侧封前棱微弱折角光与后界暗缝
-            .line([front_w + 0.3, pull_dy], [front_w + 0.3, h + pull_dy], 0.9, rune::LineCap::Butt, Color::WHITE.alpha(0.18 * t))
-            .line([front_w + side_dx - 0.4, 0.0], [front_w + side_dx - 0.4, h], 1.0, rune::LineCap::Butt, Color::BLACK.alpha(0.55 * t))
+            .line([front_x + w + 0.3, pull_dy], [front_x + w + 0.3, h + pull_dy], 0.9, rune::LineCap::Butt, Color::WHITE.alpha(0.18 * t))
+            .line([w - 0.4, 0.0], [w - 0.4, h], 1.0, rune::LineCap::Butt, Color::BLACK.alpha(0.55 * t))
     };
 
     // 旋转/姿态按钮：隐藏旋转按钮开启时完全透明但依旧可点击；未悬停时收起保持书脊整洁
@@ -873,7 +962,7 @@ fn render_spine_book(
 
     let mut spine_face = el()
         .key(format!("spine-face-{idx}"))
-        .pin(Some(0.0), Some(pull_dy), None, None)
+        .pin(Some(front_x), Some(pull_dy), None, None)
         .size(front_w, h)
         .radius(1.0)
         .gradient(grad_top, grad_bot)
@@ -899,13 +988,9 @@ fn render_spine_book(
                 }
             },
         )
-        .cursor(Cursor::Pointer)
-        .on_press(move |s: &mut AppState| {
-            if edit_mode {
-                s.bookshelf_pose_target = Some(idx);
-            } else {
-                s.open_bookshelf_item(idx);
-            }
+        .cursor(Cursor::Grab)
+        .on_drag(move |s: &mut AppState, d: &mut Drag, tx: &mut Tx| {
+            s.handle_bookshelf_drag(idx, &layout, row_stride_y, edit_mode, d, tx);
         });
 
     // 所有书脊内部元素统一置于硬裁切容器 spine_inner 中，确保文库贴签、花纹、文字严格作用于书脊内，绝不突出覆盖书架！
@@ -1024,7 +1109,7 @@ fn render_spine_book(
                         .w_full()
                         .center_y()
                         .gap(3.0)
-                        .child(rot_btn)
+                        .child(el().size(rot_btn_size, rot_btn_size))
                         .child(top_deco),
                 )
                 .child(vertical_title)
@@ -1033,11 +1118,20 @@ fn render_spine_book(
 
     spine_face = spine_face.child(spine_inner);
 
+    // 旋转按钮作为独立同级层悬浮于书脊顶部，点击姿态钮绝不误触发书脊拖拽/打开
+    let rot_btn_overlay = rot_btn.pin(
+        Some(front_x + (front_w - rot_btn_size) * 0.5),
+        Some(pull_dy + 5.0),
+        None,
+        None,
+    );
+
     el().key(format!("spine-book-{idx}"))
         .size(total_w, h)
         .rotate(angle_rad)
         .shape(pull_shape)
         .child(spine_face)
+        .child(rot_btn_overlay)
 }
 
 /// 平躺姿态（随书宽/书高等比缩放 + 60fps 平滑抽出立体感）
@@ -1054,6 +1148,8 @@ fn render_flat_book(
     edit_mode: bool,
     base_w: f32,
     base_h: f32,
+    layout: Rc<[(usize, usize, f32)]>,
+    row_stride_y: f32,
 ) -> El {
     let t = pull_t.clamp(0.0, 1.0);
     let pulled = hovered || selected || t > 0.15;
@@ -1157,16 +1253,20 @@ fn render_flat_book(
                         Color { r: 0.0, g: 0.0, b: 0.0, a: if g.dark { 0.62 } else { 0.24 } }
                     },
                 )
-                .cursor(Cursor::Pointer)
-                .on_press(move |s: &mut AppState| {
-                    if edit_mode {
-                        s.bookshelf_pose_target = Some(idx);
-                    } else {
-                        s.open_bookshelf_item(idx);
-                    }
-                })
-                .child(el().w(2.5).h((flat_h - 12.0).max(10.0)).radius(1.5).fill(foil.alpha(0.85)))
-                .child(title_col)
+                .child(
+                    row()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .h_full()
+                        .gap(7.0)
+                        .center_y()
+                        .cursor(Cursor::Grab)
+                        .on_drag(move |s: &mut AppState, d: &mut Drag, tx: &mut Tx| {
+                            s.handle_bookshelf_drag(idx, &layout, row_stride_y, edit_mode, d, tx);
+                        })
+                        .child(el().w(2.5).h((flat_h - 12.0).max(10.0)).radius(1.5).fill(foil.alpha(0.85)))
+                        .child(title_col),
+                )
                 .child(rot_btn),
         )
 }
@@ -1183,6 +1283,21 @@ fn build_grid_bookshelf(
     let base_cover_w = bs.cover_width.clamp(84.0, 200.0);
     let base_h = bs.book_height.clamp(110.0, 260.0);
     let slot_w = (base_cover_w + 18.0).max(BOOK_SLOT_W);
+
+    let mut layout_vec: Vec<(usize, usize, f32)> = Vec::with_capacity(items.len());
+    for (row_idx, chunk) in items.chunks(GRID_COLS).enumerate() {
+        let mut cx_cursor = 14.0f32;
+        for (col_idx, &(idx, _)) in chunk.iter().enumerate() {
+            if col_idx > 0 {
+                cx_cursor += 20.0;
+            }
+            layout_vec.push((idx, row_idx, cx_cursor + slot_w * 0.5));
+            cx_cursor += slot_w;
+        }
+    }
+    let layout: Rc<[(usize, usize, f32)]> = Rc::from(layout_vec);
+    let row_stride_y = (base_h + 64.0).max(190.0);
+
     let mut shelves = col().w_full().pt(8.0).px(8.0).gap(24.0);
 
     for (row_idx, chunk) in items.chunks(GRID_COLS).enumerate() {
@@ -1194,17 +1309,42 @@ fn build_grid_bookshelf(
         for &(idx, item) in chunk {
             let cw = item.custom_cover_width.unwrap_or(base_cover_w).clamp(84.0, 200.0);
             let ch = item.custom_height.unwrap_or(base_h).clamp(110.0, 260.0);
-            cover_row = cover_row.child(
-                col()
-                    .key(format!("shelf-3d-book-{idx}"))
-                    .w(slot_w)
-                    .h(row_max_h)
-                    .center_y()
-                    .child(el().grow(1.0))
-                    .child(shelf_book_cover_inner(
-                        s, g, bs, idx, item, false, false, false, cw, ch,
-                    )),
-            );
+            let drag_active = s.bookshelf_drag.as_ref().filter(|d| d.active);
+            let dragging_self = drag_active.filter(|d| d.from_idx == idx);
+            let drop_target = drag_active.filter(|d| d.to_idx == idx && d.from_idx != idx);
+
+            let mut slot = col()
+                .key(format!("shelf-3d-book-{idx}"))
+                .w(slot_w)
+                .h(row_max_h)
+                .center_y()
+                .paint_order(if dragging_self.is_some() { 60 } else { 0 });
+            if let Some(drag) = dragging_self {
+                slot = slot.offset(drag.dx, drag.dy).scale(1.04).opacity(0.92);
+            }
+            slot = slot
+                .child(el().grow(1.0))
+                .child(shelf_book_cover_inner(
+                    s, g, bs, idx, item, false, false, false, cw, ch,
+                    Rc::clone(&layout), row_stride_y,
+                ));
+            if let Some(drag) = drop_target {
+                let on_left = drag.from_idx > idx;
+                slot = slot.child(
+                    el().pin(
+                        if on_left { Some(-6.0) } else { None },
+                        Some(8.0),
+                        if on_left { None } else { Some(-6.0) },
+                        Some(2.0),
+                    )
+                    .w(3.5)
+                    .radius(2.0)
+                    .fill(g.accent)
+                    .shadow(0.0, 10.0, g.shadow_glow)
+                    .inert(),
+                );
+            }
+            cover_row = cover_row.child(slot);
         }
 
         let board = shelf_board(g, row_idx, bs.shelf_style != "flat");
@@ -1302,6 +1442,8 @@ fn shelf_book_cover_inner(
     show_pose_btn: bool,
     cover_w: f32,
     cover_h: f32,
+    layout: Rc<[(usize, usize, f32)]>,
+    row_stride_y: f32,
 ) -> El {
     let solid_cover = bs.cover_style != "flat";
     let cover_img = s.book_covers.get(&cover_cache_key(&item.platform, &item.album_id));
@@ -1417,15 +1559,11 @@ fn shelf_book_cover_inner(
                 Color { r: 0.0, g: 0.0, b: 0.0, a: if g.dark { 0.56 } else { 0.24 } }
             },
         )
-        .cursor(Cursor::Pointer)
+        .cursor(Cursor::Grab)
         .motion(motion::SNAPPY)
         .hover(jacket_top.alpha(0.92))
-        .on_press(move |s: &mut AppState| {
-            if edit_mode {
-                s.bookshelf_pose_target = Some(idx);
-            } else {
-                s.open_bookshelf_item(idx);
-            }
+        .on_drag(move |s: &mut AppState, d: &mut Drag, tx: &mut Tx| {
+            s.handle_bookshelf_drag(idx, &layout, row_stride_y, edit_mode, d, tx);
         });
 
     // 真实专辑封面底图（网格封面与展陈姿态均优先呈现真实封面）
@@ -1464,7 +1602,7 @@ fn shelf_book_cover_inner(
             .pr(10.0)
             .py(10.0)
             .justify_between()
-            .child(row().w_full().justify_end().child(top_right_btn))
+            .child(el().h(20.0))
             .child(el().w(28.0).h(2.5).radius(1.5).fill(accent_line.alpha(0.65)))
             .child(el())
     } else {
@@ -1493,7 +1631,7 @@ fn shelf_book_cover_inner(
                                     .color(Color::WHITE.alpha(0.94)),
                             ),
                     )
-                    .child(top_right_btn),
+                    .child(el().w(44.0).h(20.0)),
             )
             .child(
                 col()
@@ -1530,6 +1668,10 @@ fn shelf_book_cover_inner(
 
     front_cover = front_cover.child(inner);
 
+    // 右上角按钮置于封面同级浮层，避免点击编辑/删除/姿态按钮触发封面拖拽或打开
+    let right_inset = if solid_cover { 16.0 } else { 10.0 };
+    let btn_overlay = top_right_btn.pin(None, Some(10.0), Some(right_inset), None);
+
     if solid_cover {
         el().size(cover_w + 6.0, cover_h)
             .child(
@@ -1540,8 +1682,11 @@ fn shelf_book_cover_inner(
                     .border(1.0, paper_edge),
             )
             .child(front_cover)
+            .child(btn_overlay)
     } else {
-        front_cover
+        el().size(cover_w, cover_h)
+            .child(front_cover)
+            .child(btn_overlay)
     }
 }
 
@@ -2406,29 +2551,41 @@ fn build_book_editor_dialog(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut V
                 ),
         );
 
-    // 右侧悬浮半透明「编辑书籍信息」面板：不遮暗左侧书架，调节尺寸/款式时实时直观预览书脊效果！
+    // 可自由拖动的半透明悬浮「编辑书籍信息」窗口：按住标题栏任意挪动，调节尺寸/款式时实时直观预览书架效果！
+    let drag_handle = row()
+        .key("book-editor-drag-handle")
+        .grow(1.0)
+        .h_full()
+        .center_y()
+        .gap(8.0)
+        .cursor(Cursor::Grab)
+        .on_drag(|s: &mut AppState, d: &mut Drag, tx: &mut Tx| s.handle_book_editor_drag(d, tx))
+        .child(
+            text("⋮⋮")
+                .font(TextStyle::new(13.0, 700.0))
+                .color(g.text_muted),
+        )
+        .child(
+            text("编辑书籍信息")
+                .font(TextStyle::new(15.0, 650.0))
+                .color(g.text_primary),
+        )
+        .child(
+            text("· 按住标题栏拖动 · 实时预览书架")
+                .font(TextStyle::new(11.5, 400.0))
+                .color(g.text_muted),
+        );
+
     let header = row()
         .w_full()
         .h(46.0)
-        .px(18.0)
+        .pl(14.0)
+        .pr(14.0)
         .center_y()
         .justify_between()
+        .gap(8.0)
         .border_sides([0.0, 0.0, 1.0, 0.0], g.divider)
-        .child(
-            row()
-                .center_y()
-                .gap(8.0)
-                .child(
-                    text("编辑书籍信息")
-                        .font(TextStyle::new(15.0, 650.0))
-                        .color(g.text_primary),
-                )
-                .child(
-                    text("· 左侧实时预览书架效果")
-                        .font(TextStyle::new(11.5, 400.0))
-                        .color(g.text_muted),
-                ),
-        )
+        .child(drag_handle)
         .child(
             row()
                 .key("book-editor-close")
@@ -2449,14 +2606,14 @@ fn build_book_editor_dialog(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut V
             r: g.modal_top.r,
             g: g.modal_top.g,
             b: g.modal_top.b,
-            a: (g.page_opacity * 0.72).clamp(0.26, 0.72),
+            a: (0.24 + g.page_opacity * 0.48).clamp(0.26, 0.72),
         }
     } else {
         Color {
             r: g.modal_top.r,
             g: g.modal_top.g,
             b: g.modal_top.b,
-            a: (g.page_opacity * 0.84).clamp(0.34, 0.78),
+            a: (0.32 + g.page_opacity * 0.48).clamp(0.34, 0.80),
         }
     };
     let panel_alpha_bot = if g.dark {
@@ -2464,21 +2621,26 @@ fn build_book_editor_dialog(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut V
             r: g.modal_bot.r,
             g: g.modal_bot.g,
             b: g.modal_bot.b,
-            a: (g.page_opacity * 0.80).clamp(0.30, 0.78),
+            a: (0.28 + g.page_opacity * 0.50).clamp(0.30, 0.78),
         }
     } else {
         Color {
             r: g.modal_bot.r,
             g: g.modal_bot.g,
             b: g.modal_bot.b,
-            a: (g.page_opacity * 0.74).clamp(0.30, 0.74),
+            a: (0.26 + g.page_opacity * 0.48).clamp(0.28, 0.76),
         }
     };
 
     let editor_panel = glass_modal_panel(g)
         .key("book-editor-dialog")
-        .pin(None, Some(56.0), Some(18.0), Some(20.0))
-        .w(540.0)
+        .pin(
+            Some(s.book_editor_pos[0]),
+            Some(s.book_editor_pos[1]),
+            None,
+            None,
+        )
+        .size(540.0, 660.0)
         .gradient(panel_alpha_top, panel_alpha_bot)
         .child(header)
         .child(

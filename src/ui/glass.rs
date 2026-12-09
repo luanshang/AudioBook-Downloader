@@ -188,18 +188,18 @@ impl GlassTheme {
             (spec.light_text, spec.light_solid, spec.light_contrast)
         };
         let is_liquid = s.config.glass_material != "acrylic";
-        let page_opacity = s.config.page_opacity.clamp(0.20, 1.0);
+        let page_opacity = s.config.window_opacity.clamp(0.05, 1.0);
         let blur = s.config.glass_blur.clamp(0.0, 40.0);
         let op = s.config.glass_opacity.clamp(0.04, 0.36);
 
         let (sheet_blur, card_blur, modal_blur, sheet_radius, card_radius, rim_w) = if is_liquid {
             (
-                (blur * 1.35).clamp(24.0, 44.0),
-                (blur * 0.75).clamp(12.0, 28.0),
-                (blur * 1.45).clamp(26.0, 48.0),
-                18.0,
-                14.0,
-                1.2,
+                (blur * 1.35).clamp(26.0, 46.0),
+                (blur * 0.72).clamp(14.0, 28.0),
+                (blur * 1.45).clamp(28.0, 48.0),
+                20.0,
+                16.0,
+                1.25,
             )
         } else {
             (
@@ -213,35 +213,39 @@ impl GlassTheme {
         };
 
         if dark {
-            let sidebar_a = (page_opacity * (if is_liquid { 0.86 } else { 0.96 }) + op * 0.25)
-                .clamp(0.22, 0.94);
+            let sidebar_a = if is_liquid {
+                (0.14 + page_opacity * 0.64 + op * 0.16).clamp(0.16, 0.92)
+            } else {
+                (0.24 + page_opacity * 0.68 + op * 0.18).clamp(0.26, 0.95)
+            };
             let (sheet_top, sheet_bot, modal_top, modal_bot, card_bg, sunken_bg, rim_top, rim_bottom, rim_subtle) =
                 if is_liquid {
-                    // iOS 液态玻璃深色：顶边高光折射 + 低明度高饱和深海玻璃渐变（参考 深色液态磨砂玻璃.html）
+                    // iOS 液态玻璃深色（默认 window_opacity=20% 即刻呈现参考示例的通透水光玻璃质感）：
+                    // 低明度烟熏透明主体 + 1.25px 顶边折射白光 + 三层递进景深
                     (
-                        rgba(38, 42, 54, (page_opacity * 0.90).clamp(0.18, 0.96)),
-                        rgba(14, 16, 22, (page_opacity * 1.08).clamp(0.22, 0.98)),
-                        rgba(34, 38, 50, (page_opacity * 0.92).clamp(0.28, 0.90)),
-                        rgba(13, 15, 22, (page_opacity * 1.06).clamp(0.34, 0.94)),
-                        rgba(255, 255, 255, (0.055 + op * 0.16).clamp(0.055, 0.13)),
-                        rgba(10, 12, 18, (page_opacity * 0.56).clamp(0.18, 0.72)),
-                        Color::WHITE.alpha(0.32),
-                        Color::WHITE.alpha(0.08),
-                        Color::WHITE.alpha(0.14),
+                        rgba(44, 48, 62, (0.14 + page_opacity * 0.62).clamp(0.16, 0.92)),
+                        rgba(14, 17, 25, (0.18 + page_opacity * 0.68).clamp(0.20, 0.95)),
+                        rgba(36, 40, 54, (0.28 + page_opacity * 0.56).clamp(0.30, 0.92)),
+                        rgba(12, 14, 22, (0.34 + page_opacity * 0.58).clamp(0.36, 0.95)),
+                        rgba(255, 255, 255, (0.055 + op * 0.14).clamp(0.05, 0.12)),
+                        rgba(8, 10, 16, (0.14 + page_opacity * 0.42).clamp(0.15, 0.68)),
+                        Color::WHITE.alpha(0.38),
+                        Color::WHITE.alpha(0.09),
+                        Color::WHITE.alpha(0.16),
                     )
                 } else {
-                    // Windows Fluent 亚克力磨砂深色：哑光均匀雾面 + 克制细边框
-                    let a = (page_opacity * 1.06).clamp(0.26, 0.98);
+                    // Windows Fluent 亚克力磨砂深色：均匀雾面哑光 + 克制细边
+                    let a = (0.24 + page_opacity * 0.70).clamp(0.26, 0.98);
                     (
                         rgba(24, 26, 33, a),
                         rgba(20, 22, 29, a),
-                        rgba(26, 28, 36, (page_opacity * 1.10).clamp(0.36, 0.95)),
-                        rgba(22, 24, 31, (page_opacity * 1.10).clamp(0.36, 0.95)),
-                        rgba(34, 37, 46, (page_opacity * 0.78).clamp(0.24, 0.86)),
-                        rgba(14, 16, 22, (page_opacity * 0.72).clamp(0.22, 0.82)),
-                        Color::WHITE.alpha(0.15),
+                        rgba(26, 28, 36, (0.34 + page_opacity * 0.60).clamp(0.36, 0.96)),
+                        rgba(22, 24, 31, (0.34 + page_opacity * 0.60).clamp(0.36, 0.96)),
+                        rgba(34, 37, 46, (0.22 + page_opacity * 0.58).clamp(0.22, 0.86)),
+                        rgba(14, 16, 22, (0.20 + page_opacity * 0.54).clamp(0.20, 0.82)),
+                        Color::WHITE.alpha(0.16),
                         Color::WHITE.alpha(0.06),
-                        Color::WHITE.alpha(0.10),
+                        Color::WHITE.alpha(0.11),
                     )
                 };
             Self {
@@ -258,8 +262,8 @@ impl GlassTheme {
                 accent,
                 accent_solid,
                 accent_contrast,
-                accent_soft: accent_solid.alpha(0.20),
-                accent_border: accent.alpha(0.42),
+                accent_soft: accent_solid.alpha(0.22),
+                accent_border: accent.alpha(0.46),
                 sheet_bg: sheet_bot,
                 sheet_top,
                 sheet_bot,
@@ -267,19 +271,19 @@ impl GlassTheme {
                 modal_bot,
                 surface_card: card_bg,
                 surface_sunken: sunken_bg,
-                surface_row: Color::WHITE.alpha(0.045),
-                surface_row_hover: Color::WHITE.alpha(0.095),
-                surface_pill: Color::WHITE.alpha(0.10),
-                glass_sidebar: rgba(24, 26, 36, sidebar_a),
-                glass_strong: rgba(24, 26, 36, (page_opacity * 1.18).clamp(0.55, 0.94)),
+                surface_row: Color::WHITE.alpha(0.05),
+                surface_row_hover: Color::WHITE.alpha(0.11),
+                surface_pill: Color::WHITE.alpha(0.11),
+                glass_sidebar: rgba(28, 32, 44, sidebar_a),
+                glass_strong: rgba(20, 23, 34, (0.50 + page_opacity * 0.42).clamp(0.52, 0.94)),
                 rim_top,
                 rim_bottom,
                 rim_subtle,
-                divider: Color::WHITE.alpha(0.09),
-                text_primary: rgb(242, 244, 250),
-                text_secondary: rgb(180, 185, 200),
-                text_muted: rgb(146, 152, 172),
-                shadow_card: Color { r: 0.0, g: 0.0, b: 0.0, a: if is_liquid { 0.48 } else { 0.36 } },
+                divider: Color::WHITE.alpha(0.10),
+                text_primary: rgb(245, 247, 252),
+                text_secondary: rgb(186, 192, 208),
+                text_muted: rgb(152, 159, 180),
+                shadow_card: Color { r: 0.0, g: 0.0, b: 0.0, a: if is_liquid { 0.46 } else { 0.36 } },
                 shadow_glow: accent_solid.alpha(0.42),
                 danger: rgb(255, 107, 107),
                 warning: rgb(245, 181, 68),
@@ -288,32 +292,35 @@ impl GlassTheme {
             }
         } else {
             let ink = rgb(17, 19, 24);
-            let sidebar_a = (page_opacity * (if is_liquid { 0.92 } else { 1.02 }) + op * 0.20)
-                .clamp(0.28, 0.95);
+            let sidebar_a = if is_liquid {
+                (0.22 + page_opacity * 0.62 + op * 0.14).clamp(0.24, 0.94)
+            } else {
+                (0.32 + page_opacity * 0.64 + op * 0.14).clamp(0.34, 0.96)
+            };
             let (sheet_top, sheet_bot, modal_top, modal_bot, card_bg, sunken_bg, rim_top, rim_bottom, rim_subtle) =
                 if is_liquid {
-                    // iOS 液态玻璃浅色：高通透水光白渐变 + 锐利纯白顶边高光（参考 液态磨砂玻璃.txt）
+                    // iOS 液态玻璃浅色（参考 液态磨砂玻璃.txt：bg-white/35 + 1.25px 纯白折射高光）
                     (
-                        rgba(255, 255, 255, (page_opacity * 1.08).clamp(0.26, 0.96)),
-                        rgba(242, 246, 254, (page_opacity * 0.84).clamp(0.20, 0.92)),
-                        rgba(255, 255, 255, (page_opacity * 1.12).clamp(0.36, 0.94)),
-                        rgba(244, 247, 254, (page_opacity * 0.92).clamp(0.30, 0.90)),
-                        rgba(255, 255, 255, (0.42 + page_opacity * 0.36).clamp(0.32, 0.86)),
-                        rgba(235, 239, 248, (0.34 + page_opacity * 0.34).clamp(0.24, 0.80)),
+                        rgba(255, 255, 255, (0.24 + page_opacity * 0.60).clamp(0.26, 0.94)),
+                        rgba(242, 246, 255, (0.16 + page_opacity * 0.58).clamp(0.18, 0.90)),
+                        rgba(255, 255, 255, (0.36 + page_opacity * 0.54).clamp(0.38, 0.94)),
+                        rgba(244, 247, 254, (0.28 + page_opacity * 0.56).clamp(0.30, 0.92)),
+                        rgba(255, 255, 255, (0.42 + page_opacity * 0.38).clamp(0.40, 0.88)),
+                        rgba(235, 239, 248, (0.32 + page_opacity * 0.38).clamp(0.30, 0.82)),
                         Color::WHITE.alpha(0.96),
-                        Color::WHITE.alpha(0.45),
-                        Color::WHITE.alpha(0.70),
+                        Color::WHITE.alpha(0.48),
+                        Color::WHITE.alpha(0.74),
                     )
                 } else {
                     // Windows Fluent 亚克力磨砂浅色：柔和雾白平面 + 细腻灰边
-                    let a = (page_opacity * 1.10).clamp(0.34, 0.98);
+                    let a = (0.34 + page_opacity * 0.62).clamp(0.36, 0.98);
                     (
                         rgba(248, 249, 252, a),
                         rgba(244, 245, 250, a),
-                        rgba(250, 251, 254, (page_opacity * 1.14).clamp(0.42, 0.96)),
-                        rgba(246, 247, 252, (page_opacity * 1.14).clamp(0.42, 0.96)),
-                        rgba(255, 255, 255, (0.58 + page_opacity * 0.30).clamp(0.45, 0.92)),
-                        rgba(236, 238, 245, (0.50 + page_opacity * 0.30).clamp(0.38, 0.88)),
+                        rgba(250, 251, 254, (0.44 + page_opacity * 0.52).clamp(0.46, 0.96)),
+                        rgba(246, 247, 252, (0.44 + page_opacity * 0.52).clamp(0.46, 0.96)),
+                        rgba(255, 255, 255, (0.56 + page_opacity * 0.32).clamp(0.54, 0.92)),
+                        rgba(236, 238, 245, (0.48 + page_opacity * 0.32).clamp(0.46, 0.88)),
                         Color::WHITE.alpha(0.72),
                         ink.alpha(0.10),
                         ink.alpha(0.10),
@@ -345,8 +352,8 @@ impl GlassTheme {
                 surface_row: ink.alpha(0.032),
                 surface_row_hover: ink.alpha(0.068),
                 surface_pill: ink.alpha(0.065),
-                glass_sidebar: rgba(250, 251, 255, sidebar_a),
-                glass_strong: rgba(252, 253, 255, (page_opacity * 1.22).clamp(0.62, 0.95)),
+                glass_sidebar: rgba(252, 253, 255, sidebar_a),
+                glass_strong: rgba(252, 253, 255, (0.58 + page_opacity * 0.36).clamp(0.60, 0.95)),
                 rim_top,
                 rim_bottom,
                 rim_subtle,

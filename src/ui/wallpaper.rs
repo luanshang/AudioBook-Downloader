@@ -10,19 +10,24 @@ use crate::ui::state::AppState;
 use rune::{Color, El, SurfaceFit, el};
 
 pub const WALLPAPER_PRESETS: [(&str, &str); 4] = [
-    ("棱镜暗夜", "Prism 风格黑曜石 / 瓷白画布 + 强调色环境光池"),
+    ("液态暮光", "参考示例液态磨砂通透画布：冷调钢蓝 + 暖琥珀暮光柔晕"),
     ("深海极光", "电光蓝与极光青雾面流光"),
     ("紫晶幻境", "深邃紫罗兰与玫瑰霓虹渐变"),
-    ("极简纯色", "静谧低饱和纯色画布（零动态开销）"),
+    ("纯净通透", "无叠加光斑，最大化透出桌面毛玻璃质感"),
 ];
 
-/// 构建全屏壁纸层（inert，不阻挡任何交互）。
-pub fn view(s: &AppState, dark: bool) -> El {
+/// 构建全屏壁纸 / 窗口底层通透层（inert，不阻挡任何交互）。
+///
+/// 当系统激活 Windows 11 DWM 原生透明毛玻璃（`backdrop_active == true`）时，
+/// 底层画布按 `window_opacity`（默认 20%）缩放不透明度，让真实桌面内容直接透过整个软件窗口呈现；
+/// 在无系统毛玻璃的环境（如无头截图或旧版系统）下，渲染参考示例级的液态暮光弥散渐变作为底层画布。
+pub fn view(s: &AppState, dark: bool, backdrop_active: bool) -> El {
     let mut root = el()
         .key("wallpaper-layer")
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .inert();
 
+    let win_op = s.config.window_opacity.clamp(0.05, 1.0);
     let accent_spec = ACCENT_SPECS
         .get(s.config.accent_index)
         .unwrap_or(&ACCENT_SPECS[0]);
@@ -35,39 +40,78 @@ pub fn view(s: &AppState, dark: bool) -> El {
     match s.config.wallpaper_mode.as_str() {
         "image" => {
             if let Some(img) = &s.custom_bg_image {
+                let img_op = if backdrop_active {
+                    (0.16 + win_op * 0.84).clamp(0.15, 1.0)
+                } else {
+                    1.0
+                };
                 root = root.child(
                     el().key("wp-custom-image")
                         .w_full()
                         .h_full()
+                        .opacity(img_op)
                         .pixels_fit(img.pixels(), SurfaceFit::Fill),
                 );
             } else {
-                root = root.child(dynamic_preset(s.config.wallpaper_preset, s.bg_phase, dark, accent_orb));
+                root = root.child(dynamic_preset(
+                    s.config.wallpaper_preset,
+                    s.bg_phase,
+                    dark,
+                    accent_orb,
+                    win_op,
+                    backdrop_active,
+                ));
             }
         }
         "video" => {
             if let Some(player) = &s.custom_bg_video {
+                let vid_op = if backdrop_active {
+                    (0.16 + win_op * 0.84).clamp(0.15, 1.0)
+                } else {
+                    1.0
+                };
                 root = root.child(
                     el().key("wp-custom-video")
                         .w_full()
                         .h_full()
+                        .opacity(vid_op)
                         .video(player, SurfaceFit::Fill),
                 );
             } else {
-                root = root.child(dynamic_preset(s.config.wallpaper_preset, s.bg_phase, dark, accent_orb));
+                root = root.child(dynamic_preset(
+                    s.config.wallpaper_preset,
+                    s.bg_phase,
+                    dark,
+                    accent_orb,
+                    win_op,
+                    backdrop_active,
+                ));
             }
         }
         _ => {
-            root = root.child(dynamic_preset(s.config.wallpaper_preset, s.bg_phase, dark, accent_orb));
+            root = root.child(dynamic_preset(
+                s.config.wallpaper_preset,
+                s.bg_phase,
+                dark,
+                accent_orb,
+                win_op,
+                backdrop_active,
+            ));
         }
     }
 
     let dim = s.config.wallpaper_dim.clamp(0.0, 0.65);
     if dim > 0.005 {
-        let veil = if dark {
-            Color { r: 0.02, g: 0.03, b: 0.05, a: dim * 0.7 }
+        // 透明毛玻璃模式下同步缩放柔光遮罩，避免旧配置把通透窗口压暗
+        let dim_scale = if backdrop_active && s.config.wallpaper_mode == "dynamic" {
+            win_op * 0.55
         } else {
-            Color { r: 0.96, g: 0.97, b: 0.99, a: dim * 0.5 }
+            1.0
+        };
+        let veil = if dark {
+            Color { r: 0.02, g: 0.03, b: 0.05, a: dim * 0.7 * dim_scale }
+        } else {
+            Color { r: 0.96, g: 0.97, b: 0.99, a: dim * 0.5 * dim_scale }
         };
         root = root.child(
             el().key("wp-dim-veil")
@@ -79,27 +123,34 @@ pub fn view(s: &AppState, dark: bool) -> El {
     root
 }
 
-fn dynamic_preset(preset: usize, phase: f64, dark: bool, accent_orb: Color) -> El {
+fn dynamic_preset(
+    preset: usize,
+    phase: f64,
+    dark: bool,
+    accent_orb: Color,
+    win_op: f32,
+    backdrop_active: bool,
+) -> El {
     let t = (phase * 0.22) as f32;
     let (dx1, dy1) = (t.sin() * 0.04, (t * 0.7).cos() * 0.04);
     let (dx2, dy2) = ((t * 0.8 + 1.8).cos() * 0.05, (t * 0.6 + 0.9).sin() * 0.05);
     let (dx3, dy3) = ((t * 0.5 + 3.4).sin() * 0.04, (t * 0.9 + 2.1).cos() * 0.04);
 
     let (base_top, base_bot, orb1, orb2, orb3) = match (preset, dark) {
-        // 0: Prism 棱镜暗夜 / 瓷白极光（tokens.css 原生配色，线性 RGB 校准）
+        // 0: 液态暮光（精准还原参考示例 深色液态磨砂玻璃.html / 液态磨砂玻璃.txt 的弥散光晕）
         (0, true) => (
-            rgb(7, 8, 11),      // #07080b
-            rgb(9, 10, 15),
-            accent_orb.alpha(0.42),
-            rgb(47, 203, 230).alpha(0.24),
-            rgb(255, 127, 143).alpha(0.12),
+            rgb(11, 15, 23),    // #0b0f17 深暮蓝黑
+            rgb(15, 18, 28),
+            rgb(76, 118, 162).alpha(0.54),  // 左上冷调钢蓝山雾光晕
+            rgb(186, 118, 82).alpha(0.36),  // 右上暖琥珀暮光光晕
+            rgb(118, 88, 78).alpha(0.38),   // 底部柔暖尘光
         ),
         (0, false) => (
-            rgb(230, 232, 238), // #e6e8ee
-            rgb(220, 224, 234),
-            accent_orb.alpha(0.24),
-            rgb(47, 203, 230).alpha(0.18),
-            rgb(255, 127, 143).alpha(0.12),
+            rgb(232, 217, 204), // #e6d5c7 暖奶油米白
+            rgb(218, 206, 200),
+            rgb(223, 173, 140).alpha(0.55), // 暖桃金柔晕
+            rgb(239, 233, 228).alpha(0.52), // 珍珠柔白
+            rgb(198, 182, 176).alpha(0.42), // 雾暖灰
         ),
         // 1: 深海极光
         (1, true) => (
@@ -107,7 +158,7 @@ fn dynamic_preset(preset: usize, phase: f64, dark: bool, accent_orb: Color) -> E
             Color { r: 0.06, g: 0.08, b: 0.13, a: 1.0 },
             Color { r: 0.24, g: 0.48, b: 0.98, a: 0.52 },
             Color { r: 0.10, g: 0.72, b: 0.76, a: 0.36 },
-            Color { r: 0.28, g: 0.82, b: 0.66, a: 0.22 },
+            accent_orb.alpha(0.28),
         ),
         (1, false) => (
             Color { r: 0.91, g: 0.94, b: 0.98, a: 1.0 },
@@ -131,58 +182,72 @@ fn dynamic_preset(preset: usize, phase: f64, dark: bool, accent_orb: Color) -> E
             Color { r: 0.94, g: 0.54, b: 0.74, a: 0.30 },
             Color { r: 0.50, g: 0.72, b: 0.96, a: 0.28 },
         ),
-        // 3: 极简纯色
+        // 3: 纯净通透
         (_, true) => (
-            Color { r: 7.0 / 255.0, g: 8.0 / 255.0, b: 11.0 / 255.0, a: 1.0 },
-            Color { r: 10.0 / 255.0, g: 11.0 / 255.0, b: 16.0 / 255.0, a: 1.0 },
+            rgb(10, 12, 18),
+            rgb(14, 16, 22),
             Color::TRANSPARENT,
             Color::TRANSPARENT,
             Color::TRANSPARENT,
         ),
         (_, false) => (
-            Color { r: 230.0 / 255.0, g: 232.0 / 255.0, b: 238.0 / 255.0, a: 1.0 },
-            Color { r: 222.0 / 255.0, g: 225.0 / 255.0, b: 233.0 / 255.0, a: 1.0 },
+            rgb(240, 242, 248),
+            rgb(232, 236, 244),
             Color::TRANSPARENT,
             Color::TRANSPARENT,
             Color::TRANSPARENT,
         ),
     };
 
+    // 核心：Windows 11 DWM 原生透明毛玻璃激活时，底层按 window_opacity 缩放不透明度，
+    // 默认 20% 即可让整扇窗口如示例图般清澈通透，真实桌面色彩与光影柔和穿透整块液态玻璃！
+    let (top_c, bot_c, orb_scale) = if backdrop_active {
+        let base_a_top = (win_op * 0.48).clamp(0.02, 0.92);
+        let base_a_bot = (win_op * 0.62).clamp(0.03, 0.96);
+        let o_scale = (0.20 + win_op * 0.45).clamp(0.18, 0.75);
+        (base_top.alpha(base_a_top), base_bot.alpha(base_a_bot), o_scale)
+    } else {
+        (base_top, base_bot, 1.0)
+    };
+
     let mut canvas = el()
         .key("wp-dynamic-base")
         .w_full()
         .h_full()
-        .gradient(base_top, base_bot);
+        .gradient(top_c, bot_c);
 
     if preset < 3 {
         let zero = Color { r: 0.0, g: 0.0, b: 0.0, a: 0.0 };
-        // Prism 环境光池定位：左上(0%,0%) 折射侧栏顶部，左下(0%,100%) 折射侧栏底部，中下(55%,100%) 柔和托底
+        let o1 = orb1.alpha(orb1.a * orb_scale);
+        let o2 = orb2.alpha(orb2.a * orb_scale);
+        let o3 = orb3.alpha(orb3.a * orb_scale);
+        // 还原参考示例三处弥散光池：左上(15%,15%)冷蓝雾、右上(85%,25%)暖琥珀、中下(50%,85%)暮光托底
         canvas = canvas
             .child(
                 el().key("wp-orb-1")
                     .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
                     .radial_gradient(
-                        [0.06 + dx1, 0.06 + dy1],
-                        [560.0, 480.0],
-                        &[(0.0, orb1), (0.55, orb1.alpha(orb1.a * 0.35)), (1.0, zero)],
+                        [0.14 + dx1, 0.14 + dy1],
+                        [680.0, 560.0],
+                        &[(0.0, o1), (0.55, o1.alpha(o1.a * 0.38)), (1.0, zero)],
                     ),
             )
             .child(
                 el().key("wp-orb-2")
                     .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
                     .radial_gradient(
-                        [0.05 + dx2, 0.94 + dy2],
-                        [500.0, 440.0],
-                        &[(0.0, orb2), (0.55, orb2.alpha(orb2.a * 0.32)), (1.0, zero)],
+                        [0.84 + dx2, 0.24 + dy2],
+                        [620.0, 500.0],
+                        &[(0.0, o2), (0.55, o2.alpha(o2.a * 0.36)), (1.0, zero)],
                     ),
             )
             .child(
                 el().key("wp-orb-3")
                     .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
                     .radial_gradient(
-                        [0.55 + dx3, 1.02 + dy3],
-                        [460.0, 360.0],
-                        &[(0.0, orb3), (0.55, orb3.alpha(orb3.a * 0.30)), (1.0, zero)],
+                        [0.48 + dx3, 0.88 + dy3],
+                        [640.0, 440.0],
+                        &[(0.0, o3), (0.55, o3.alpha(o3.a * 0.34)), (1.0, zero)],
                     ),
             );
     }

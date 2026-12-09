@@ -293,19 +293,33 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
                 .child(material_pills),
         )
         .child(
-            slider_row(
-                g,
-                k,
-                "页面不透明度（默认 60%）",
-                &format!("{:.0}%", s.config.page_opacity * 100.0),
-                Slider::new("page-opacity-slider", s.config.page_opacity)
-                    .range(0.20..=1.0)
-                    .width(260.0)
-                    .label("页面不透明度")
-                    .hide_label()
-                    .on_change(|s: &mut AppState, v, done| s.set_page_opacity(v, done))
-                    .build(k),
-            ),
+            col()
+                .w_full()
+                .gap(6.0)
+                .child(
+                    slider_row(
+                        g,
+                        k,
+                        "整窗透明度 / 玻璃浓度（默认 20%）",
+                        &format!("{:.0}%", s.config.window_opacity * 100.0),
+                        Slider::new("window-opacity-slider", s.config.window_opacity)
+                            .range(0.05..=1.0)
+                            .width(260.0)
+                            .label("整窗透明度")
+                            .hide_label()
+                            .on_change(|s: &mut AppState, v, done| s.set_window_opacity(v, done))
+                            .build(k),
+                    ),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .gap(6.0)
+                        .child(opacity_quick_pill(g, "12% 极透", 0.12, (s.config.window_opacity - 0.12).abs() < 0.03))
+                        .child(opacity_quick_pill(g, "20% 默认", 0.20, (s.config.window_opacity - 0.20).abs() < 0.03))
+                        .child(opacity_quick_pill(g, "45% 轻雾", 0.45, (s.config.window_opacity - 0.45).abs() < 0.04))
+                        .child(opacity_quick_pill(g, "80% 沉稳", 0.80, (s.config.window_opacity - 0.80).abs() < 0.05)),
+                ),
         )
         .child(
             text("深浅主题（改变背景氛围，保持玻璃组件通透）")
@@ -399,6 +413,19 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
         )
 }
 
+fn opacity_quick_pill(g: &GlassTheme, label: &'static str, value: f32, active: bool) -> El {
+    glass_pill(g, active)
+        .grow(1.0)
+        .h(26.0)
+        .px(6.0)
+        .on_press(move |s: &mut AppState| s.set_window_opacity(value, true))
+        .child(
+            text(label)
+                .font(TextStyle::new(11.0, if active { 600.0 } else { 500.0 }))
+                .color(if active { g.accent_contrast } else { g.text_secondary }),
+        )
+}
+
 fn slider_row(g: &GlassTheme, _k: &Kit, label: &str, value: &str, slider: El) -> El {
     col()
         .w_full()
@@ -416,12 +443,12 @@ fn slider_row(g: &GlassTheme, _k: &Kit, label: &str, value: &str, slider: El) ->
 fn preset_swatch(idx: usize, dark: bool) -> El {
     let (top, bot) = match (idx, dark) {
         (0, true) => (
-            Color { r: 100.0 / 255.0, g: 97.0 / 255.0, b: 242.0 / 255.0, a: 1.0 },
-            Color { r: 13.0 / 255.0, g: 18.0 / 255.0, b: 30.0 / 255.0, a: 1.0 },
+            Color { r: 76.0 / 255.0, g: 118.0 / 255.0, b: 162.0 / 255.0, a: 1.0 },
+            Color { r: 160.0 / 255.0, g: 100.0 / 255.0, b: 70.0 / 255.0, a: 1.0 },
         ),
         (0, false) => (
-            Color { r: 142.0 / 255.0, g: 140.0 / 255.0, b: 255.0 / 255.0, a: 1.0 },
-            Color { r: 215.0 / 255.0, g: 230.0 / 255.0, b: 246.0 / 255.0, a: 1.0 },
+            Color { r: 223.0 / 255.0, g: 173.0 / 255.0, b: 140.0 / 255.0, a: 1.0 },
+            Color { r: 239.0 / 255.0, g: 233.0 / 255.0, b: 228.0 / 255.0, a: 1.0 },
         ),
         (1, true) => (
             Color { r: 0.24, g: 0.48, b: 0.98, a: 1.0 },

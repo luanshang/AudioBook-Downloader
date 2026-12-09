@@ -13,7 +13,8 @@ use crate::core::ximalaya_api::XimalayaTrack;
 use crate::player::AudioPlayer;
 use crate::worker::{LrtsLoadMode, Platform, Worker, WorkerEvent};
 use rune::{
-    ColorScheme, Image, ImageCache, Key, KeyEvent, Player, PointerButton, TextEdit, Tx, Waker,
+    ColorScheme, Drag, Image, ImageCache, Key, KeyEvent, Phase, Player, PointerButton, TextEdit,
+    Tx, Waker,
 };
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -186,6 +187,15 @@ pub enum OpenSelect {
     ConvertSpeed,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct BookshelfDrag {
+    pub from_idx: usize,
+    pub to_idx: usize,
+    pub dx: f32,
+    pub dy: f32,
+    pub active: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct ToastItem {
     pub id: u64,
@@ -243,17 +253,21 @@ pub struct AppState {
     pub bookshelf_pose_target: Option<usize>,
     pub bookshelf_hovered: Option<usize>,
     pub bookshelf_hover_t: HashMap<usize, f32>,
+    pub bookshelf_drag: Option<BookshelfDrag>,
     pub bookshelf_settings_open: bool,
     pub book_covers: HashMap<String, Image>,
     pub book_cover_inflight: HashSet<String>,
     pub book_spine_images: HashMap<String, Image>,
     pub book_spine_inflight: HashSet<String>,
-    // 编辑单本书籍信息模态弹窗状态
+    // 编辑单本书籍信息可拖动悬浮窗口状态
     pub book_edit_index: Option<usize>,
+    pub book_editor_pos: [f32; 2],
+    pub book_editor_drag_start: [f32; 2],
     pub book_edit_title: TextEdit,
     pub book_edit_subtitle: TextEdit,
     pub book_edit_cover_url: TextEdit,
     pub book_edit_spine_url: TextEdit,
+    pub window_focused: bool,
     pub appearance: ColorScheme,
     pub show_disclaimer_modal: bool,
     pub open_select: Option<OpenSelect>,
@@ -398,16 +412,20 @@ impl AppState {
             bookshelf_pose_target: None,
             bookshelf_hovered: None,
             bookshelf_hover_t: HashMap::new(),
+            bookshelf_drag: None,
             bookshelf_settings_open: false,
             book_covers: HashMap::new(),
             book_cover_inflight: HashSet::new(),
             book_spine_images: HashMap::new(),
             book_spine_inflight: HashSet::new(),
             book_edit_index: None,
+            book_editor_pos: [856.0, 56.0],
+            book_editor_drag_start: [856.0, 56.0],
             book_edit_title: TextEdit::new(""),
             book_edit_subtitle: TextEdit::new(""),
             book_edit_cover_url: TextEdit::new(""),
             book_edit_spine_url: TextEdit::new(""),
+            window_focused: true,
             appearance,
             show_disclaimer_modal,
             open_select: None,
@@ -841,10 +859,156 @@ impl AppState {
         self.worker.save_config_async(self.config.clone());
     }
 
-    pub fn set_page_opacity(&mut self, opacity: f32, save: bool) {
-        self.config.page_opacity = opacity.clamp(0.20, 1.0);
+    pub fn set_window_opacity(&mut self, opacity: f32, save: bool) {
+        let clamped = opacity.clamp(0.05, 1.0);
+        self.config.window_opacity = clamped;
+        self.config.page_opacity = clamped;
         if save {
             self.worker.save_config_async(self.config.clone());
+        }
+    }
+
+    pub fn handle_book_editor_drag(&mut self, d: &Drag, tx: &mut Tx) {
+        match d.phase {
+            Phase::Down => {
+                self.book_editor_drag_start = self.book_editor_pos;
+            }
+            Phase::Move => {
+                let x = (self.book_editor_drag_start[0] + d.dx).clamp(16.0, 1280.0);
+                let y = (self.book_editor_drag_start[1] + d.dy).clamp(12.0, 560.0);
+                self.book_editor_pos = [x, y];
+                tx.instant();
+            }
+            Phase::Up => {
+                if d.cancelled() {
+                    self.book_editor_pos = self.book_editor_drag_start;
+                    tx.instant();
+                }
+            }
+        }
+    }
+
+    pub fn move_bookshelf_item(&mut self, from_idx: usize, to_idx: usize) {
+        let len = self.config.bookshelf.len();
+        if from_idx >= len || to_idx >= len || from_idx == to_idx {
+            return;
+        }
+        let item = self.config.bookshelf.remove(from_idx);
+        self.config.bookshelf.insert(to_idx, item);
+
+        let remap = |cur: Option<usize>| -> Option<usize> {
+            cur.map(|idx| {
+                if idx == from_idx {
+                    to_idx
+                } else if from_idx < to_idx && idx > from_idx && idx <= to_idx {
+                    idx - 1
+                } else if to_idx < from_idx && idx >= to_idx && idx < from_idx {
+                    idx + 1
+                } else {
+                    idx
+                }
+            })
+        };
+        self.bookshelf_pose_target = remap(self.bookshelf_pose_target);
+        self.book_edit_index = remap(self.book_edit_index);
+        self.bookshelf_hovered = None;
+        self.bookshelf_hover_t.clear();
+        self.worker.save_config_async(self.config.clone());
+    }
+
+    /// 处理书架书本拖拽排序（位移 < 6px 保持原点击打开/选中姿态语义，>= 6px 启动拖拽自定义摆放）。
+    /// `layout` 为当前可见书本的 `(真实索引, 所在行号, 槽位中心X)` 列表。
+    pub fn handle_bookshelf_drag(
+        &mut self,
+        item_idx: usize,
+        layout: &[(usize, usize, f32)],
+        row_stride_y: f32,
+        edit_mode: bool,
+        d: &Drag,
+        tx: &mut Tx,
+    ) {
+        match d.phase {
+            Phase::Down => {
+                self.bookshelf_drag = Some(BookshelfDrag {
+                    from_idx: item_idx,
+                    to_idx: item_idx,
+                    dx: 0.0,
+                    dy: 0.0,
+                    active: false,
+                });
+            }
+            Phase::Move => {
+                let mut activate_now = false;
+                let mut is_active = false;
+                if let Some(drag) = self.bookshelf_drag.as_mut() {
+                    if drag.from_idx != item_idx {
+                        return;
+                    }
+                    if !drag.active && d.dx.hypot(d.dy) >= 6.0 {
+                        drag.active = true;
+                        activate_now = true;
+                    }
+                    if drag.active {
+                        is_active = true;
+                        drag.dx = d.dx;
+                        drag.dy = d.dy;
+                        if let Some(&(_, orig_row, orig_cx)) =
+                            layout.iter().find(|&&(ri, _, _)| ri == item_idx)
+                        {
+                            let max_row = layout.iter().map(|&(_, r, _)| r).max().unwrap_or(0);
+                            let row_delta = if row_stride_y > 1.0 {
+                                (d.dy / row_stride_y).round() as isize
+                            } else {
+                                0
+                            };
+                            let target_row =
+                                (orig_row as isize + row_delta).clamp(0, max_row as isize) as usize;
+                            let cur_cx = orig_cx + d.dx;
+                            if let Some(&(best_idx, _, _)) = layout
+                                .iter()
+                                .filter(|&&(_, r, _)| r == target_row)
+                                .min_by(|a, b| {
+                                    (a.2 - cur_cx)
+                                        .abs()
+                                        .partial_cmp(&(b.2 - cur_cx).abs())
+                                        .unwrap_or(std::cmp::Ordering::Equal)
+                                })
+                            {
+                                drag.to_idx = best_idx;
+                            }
+                        }
+                    }
+                }
+                if activate_now {
+                    self.bookshelf_hovered = None;
+                }
+                if is_active {
+                    tx.instant();
+                }
+            }
+            Phase::Up => {
+                let drag = self.bookshelf_drag.take();
+                if d.cancelled() {
+                    tx.instant();
+                    return;
+                }
+                if let Some(drag) = drag {
+                    if drag.active {
+                        if drag.from_idx != drag.to_idx {
+                            self.move_bookshelf_item(drag.from_idx, drag.to_idx);
+                            self.push_toast_now("已调整书本摆放顺序");
+                        }
+                        tx.instant();
+                        return;
+                    }
+                }
+                // 未超过拖拽阈值：保留原点击交互
+                if edit_mode {
+                    self.bookshelf_pose_target = Some(item_idx);
+                } else {
+                    self.open_bookshelf_item(item_idx);
+                }
+            }
         }
     }
 

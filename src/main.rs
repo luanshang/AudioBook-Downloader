@@ -10,7 +10,7 @@ use crate::core::logger;
 use crate::ui::{FONT_MONO_STACK, FONT_SANS_STACK, apply_chinese_fonts};
 use crate::ui::shell;
 use crate::ui::state::{AppState, NavPage, SettingsCategory};
-use rune::{App, AppSpec, ColorScheme, Titlebar, Tx};
+use rune::{App, AppSpec, ColorScheme, Titlebar, Tx, WindowBackdrop, WindowOptions};
 
 const APP_FONTS: &[&[u8]] = &[include_bytes!("../assets/fonts/LeonSans[wght].ttf")];
 const APP_ICON_PNG: &[u8] = include_bytes!("../assets/app_icon.png");
@@ -135,13 +135,23 @@ fn main() {
         }),
     ];
 
-    // 无边框自定义标题栏：去除系统原生标题栏，保留 Windows 边缘缩放、圆角与 Aero Snap
-    let app = App::new(spec).titlebar(Titlebar::new(54.0).controls(false));
+    // 无边框透明 GPU 窗口 + Windows 11 原生 DWM Acrylic 实时背景模糊：
+    // 整个软件窗口通透呈现桌面磨砂质感，保留 Windows 边缘缩放、圆角与 Aero Snap
+    let win_opts = WindowOptions {
+        transparent: true,
+        ..Default::default()
+    };
+    let app = App::new(spec)
+        .titlebar(Titlebar::new(54.0).controls(false))
+        .window_options(win_opts)
+        .window_backdrop(WindowBackdrop::Acrylic)
+        .on_focus(|s, focused, _| s.window_focused = focused);
     let handle = app.handle();
     app.on_ready(move |_| {
         handle.update(move |s, tx| {
             apply_chinese_fonts(tx);
             tx.set_color_scheme(s.appearance);
+            tx.set_window_backdrop(WindowBackdrop::Acrylic);
             tx.instant();
         });
     })
@@ -283,5 +293,75 @@ mod tests {
         state.handle_global_mouse_button(PointerButton::Middle, &mut tx);
         assert_eq!(state.recording_shortcut, None);
         assert_eq!(state.shortcut_code(ShortcutAction::ToggleTheme), "MouseMiddle");
+    }
+
+    #[test]
+    fn bookshelf_drag_reorders_items_and_editor_window_drags() {
+        let mut state = AppState::new();
+        state.show_disclaimer_modal = false;
+        state.page = NavPage::Bookshelf;
+        state.config.bookshelf_settings.view_mode = "realistic".into();
+        state.config.bookshelf.clear();
+        for (id, title) in [("b0", "书零"), ("b1", "书一"), ("b2", "书二")] {
+            state.config.bookshelf.push(crate::core::settings::BookshelfItem {
+                platform: "lrts".into(),
+                album_id: id.into(),
+                title: title.into(),
+                subtitle: String::new(),
+                added_at: "2026-12-09".into(),
+                pose: "upright".into(),
+                cover_url: String::new(),
+                cover_local_path: String::new(),
+                spine_url: String::new(),
+                spine_local_path: String::new(),
+                spine_style: "auto".into(),
+                custom_width: Some(40.0),
+                custom_cover_width: None,
+                custom_height: Some(170.0),
+            });
+        }
+
+        // 默认液态玻璃与 20% 整窗透明度检查
+        let default_cfg = crate::core::settings::AppConfig::default();
+        assert_eq!(default_cfg.glass_material, "liquid_glass");
+        assert!((default_cfg.window_opacity - 0.20).abs() < 0.001);
+
+        let mut rt = Runtime::new(state, shell::view, (1420.0, 860.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+
+        // 拖拽第 0 本书到第 2 本书位置
+        let (x0, y0) = rt.find("spine-face-0").unwrap();
+        let (x2, y2) = rt.find("spine-face-2").unwrap();
+        rt.pointer_down(x0, y0);
+        rt.pointer_move(x2, y2);
+        rt.frame(0.016);
+        assert!(rt.state.bookshelf_drag.as_ref().is_some_and(|d| d.active && d.to_idx == 2));
+        rt.pointer_up(x2, y2);
+        rt.frame(0.032);
+        assert_eq!(rt.state.config.bookshelf[0].album_id, "b1");
+        assert_eq!(rt.state.config.bookshelf[2].album_id, "b0");
+
+        // 点击书脊顶部姿态按钮 -> 点击「编辑书籍信息」打开可拖动悬浮窗（同时验证姿态钮不误触发书脊拖拽/打开）
+        let (rx, ry) = rt.find("spine-pose-trigger-0").unwrap();
+        rt.pointer_down(rx, ry);
+        rt.pointer_up(rx, ry);
+        rt.frame(0.048);
+        assert_eq!(rt.state.page, NavPage::Bookshelf);
+        assert_eq!(rt.state.bookshelf_pose_target, Some(0));
+
+        let (ex, ey) = rt.find("pose-edit-book").unwrap();
+        rt.pointer_down(ex, ey);
+        rt.pointer_up(ex, ey);
+        rt.frame(0.064);
+        assert_eq!(rt.state.book_edit_index, Some(0));
+
+        let orig_pos = rt.state.book_editor_pos;
+        let (hx, hy) = rt.find("book-editor-drag-handle").unwrap();
+        rt.pointer_down(hx, hy);
+        rt.pointer_move(hx - 140.0, hy + 45.0);
+        rt.pointer_up(hx - 140.0, hy + 45.0);
+        rt.frame(0.080);
+        assert!((rt.state.book_editor_pos[0] - (orig_pos[0] - 140.0)).abs() < 1.5);
+        assert!((rt.state.book_editor_pos[1] - (orig_pos[1] + 45.0)).abs() < 1.5);
     }
 }
