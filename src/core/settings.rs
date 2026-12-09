@@ -16,6 +16,9 @@ pub struct BookshelfItem {
     pub subtitle: String,
     #[serde(default)]
     pub added_at: String,
+    /// 3D 书架单本摆放姿态："upright"(竖立) | "flat"(平躺) | "lean_left"(左倾) | "lean_right"(右倾) | "display"(展陈)
+    #[serde(default)]
+    pub pose: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -33,7 +36,7 @@ pub struct AppConfig {
     pub ximalaya_cookie: String,
     /// 书架收藏的专辑列表
     pub bookshelf: Vec<BookshelfItem>,
-    /// 书架展示方式："3d" | "list"（默认 "3d"）
+    /// 书架展示方式："spine"(3D 书脊) | "3d"(3D 平铺) | "list"(列表)
     pub bookshelf_view_mode: String,
     /// 记忆的播放倍速（0.5 ..= 3.0，默认 1.0）
     pub playback_rate: f32,
@@ -75,7 +78,7 @@ impl Default for AppConfig {
             qidian_cookie: String::new(),
             ximalaya_cookie: String::new(),
             bookshelf: Vec::new(),
-            bookshelf_view_mode: "3d".to_string(),
+            bookshelf_view_mode: "spine".to_string(),
             playback_rate: 1.0,
             playback_positions: HashMap::new(),
             download_delay: "0".to_string(),

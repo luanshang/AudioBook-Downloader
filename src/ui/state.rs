@@ -112,6 +112,8 @@ pub struct AppState {
     pub page: NavPage,
     pub overview_tab: OverviewTab,
     pub bookshelf_filter: String,
+    pub bookshelf_edit_pose: bool,
+    pub bookshelf_pose_target: Option<usize>,
     pub appearance: ColorScheme,
     pub show_disclaimer_modal: bool,
     pub open_select: Option<OpenSelect>,
@@ -245,6 +247,8 @@ impl AppState {
             page: NavPage::Overview,
             overview_tab: OverviewTab::Recent,
             bookshelf_filter: String::new(),
+            bookshelf_edit_pose: false,
+            bookshelf_pose_target: None,
             appearance,
             show_disclaimer_modal,
             open_select: None,
@@ -593,6 +597,7 @@ impl AppState {
                     title: display_title.clone(),
                     subtitle,
                     added_at,
+                    pose: "upright".to_string(),
                 },
             );
             self.worker.save_config_async(self.config.clone());
@@ -608,9 +613,24 @@ impl AppState {
             .position(|b| b.platform == platform && b.album_id == album_id)
         {
             let removed = self.config.bookshelf.remove(pos);
+            self.bookshelf_pose_target = None;
             self.worker.save_config_async(self.config.clone());
             self.push_toast_now(format!("已从书架移除：{}", removed.title));
         }
+    }
+
+    pub fn set_bookshelf_item_pose(&mut self, idx: usize, pose: &str) {
+        if let Some(item) = self.config.bookshelf.get_mut(idx) {
+            item.pose = pose.to_string();
+            self.worker.save_config_async(self.config.clone());
+        }
+    }
+
+    pub fn set_all_bookshelf_pose(&mut self, pose: &str) {
+        for item in &mut self.config.bookshelf {
+            item.pose = pose.to_string();
+        }
+        self.worker.save_config_async(self.config.clone());
     }
 
     pub fn open_bookshelf_item(&mut self, idx: usize) {
