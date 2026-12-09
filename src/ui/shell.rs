@@ -322,7 +322,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
 
     let page_el = match s.page {
         NavPage::Overview => overview::view(s, &k, &g),
-        NavPage::Bookshelf => bookshelf::view(s, &k, &g),
+        NavPage::Bookshelf => bookshelf::view(s, &k, &g, &mut layer),
         NavPage::Lrts => lrts::view(s, &k, &g, &mut layer),
         NavPage::Ximalaya => ximalaya::view(s, &k, &g, &mut layer),
         NavPage::Qidian => qidian::view(s, &k, &g, &mut layer),

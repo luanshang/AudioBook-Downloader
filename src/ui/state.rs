@@ -114,6 +114,7 @@ pub struct AppState {
     pub bookshelf_filter: String,
     pub bookshelf_edit_pose: bool,
     pub bookshelf_pose_target: Option<usize>,
+    pub bookshelf_settings_open: bool,
     pub appearance: ColorScheme,
     pub show_disclaimer_modal: bool,
     pub open_select: Option<OpenSelect>,
@@ -249,6 +250,7 @@ impl AppState {
             bookshelf_filter: String::new(),
             bookshelf_edit_pose: false,
             bookshelf_pose_target: None,
+            bookshelf_settings_open: false,
             appearance,
             show_disclaimer_modal,
             open_select: None,
@@ -614,7 +616,32 @@ impl AppState {
         {
             let removed = self.config.bookshelf.remove(pos);
             self.bookshelf_pose_target = None;
+            let delete_local = self.config.bookshelf_settings.delete_local_on_remove;
+            let save_dir = self.config.save_dir.clone();
             self.worker.save_config_async(self.config.clone());
+            if delete_local {
+                let target_dir = resolve_download_dir(&save_dir, &removed.title);
+                let base_dir = resolve_download_dir(&save_dir, "");
+                if target_dir != base_dir && target_dir.is_dir() {
+                    match std::fs::remove_dir_all(&target_dir) {
+                        Ok(_) => {
+                            self.push_toast_now(format!(
+                                "已从书架移除并删除本地文件：{}",
+                                removed.title
+                            ));
+                            self.worker.scan_local_library(save_dir);
+                            return;
+                        }
+                        Err(e) => {
+                            self.push_toast_now(format!(
+                                "已从书架移除「{}」，但删除本地文件失败：{e}",
+                                removed.title
+                            ));
+                            return;
+                        }
+                    }
+                }
+            }
             self.push_toast_now(format!("已从书架移除：{}", removed.title));
         }
     }

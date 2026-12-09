@@ -23,6 +23,48 @@ pub struct BookshelfItem {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
+pub struct BookshelfSettings {
+    /// 从书架移除后，同步删除该专辑本地已下载目录与文件（不可恢复）
+    pub delete_local_on_remove: bool,
+    /// 书架右侧竖型平台快速切换条（实体仿真书架下自动禁用）
+    pub show_side_switcher: bool,
+    /// 书架页视图："grid"(网格封面) | "list"(行卡列表) | "realistic"(实体仿真书架)
+    pub view_mode: String,
+    /// 网格与拟真视图隐藏书名/作者与遮罩蒙版（纯净书脊）
+    pub hide_title_meta: bool,
+    /// 拟真书宽（px，20..=76，默认 46）
+    pub book_width: f32,
+    /// 拟真书高（px，110..=250，默认 190）
+    pub book_height: f32,
+    /// 封面书脊：开启后书脊显示封面截取纹理，关闭使用精选装帧自然混搭
+    pub cover_spine_pattern: bool,
+    /// 拟真视图隐藏书脊旋转按钮（透明但依旧可点击）
+    pub hide_rotate_button: bool,
+    /// 封面样式（仅书脊页封面）："flat"(平面) | "solid"(实体)
+    pub cover_style: String,
+    /// 书架样式（仅书脊页搁板）："flat"(平面) | "3d"(立体)
+    pub shelf_style: String,
+}
+
+impl Default for BookshelfSettings {
+    fn default() -> Self {
+        Self {
+            delete_local_on_remove: false,
+            show_side_switcher: true,
+            view_mode: "realistic".to_string(),
+            hide_title_meta: false,
+            book_width: 46.0,
+            book_height: 190.0,
+            cover_spine_pattern: false,
+            hide_rotate_button: false,
+            cover_style: "solid".to_string(),
+            shelf_style: "3d".to_string(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AppConfig {
     /// 0 = 跟随系统, 1 = 亮色, 2 = 暗色
     pub dark_mode: i32,
@@ -36,8 +78,10 @@ pub struct AppConfig {
     pub ximalaya_cookie: String,
     /// 书架收藏的专辑列表
     pub bookshelf: Vec<BookshelfItem>,
-    /// 书架展示方式："spine"(3D 书脊) | "3d"(3D 平铺) | "list"(列表)
+    /// 书架展示方式（旧字段兼容）："spine" | "3d" | "list"
     pub bookshelf_view_mode: String,
+    /// 书架详细设置（管理书架 -> 书架设置）
+    pub bookshelf_settings: BookshelfSettings,
     /// 记忆的播放倍速（0.5 ..= 3.0，默认 1.0）
     pub playback_rate: f32,
     /// 记忆的各曲目播放进度（key -> 秒）
@@ -79,6 +123,7 @@ impl Default for AppConfig {
             ximalaya_cookie: String::new(),
             bookshelf: Vec::new(),
             bookshelf_view_mode: "spine".to_string(),
+            bookshelf_settings: BookshelfSettings::default(),
             playback_rate: 1.0,
             playback_positions: HashMap::new(),
             download_delay: "0".to_string(),
