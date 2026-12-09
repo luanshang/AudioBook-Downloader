@@ -70,6 +70,7 @@ fn main() {
                 }
             }
             s.bookshelf_hovered = Some(1);
+            s.bookshelf_hover_t.insert(1, 1.0);
         }),
         ("lrts", |s| {
             s.show_disclaimer_modal = false;
@@ -172,5 +173,45 @@ mod tests {
         rt.frame(0.016);
         assert!(!rt.state.show_disclaimer_modal);
         assert!(rt.state.config.disclaimer_acked);
+    }
+
+    #[test]
+    fn bookshelf_hover_pull_animates_smoothly() {
+        let mut state = AppState::new();
+        state.show_disclaimer_modal = false;
+        state.page = NavPage::Bookshelf;
+        state.config.bookshelf.push(crate::core::settings::BookshelfItem {
+            platform: "lrts".into(),
+            album_id: "1001".into(),
+            title: "仙逆".into(),
+            subtitle: "测试".into(),
+            added_at: "2026-12-09".into(),
+            pose: "upright".into(),
+            cover_url: String::new(),
+        });
+        let mut rt = Runtime::new(state, shell::view, (1420.0, 860.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+        assert_eq!(rt.state.bookshelf_pull_progress(0), 0.0);
+
+        // 模拟悬停并步进几帧，验证从 0 -> 中间态 -> 1 的平滑动画
+        rt.state.bookshelf_hovered = Some(0);
+        let mut tx = Tx::default();
+        rt.state.poll(0.016, &mut tx);
+        let mid = rt.state.bookshelf_pull_progress(0);
+        assert!(mid > 0.05 && mid < 0.95, "expected smooth intermediate t, got {mid}");
+        for step in 2..40 {
+            rt.state.poll(step as f64 * 0.016, &mut tx);
+        }
+        assert!((rt.state.bookshelf_pull_progress(0) - 1.0).abs() < 0.01);
+
+        // 取消悬停后平滑收回至 0
+        rt.state.bookshelf_hovered = None;
+        rt.state.poll(40.0 * 0.016, &mut tx);
+        let back_mid = rt.state.bookshelf_pull_progress(0);
+        assert!(back_mid > 0.05 && back_mid < 0.95, "expected smooth retract t, got {back_mid}");
+        for step in 41..85 {
+            rt.state.poll(step as f64 * 0.016, &mut tx);
+        }
+        assert_eq!(rt.state.bookshelf_pull_progress(0), 0.0);
     }
 }

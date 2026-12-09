@@ -116,6 +116,7 @@ pub struct AppState {
     pub bookshelf_edit_pose: bool,
     pub bookshelf_pose_target: Option<usize>,
     pub bookshelf_hovered: Option<usize>,
+    pub bookshelf_hover_t: HashMap<usize, f32>,
     pub bookshelf_settings_open: bool,
     pub book_covers: HashMap<String, Image>,
     pub book_cover_inflight: HashSet<String>,
@@ -127,6 +128,7 @@ pub struct AppState {
     pub toast: Option<ToastItem>,
     toast_seq: u64,
     last_now: f64,
+    last_anim_now: f64,
     last_progress_save: f64,
     last_lrts_status: String,
     last_xm_status: String,
@@ -258,6 +260,7 @@ impl AppState {
             bookshelf_edit_pose: false,
             bookshelf_pose_target: None,
             bookshelf_hovered: None,
+            bookshelf_hover_t: HashMap::new(),
             bookshelf_settings_open: false,
             book_covers: HashMap::new(),
             book_cover_inflight: HashSet::new(),
@@ -268,6 +271,7 @@ impl AppState {
             toast: None,
             toast_seq: 0,
             last_now: 0.0,
+            last_anim_now: 0.0,
             last_progress_save: 0.0,
             last_lrts_status: "就绪".into(),
             last_xm_status: "就绪".into(),
@@ -597,6 +601,22 @@ impl AppState {
     // ------------------------------------------------------------------ //
     // 书架操作
     // ------------------------------------------------------------------ //
+    pub fn set_bookshelf_hovered(&mut self, idx: usize, is_in: bool, tx: &mut Tx) {
+        if is_in {
+            self.bookshelf_hovered = Some(idx);
+            self.bookshelf_hover_t.entry(idx).or_insert(0.0);
+            tx.wake_after(Duration::from_millis(16));
+        } else if self.bookshelf_hovered == Some(idx) {
+            self.bookshelf_hovered = None;
+            self.bookshelf_hover_t.entry(idx).or_insert(1.0);
+            tx.wake_after(Duration::from_millis(16));
+        }
+    }
+
+    pub fn bookshelf_pull_progress(&self, idx: usize) -> f32 {
+        self.bookshelf_hover_t.get(&idx).copied().unwrap_or(0.0).clamp(0.0, 1.0)
+    }
+
     pub fn is_in_bookshelf(&self, platform: &str, album_id: &str) -> bool {
         !album_id.is_empty()
             && self
@@ -1141,8 +1161,56 @@ impl AppState {
     // 后台事件轮询（在 Rune poll 中调用）
     // ------------------------------------------------------------------ //
     pub fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
+        let dt = if self.last_anim_now > 0.0 {
+            (now - self.last_anim_now).clamp(0.001, 0.05) as f32
+        } else {
+            0.016
+        };
+        self.last_anim_now = now;
         self.last_now = now;
         let mut changed = self.player.poll(tx);
+
+        // 驱动 3D 书架悬停/选中抽书的 60fps 平滑过渡动画（静止时零唤醒开销）
+        if let Some(h) = self.bookshelf_hovered {
+            self.bookshelf_hover_t.entry(h).or_insert(0.0);
+        }
+        if let Some(sel) = self.bookshelf_pose_target {
+            self.bookshelf_hover_t.entry(sel).or_insert(0.0);
+        }
+        if !self.bookshelf_hover_t.is_empty() {
+            let alpha = 1.0 - (-15.0 * dt).exp();
+            let mut any_animating = false;
+            let hovered = self.bookshelf_hovered;
+            let selected = self.bookshelf_pose_target;
+            let mut to_remove = Vec::new();
+            for (&idx, val) in self.bookshelf_hover_t.iter_mut() {
+                let target = if hovered == Some(idx) || selected == Some(idx) {
+                    1.0f32
+                } else {
+                    0.0f32
+                };
+                let diff = target - *val;
+                if diff.abs() < 0.004 {
+                    if (*val - target).abs() > f32::EPSILON {
+                        *val = target;
+                        changed = true;
+                    }
+                    if target == 0.0 {
+                        to_remove.push(idx);
+                    }
+                } else {
+                    *val = (*val + diff * alpha).clamp(0.0, 1.0);
+                    changed = true;
+                    any_animating = true;
+                }
+            }
+            for idx in to_remove {
+                self.bookshelf_hover_t.remove(&idx);
+            }
+            if any_animating {
+                tx.wake_after(Duration::from_millis(16));
+            }
+        }
 
         if let Some(ended_key) = self.player.ended_track_key.take() {
             if self.config.playback_positions.remove(&ended_key).is_some() {

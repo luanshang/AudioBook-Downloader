@@ -399,14 +399,15 @@ fn build_realistic_bookshelf(
     let mut shelves = col().w_full().pt(12.0).px(8.0).gap(26.0);
 
     for (row_idx, row_items) in rows.into_iter().enumerate() {
-        // 紧贴肩并肩排列（2px 微缝，模拟真实书架排布）
-        let mut book_row = row().w_full().px(18.0).gap(2.0);
+        // 紧贴肩并肩排列（1.5px 微缝，模拟真实实体书架紧密相靠）
+        let mut book_row = row().w_full().px(18.0).gap(1.5);
         for (idx, item) in row_items {
             let selected = s.bookshelf_pose_target == Some(idx);
             let hovered = s.bookshelf_hovered == Some(idx);
+            let pull_t = s.bookshelf_pull_progress(idx);
             let edit_mode = s.bookshelf_edit_pose;
             book_row = book_row.child(realistic_shelf_item(
-                s, g, bs, idx, item, selected, hovered, edit_mode, base_w, base_h, shelf_h,
+                s, g, bs, idx, item, selected, hovered, pull_t, edit_mode, base_w, base_h, shelf_h,
             ));
         }
 
@@ -460,24 +461,30 @@ fn realistic_shelf_item(
     item: &BookshelfItem,
     selected: bool,
     hovered: bool,
+    pull_t: f32,
     edit_mode: bool,
     base_w: f32,
     base_h: f32,
     shelf_h: f32,
 ) -> El {
     let pose = normalize_pose(&item.pose);
-    let slot_w = realistic_slot_width(item, base_w, base_h);
+    let base_slot_w = realistic_slot_width(item, base_w, base_h);
+    // 悬停抽书时按 pull_t 平滑展开槽位（+10.5px），让右侧 3D 封面紧贴书体且绝不遮挡邻书
+    let slot_w = match pose {
+        "flat" | "display" => base_slot_w,
+        _ => base_slot_w + 10.5 * pull_t,
+    };
 
     let book_el = match pose {
-        "flat" => render_flat_book(s, g, bs, idx, item, selected, hovered, edit_mode, base_w, base_h),
-        "lean_left" => render_spine_book(s, g, bs, idx, item, selected, hovered, edit_mode, base_w, base_h, -0.19),
-        "lean_right" => render_spine_book(s, g, bs, idx, item, selected, hovered, edit_mode, base_w, base_h, 0.19),
+        "flat" => render_flat_book(s, g, bs, idx, item, selected, hovered, pull_t, edit_mode, base_w, base_h),
+        "lean_left" => render_spine_book(s, g, bs, idx, item, selected, hovered, pull_t, edit_mode, base_w, base_h, -0.19),
+        "lean_right" => render_spine_book(s, g, bs, idx, item, selected, hovered, pull_t, edit_mode, base_w, base_h, 0.19),
         "display" => {
             let cw = (base_h * 0.70).clamp(84.0, 176.0);
             let ch = base_h.clamp(110.0, 250.0);
             shelf_book_cover_inner(s, g, bs, idx, item, selected, edit_mode, true, cw, ch)
         }
-        _ => render_spine_book(s, g, bs, idx, item, selected, hovered, edit_mode, base_w, base_h, 0.0),
+        _ => render_spine_book(s, g, bs, idx, item, selected, hovered, pull_t, edit_mode, base_w, base_h, 0.0),
     };
 
     col()
@@ -485,12 +492,15 @@ fn realistic_shelf_item(
         .w(slot_w)
         .h(shelf_h)
         .center_y()
-        .paint_order(if hovered || selected { 20 } else { 0 })
+        .paint_order(if pull_t > 0.01 || selected { 20 } else { 0 })
+        .on_hover_change(move |s: &mut AppState, is_in: bool, tx: &mut Tx| {
+            s.set_bookshelf_hovered(idx, is_in, tx);
+        })
         .child(el().grow(1.0))
         .child(book_el)
 }
 
-/// 竖立 / 左倾 / 右倾 拟真立体书脊（真实封面截取 + 水平圆柱曲度光影 + 悬停 3D 立体抽书透视效果）
+/// 竖立 / 左倾 / 右倾 拟真立体书脊（真实封面截取 + 仅左右边缘数像素曲面折光 + 60fps 平滑不遮挡 3D 抽书）
 #[allow(clippy::too_many_arguments)]
 fn render_spine_book(
     s: &AppState,
@@ -500,6 +510,7 @@ fn render_spine_book(
     item: &BookshelfItem,
     selected: bool,
     hovered: bool,
+    pull_t: f32,
     edit_mode: bool,
     base_w: f32,
     base_h: f32,
@@ -507,7 +518,17 @@ fn render_spine_book(
 ) -> El {
     let w = spine_thickness(item, base_w);
     let h = spine_height(item, base_h);
-    let pulled = hovered || selected;
+    let t = pull_t.clamp(0.0, 1.0);
+    let pulled = hovered || selected || t > 0.15;
+
+    // 连续 3D 抽书几何参数：
+    // t=0 时 side_dx=0, pull_dy=0 -> 顶部仅为 1px 细线，书底齐平搁板
+    // t=1 时 side_dx=12, pull_dy=12 -> 顶部平滑展开为斜向米白平行四边形，右侧紧密衔接立体侧封，绝不遮挡邻书
+    let side_dx = 12.0 * t;
+    let pull_dy = 12.0 * t;
+    let front_w = (w - 1.5 * t).max(18.0);
+    let total_w = front_w + side_dx;
+
     let font_scale = (w / 38.0).min(h / 172.0).clamp(0.58, 1.35);
     let title_fs = (12.0 * font_scale).clamp(8.0, 15.5);
     let (top_c, bot_c, foil) = book_jacket_palette(&item.album_id, &item.title);
@@ -551,70 +572,92 @@ fn render_spine_book(
         }
     }
 
-    // 悬停抽书时的 3D 透视顶面书页（斜向平行四边形）+ 右侧立体封面侧面（斜向平行四边形）
-    let dx = 14.0f32;
-    let dy = -12.0f32;
-    let paper_top = if g.dark { rgb(222, 216, 202) } else { rgb(240, 236, 226) };
-    let paper_line = Color::BLACK.alpha(0.14);
+    let paper_top = if g.dark { rgb(224, 218, 204) } else { rgb(242, 238, 228) };
+    let paper_line = Color::BLACK.alpha(0.14 * t);
     let cover_rim = if cover_img.is_some() { rgb(18, 20, 26) } else { top_c };
     let side_cover = if cover_img.is_some() {
         rgb(24, 26, 34)
     } else {
         Color {
-            r: bot_c.r * 0.65,
-            g: bot_c.g * 0.65,
-            b: bot_c.b * 0.65,
+            r: bot_c.r * 0.62,
+            g: bot_c.g * 0.62,
+            b: bot_c.b * 0.62,
             a: 1.0,
         }
     };
-    let pull_shape = if pulled {
+
+    // 连续插值的 3D 顶面平行四边形 + 紧密衔接的右侧立体封面：
+    // 未抽出 (t <= 0.002) 时书上方仅呈现 1px 细锐顶棱线；抽出过程平滑展开为平行四边形与侧封
+    let pull_shape = if t <= 0.002 {
+        Shape::new().line(
+            [0.5, 0.5],
+            [front_w - 0.5, 0.5],
+            1.2,
+            rune::LineCap::Butt,
+            Color::WHITE.alpha(if g.dark { 0.34 } else { 0.55 }),
+        )
+    } else {
+        let y_mid1 = pull_dy * 0.34;
+        let x_off1 = side_dx * 0.66;
+        let y_mid2 = pull_dy * 0.67;
+        let x_off2 = side_dx * 0.33;
         Shape::new()
-            // 右侧投射到相邻书籍上的柔和接触阴影
+            // 1. 顶面书页平行四边形（随 t 从 0px 线平滑展开）
             .fill(
                 vec![
-                    [w + dx, dy + 2.0],
-                    [w + dx + 9.0, dy + 4.0],
-                    [w + dx + 9.0, h + dy + 2.0],
-                    [w + dx, h + dy],
-                ],
-                Color::BLACK.alpha(if g.dark { 0.48 } else { 0.18 }),
-            )
-            // 顶面书页块（斜向右上方回缩入书架，带硬壳外框）
-            .fill(
-                vec![
-                    [1.5, 0.5],
-                    [w - 1.0, 0.5],
-                    [w + dx - 1.0, dy + 0.5],
-                    [dx + 1.5, dy + 0.5],
+                    [0.5, pull_dy],
+                    [front_w - 0.5, pull_dy],
+                    [front_w + side_dx - 0.5, 0.0],
+                    [side_dx + 0.5, 0.0],
                 ],
                 paper_top,
             )
-            // 顶面细微纸页纹理线
-            .line([4.5, -3.2], [w + 2.5, -3.2], 0.8, rune::LineCap::Butt, paper_line)
-            .line([8.5, -7.2], [w + 6.5, -7.2], 0.8, rune::LineCap::Butt, paper_line)
-            // 顶面左右与前缘硬壳封面边线（复刻参考图硬装封皮厚度）
-            .line([0.5, 0.5], [dx + 0.8, dy + 0.5], 2.0, rune::LineCap::Butt, cover_rim)
-            .line([w - 0.5, 0.5], [w + dx - 0.5, dy + 0.5], 2.0, rune::LineCap::Butt, cover_rim)
-            .line([0.5, 0.5], [w - 0.5, 0.5], 1.2, rune::LineCap::Butt, Color::BLACK.alpha(0.55))
-            // 右侧立体书封侧面（斜向右上方回缩，呈现真实书本厚度）
+            // 顶面纸页纹理细线
+            .line(
+                [x_off1 + 2.0, y_mid1],
+                [front_w + x_off1 - 2.0, y_mid1],
+                0.7,
+                rune::LineCap::Butt,
+                paper_line,
+            )
+            .line(
+                [x_off2 + 2.0, y_mid2],
+                [front_w + x_off2 - 2.0, y_mid2],
+                0.7,
+                rune::LineCap::Butt,
+                paper_line,
+            )
+            // 顶面硬壳封皮边框（左斜边、右斜边、后上棱、前交界线）
+            .line([0.5, pull_dy], [side_dx + 0.5, 0.0], 1.8, rune::LineCap::Butt, cover_rim)
+            .line([front_w - 0.5, pull_dy], [front_w + side_dx - 0.5, 0.0], 1.8, rune::LineCap::Butt, cover_rim)
+            .line([side_dx + 0.5, 0.5], [front_w + side_dx - 0.5, 0.5], 1.0, rune::LineCap::Butt, Color::WHITE.alpha(0.24 * t))
+            .line([0.5, pull_dy], [front_w - 0.5, pull_dy], 1.0, rune::LineCap::Butt, Color::BLACK.alpha(0.50 * t))
+            // 2. 右侧立体书封侧面（左缘无缝贴合书脊右棱，右缘紧贴槽位右界不遮挡右侧邻书）
             .fill(
                 vec![
-                    [w, 0.5],
-                    [w + dx, dy + 0.5],
-                    [w + dx, h + dy - 0.5],
-                    [w, h - 0.5],
+                    [front_w, pull_dy],
+                    [front_w + side_dx, 0.0],
+                    [front_w + side_dx, h],
+                    [front_w, h + pull_dy],
                 ],
                 side_cover,
             )
-            // 右侧封面细微竖向高光带与折角棱线
-            .line([w + 0.5, 0.5], [w + 0.5, h - 0.5], 1.0, rune::LineCap::Butt, Color::WHITE.alpha(0.22))
-            .line([w + dx * 0.45, dy * 0.45 + 1.0], [w + dx * 0.45, h + dy * 0.45 - 1.0], 2.0, rune::LineCap::Butt, Color::WHITE.alpha(0.07))
-            .line([w + dx, dy + 0.5], [w + dx, h + dy - 0.5], 1.0, rune::LineCap::Butt, Color::BLACK.alpha(0.55))
-    } else {
-        Shape::new()
+            // 侧封后半段自然纵深暗化（越靠书架深处越暗）
+            .fill(
+                vec![
+                    [front_w + side_dx * 0.45, pull_dy * 0.55],
+                    [front_w + side_dx, 0.0],
+                    [front_w + side_dx, h],
+                    [front_w + side_dx * 0.45, h + pull_dy * 0.55],
+                ],
+                Color::BLACK.alpha(0.32 * t),
+            )
+            // 侧封前棱微弱折角光与后界暗缝
+            .line([front_w + 0.3, pull_dy], [front_w + 0.3, h + pull_dy], 0.9, rune::LineCap::Butt, Color::WHITE.alpha(0.18 * t))
+            .line([front_w + side_dx - 0.4, 0.0], [front_w + side_dx - 0.4, h], 1.0, rune::LineCap::Butt, Color::BLACK.alpha(0.55 * t))
     };
 
-    // 旋转/姿态按钮：隐藏旋转按钮开启时完全透明但依旧可点击；未悬停时仅微弱显露保持书脊整洁
+    // 旋转/姿态按钮：隐藏旋转按钮开启时完全透明但依旧可点击；未悬停时收起保持书脊整洁
     let rot_visible = !bs.hide_rotate_button && (pulled || edit_mode);
     let rot_btn_size = (16.0 * font_scale).clamp(12.0, 20.0);
     let rot_btn = row()
@@ -654,62 +697,62 @@ fn render_spine_book(
         (top_c, bot_c)
     };
 
-    // 真实实体书脊水平圆柱曲度高光与阴影（左凹暗 -> 左侧弧面高光脊 -> 右侧弧面渐暗 -> 右缘暗影）
-    let cylindrical_lighting = el()
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .radius(1.5)
+    // 精准实体书脊边缘曲面高光：仅在左右与封面/封底交界处 5~6px 呈现微弱曲面反光与暗缝，书脊中段保持纯净平整！
+    let edge_w = (front_w * 0.18).clamp(4.0, 6.5);
+    let left_edge_curve = el()
+        .pin(Some(0.0), Some(0.0), None, Some(0.0))
+        .w(edge_w)
         .linear_gradient(
             FRAC_PI_2,
             [
-                (0.00, Color::BLACK.alpha(0.54)),
-                (0.10, Color::BLACK.alpha(0.16)),
-                (0.22, Color::WHITE.alpha(0.24)),
-                (0.45, Color::WHITE.alpha(0.03)),
-                (0.75, Color::BLACK.alpha(0.12)),
-                (0.92, Color::BLACK.alpha(0.42)),
-                (1.00, Color::BLACK.alpha(0.64)),
+                (0.00, Color::BLACK.alpha(0.46)),
+                (0.28, Color::WHITE.alpha(0.24)),
+                (0.62, Color::WHITE.alpha(0.07)),
+                (1.00, Color::TRANSPARENT),
+            ],
+        );
+    let right_edge_curve = el()
+        .pin(None, Some(0.0), Some(0.0), Some(0.0))
+        .w(edge_w)
+        .linear_gradient(
+            FRAC_PI_2,
+            [
+                (0.00, Color::TRANSPARENT),
+                (0.38, Color::WHITE.alpha(0.05)),
+                (0.72, Color::WHITE.alpha(0.18)),
+                (1.00, Color::BLACK.alpha(0.52)),
             ],
         );
 
-    let mut spine = el()
-        .key(format!("spine-book-{idx}"))
-        .size(w, h)
-        .radius(1.5)
+    let mut spine_face = el()
+        .key(format!("spine-face-{idx}"))
+        .pin(Some(0.0), Some(pull_dy), None, None)
+        .size(front_w, h)
+        .radius(1.0)
         .gradient(grad_top, grad_bot)
-        .shape(pull_shape)
         .border(
-            if selected { 1.8 } else { 0.6 },
+            if selected { 1.8 } else { 0.5 },
             if selected {
                 g.accent
-            } else if pulled {
-                Color::BLACK.alpha(0.65)
             } else {
                 Color::BLACK.alpha(0.48)
             },
         )
         .shadow(
-            if pulled { 12.0 } else { 3.0 },
-            if pulled { 24.0 } else { 8.0 },
+            2.0 + 9.0 * t,
+            6.0 + 16.0 * t,
             if selected {
                 g.shadow_glow
-            } else if pulled {
-                Color { r: 0.0, g: 0.0, b: 0.0, a: 0.78 }
             } else {
-                Color { r: 0.0, g: 0.0, b: 0.0, a: if g.dark { 0.50 } else { 0.22 } }
+                Color {
+                    r: 0.0,
+                    g: 0.0,
+                    b: 0.0,
+                    a: (if g.dark { 0.48 } else { 0.20 }) + 0.28 * t,
+                }
             },
         )
-        .offset(0.0, if pulled { 6.0 } else { 0.0 })
-        .scale(if pulled { 1.02 } else { 1.0 })
-        .rotate(angle_rad)
-        .motion(motion::DEFAULT)
         .cursor(Cursor::Pointer)
-        .on_hover_change(move |s: &mut AppState, is_in: bool, _tx: &mut Tx| {
-            if is_in {
-                s.bookshelf_hovered = Some(idx);
-            } else if s.bookshelf_hovered == Some(idx) {
-                s.bookshelf_hovered = None;
-            }
-        })
         .on_press(move |s: &mut AppState| {
             if edit_mode {
                 s.bookshelf_pose_target = Some(idx);
@@ -720,26 +763,22 @@ fn render_spine_book(
 
     // 封面书脊模式：直接用真实专辑封面图片铺满书脊（SurfaceFit::Fill 等比裁剪居中）
     if let Some(img) = cover_img {
-        spine = spine.child(
+        spine_face = spine_face.child(
             el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                .radius(1.5)
+                .radius(1.0)
                 .pixels_fit(img.pixels(), SurfaceFit::Fill),
         );
     }
 
-    spine = spine
-        // 实体书脊圆柱曲度光影层（叠在封面或装帧之上，呈现真实实体曲度）
-        .child(cylindrical_lighting)
-        // 顶部细锐白边高光（未抽出时呈现书脊顶端反光棱）+ 底部暗影
-        .child(
-            el().pin(Some(0.0), Some(0.0), Some(0.0), None)
-                .h(if pulled { 1.0 } else { 1.5 })
-                .fill(Color::WHITE.alpha(if pulled { 0.10 } else { 0.34 })),
-        )
+    spine_face = spine_face
+        // 仅左右交界处几像素的曲面折光与暗缝（书脊中间大面积保持平整）
+        .child(left_edge_curve)
+        .child(right_edge_curve)
+        // 底部轻微接地暗影
         .child(
             el().pin(Some(0.0), None, Some(0.0), Some(0.0))
-                .h(4.0)
-                .fill(Color::BLACK.alpha(0.32)),
+                .h(3.5)
+                .fill(Color::BLACK.alpha(0.28)),
         )
         .child(
             col()
@@ -759,21 +798,25 @@ fn render_spine_book(
                         .child(if bs.cover_spine_pattern {
                             el()
                         } else {
-                            el().w((w - 8.0).max(6.0)).h(1.5).radius(1.0).fill(foil.alpha(0.65))
+                            el().w((front_w - 8.0).max(6.0)).h(1.5).radius(1.0).fill(foil.alpha(0.65))
                         }),
                 )
                 .child(vertical_title)
                 .child(if bs.cover_spine_pattern {
                     el().h(4.0)
                 } else {
-                    el().w((w - 8.0).max(6.0)).h(1.5).radius(1.0).fill(foil.alpha(0.45))
+                    el().w((front_w - 8.0).max(6.0)).h(1.5).radius(1.0).fill(foil.alpha(0.45))
                 }),
         );
 
-    spine
+    el().key(format!("spine-book-{idx}"))
+        .size(total_w, h)
+        .rotate(angle_rad)
+        .shape(pull_shape)
+        .child(spine_face)
 }
 
-/// 平躺姿态（随书宽/书高等比缩放 + 悬停轻微抽出立体感）
+/// 平躺姿态（随书宽/书高等比缩放 + 60fps 平滑抽出立体感）
 #[allow(clippy::too_many_arguments)]
 fn render_flat_book(
     s: &AppState,
@@ -783,11 +826,13 @@ fn render_flat_book(
     item: &BookshelfItem,
     selected: bool,
     hovered: bool,
+    pull_t: f32,
     edit_mode: bool,
     base_w: f32,
     base_h: f32,
 ) -> El {
-    let pulled = hovered || selected;
+    let t = pull_t.clamp(0.0, 1.0);
+    let pulled = hovered || selected || t > 0.15;
     let flat_w = (base_h * 0.88).clamp(112.0, 220.0);
     let flat_h = base_w.clamp(24.0, 62.0);
     let font_scale = (flat_h / 40.0).clamp(0.65, 1.3);
@@ -859,19 +904,11 @@ fn render_flat_book(
         .key(format!("flat-book-{idx}"))
         .w(flat_w)
         .gap(0.0)
-        .offset(0.0, if pulled { -4.0 } else { 0.0 })
-        .scale(if pulled { 1.03 } else { 1.0 })
-        .motion(motion::DEFAULT)
-        .on_hover_change(move |s: &mut AppState, is_in: bool, _tx: &mut Tx| {
-            if is_in {
-                s.bookshelf_hovered = Some(idx);
-            } else if s.bookshelf_hovered == Some(idx) {
-                s.bookshelf_hovered = None;
-            }
-        })
+        .offset(0.0, -4.0 * t)
+        .scale(1.0 + 0.03 * t)
         .child(
             el().w(flat_w - 6.0)
-                .h(if pulled { 6.0 } else { 4.5 })
+                .h(4.5 + 2.0 * t)
                 .ml(3.0)
                 .radius(2.0)
                 .fill(paper_bg)
