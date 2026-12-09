@@ -60,7 +60,7 @@ fn resolve_spine_style(
         "auto" => {
             if has_custom_spine {
                 "custom_image"
-            } else if global_cover_spine && has_cover {
+            } else if has_cover && (global_cover_spine || !item.cover_local_path.trim().is_empty()) {
                 "cover"
             } else {
                 const CURATED: [&str; 5] = [
@@ -444,16 +444,16 @@ fn build_realistic_bookshelf(
     bs: &BookshelfSettings,
     items: &[(usize, &BookshelfItem)],
 ) -> El {
-    let base_w = bs.book_width.clamp(20.0, 76.0);
-    let base_h = bs.book_height.clamp(110.0, 250.0);
-    let shelf_h = (base_h + 24.0).max(136.0);
+    let base_spine_w = bs.spine_width.clamp(20.0, 76.0);
+    let base_cover_w = bs.cover_width.clamp(84.0, 200.0);
+    let base_h = bs.book_height.clamp(110.0, 260.0);
 
     let mut rows: Vec<Vec<(usize, &BookshelfItem)>> = Vec::new();
     let mut cur_row: Vec<(usize, &BookshelfItem)> = Vec::new();
     let mut cur_w = 0.0f32;
 
     for &(idx, item) in items {
-        let w = realistic_slot_width(item, base_w, base_h);
+        let w = realistic_slot_width(item, base_spine_w, base_cover_w, base_h);
         let gap = if cur_row.is_empty() { 0.0 } else { 2.0 };
         if !cur_row.is_empty() && cur_w + gap + w > SPINE_ROW_MAX_W {
             rows.push(std::mem::take(&mut cur_row));
@@ -469,6 +469,17 @@ fn build_realistic_bookshelf(
     let mut shelves = col().w_full().pt(12.0).px(8.0).gap(26.0);
 
     for (row_idx, row_items) in rows.into_iter().enumerate() {
+        // 按当前行所有书的实际最大高度计算架高，确保每本书底部牢牢落座在搁板底座上、增高时严格向上延伸！
+        let row_max_h = row_items
+            .iter()
+            .map(|(_, item)| match normalize_pose(&item.pose) {
+                "flat" => spine_thickness(item, base_spine_w) + 8.0,
+                "display" => item.custom_height.unwrap_or(base_h).clamp(110.0, 260.0),
+                _ => spine_height(item, base_h),
+            })
+            .fold(base_h, f32::max);
+        let row_shelf_h = (row_max_h + 18.0).max(136.0);
+
         // 紧贴肩并肩排列（1.5px 微缝，模拟真实实体书架紧密相靠）
         let mut book_row = row().w_full().px(18.0).gap(1.5);
         for (idx, item) in row_items {
@@ -477,7 +488,19 @@ fn build_realistic_bookshelf(
             let pull_t = s.bookshelf_pull_progress(idx);
             let edit_mode = s.bookshelf_edit_pose;
             book_row = book_row.child(realistic_shelf_item(
-                s, g, bs, idx, item, selected, hovered, pull_t, edit_mode, base_w, base_h, shelf_h,
+                s,
+                g,
+                bs,
+                idx,
+                item,
+                selected,
+                hovered,
+                pull_t,
+                edit_mode,
+                base_spine_w,
+                base_cover_w,
+                base_h,
+                row_shelf_h,
             ));
         }
 
@@ -494,12 +517,19 @@ fn build_realistic_bookshelf(
     shelves
 }
 
-fn realistic_slot_width(item: &BookshelfItem, base_w: f32, base_h: f32) -> f32 {
-    let w = spine_thickness(item, base_w);
+fn realistic_slot_width(
+    item: &BookshelfItem,
+    base_spine_w: f32,
+    base_cover_w: f32,
+    base_h: f32,
+) -> f32 {
+    let w = spine_thickness(item, base_spine_w);
+    let h = spine_height(item, base_h);
+    let cw = item.custom_cover_width.unwrap_or(base_cover_w).clamp(84.0, 200.0);
     match normalize_pose(&item.pose) {
-        "flat" => (base_h * 0.88).clamp(112.0, 220.0) + 4.0,
-        "lean_left" | "lean_right" => (w + base_h * 0.22).max(w + 26.0),
-        "display" => (base_h * 0.70).clamp(84.0, 176.0) + 10.0,
+        "flat" => (h * 0.88).clamp(112.0, 230.0) + 4.0,
+        "lean_left" | "lean_right" => (w + h * 0.22).max(w + 26.0),
+        "display" => cw + 10.0,
         _ => w,
     }
 }
@@ -518,14 +548,14 @@ fn spine_thickness(item: &BookshelfItem, base_w: f32) -> f32 {
 
 fn spine_height(item: &BookshelfItem, base_h: f32) -> f32 {
     if let Some(ch) = item.custom_height {
-        return ch.clamp(100.0, 260.0);
+        return ch.clamp(110.0, 260.0);
     }
     let mut h: usize = 53;
     for b in item.title.bytes() {
         h = h.wrapping_mul(33).wrapping_add(b as usize);
     }
     let jitter = (h % 5) as f32 * (base_h * 0.032);
-    (base_h - 10.0 + jitter).clamp(100.0, 260.0)
+    (base_h - 10.0 + jitter).clamp(110.0, 260.0)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -539,12 +569,13 @@ fn realistic_shelf_item(
     hovered: bool,
     pull_t: f32,
     edit_mode: bool,
-    base_w: f32,
+    base_spine_w: f32,
+    base_cover_w: f32,
     base_h: f32,
     shelf_h: f32,
 ) -> El {
     let pose = normalize_pose(&item.pose);
-    let base_slot_w = realistic_slot_width(item, base_w, base_h);
+    let base_slot_w = realistic_slot_width(item, base_spine_w, base_cover_w, base_h);
     // 悬停抽书时按 pull_t 平滑展开槽位（+10.5px），让右侧 3D 封面紧贴书体且绝不遮挡邻书
     let slot_w = match pose {
         "flat" | "display" => base_slot_w,
@@ -552,15 +583,23 @@ fn realistic_shelf_item(
     };
 
     let book_el = match pose {
-        "flat" => render_flat_book(s, g, bs, idx, item, selected, hovered, pull_t, edit_mode, base_w, base_h),
-        "lean_left" => render_spine_book(s, g, bs, idx, item, selected, hovered, pull_t, edit_mode, base_w, base_h, -0.19),
-        "lean_right" => render_spine_book(s, g, bs, idx, item, selected, hovered, pull_t, edit_mode, base_w, base_h, 0.19),
+        "flat" => render_flat_book(
+            s, g, bs, idx, item, selected, hovered, pull_t, edit_mode, base_spine_w, base_h,
+        ),
+        "lean_left" => render_spine_book(
+            s, g, bs, idx, item, selected, hovered, pull_t, edit_mode, base_spine_w, base_h, -0.19,
+        ),
+        "lean_right" => render_spine_book(
+            s, g, bs, idx, item, selected, hovered, pull_t, edit_mode, base_spine_w, base_h, 0.19,
+        ),
         "display" => {
-            let cw = (base_h * 0.70).clamp(84.0, 176.0);
-            let ch = base_h.clamp(110.0, 250.0);
+            let cw = item.custom_cover_width.unwrap_or(base_cover_w).clamp(84.0, 200.0);
+            let ch = item.custom_height.unwrap_or(base_h).clamp(110.0, 260.0);
             shelf_book_cover_inner(s, g, bs, idx, item, selected, edit_mode, true, cw, ch)
         }
-        _ => render_spine_book(s, g, bs, idx, item, selected, hovered, pull_t, edit_mode, base_w, base_h, 0.0),
+        _ => render_spine_book(
+            s, g, bs, idx, item, selected, hovered, pull_t, edit_mode, base_spine_w, base_h, 0.0,
+        ),
     };
 
     col()
@@ -598,10 +637,10 @@ fn render_spine_book(
     let pulled = hovered || selected || t > 0.15;
 
     // 连续 3D 抽书几何参数：
-    // t=0 时 side_dx=0, pull_dy=0 -> 顶部仅为 1px 细线，书底齐平搁板
-    // t=1 时 side_dx=12, pull_dy=12 -> 顶部平滑展开为斜向米白平行四边形，右侧紧密衔接立体侧封，绝不遮挡邻书
+    // t=0 时 side_dx=0, pull_dy=0 -> 顶部仅为 1px 细线，书底牢牢齐平搁板底座
+    // t=1 时 side_dx=12, pull_dy=9 -> 顶部平滑展开为斜向米白平行四边形，书底微探落于搁板前沿不穿底
     let side_dx = 12.0 * t;
-    let pull_dy = 12.0 * t;
+    let pull_dy = 9.0 * t;
     let front_w = (w - 1.5 * t).max(18.0);
     let total_w = front_w + side_dx;
 
@@ -622,7 +661,15 @@ fn render_spine_book(
         "cover" => raw_cover_img,
         _ => None,
     };
-    let max_chars = ((h - 32.0) / (title_fs * 1.24)).floor().clamp(3.0, 12.0) as usize;
+    let chrome_reserve = match resolved_style {
+        "bunko" => 70.0,
+        "oriental_gold" => 56.0,
+        "minimal_foil" | "avant_garde" => 48.0,
+        _ => 42.0,
+    };
+    let max_chars = ((h - chrome_reserve).max(20.0) / (title_fs * 1.24))
+        .floor()
+        .clamp(2.0, 11.0) as usize;
 
     let mut vertical_title = col().center_y().gap(1.0);
     if !bs.hide_title_meta {
@@ -651,11 +698,13 @@ fn render_spine_book(
                     .color(title_color),
             );
         }
-        // 按不同装帧款式处理书名容器（文库贴签米白纸签 / 图片书脊微弱暗衬）
+        // 按不同装帧款式处理书名容器（文库贴签严格限制在书脊宽度与高度内，绝不溢出至书架）
         if resolved_style == "bunko" {
+            let label_w = (front_w - 6.0).max(12.0);
             vertical_title = vertical_title
-                .px(4.0)
-                .py(7.0)
+                .w(label_w)
+                .px(2.0)
+                .py(5.0)
                 .radius(2.0)
                 .fill(rgb(236, 230, 214))
                 .border(0.8, Color::BLACK.alpha(0.18));
@@ -865,9 +914,15 @@ fn render_spine_book(
             }
         });
 
+    // 所有书脊内部元素统一置于硬裁切容器 spine_inner 中，确保文库贴签、花纹、文字严格作用于书脊内，绝不突出覆盖书架！
+    let mut spine_inner = el()
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .radius(1.0)
+        .clip_fade(0.0, 0.0, 0.0, 0.0);
+
     // 封面书脊 / 自定义图片：真实图片居中裁剪铺满书脊；其余款式渲染对应精致装帧装饰层
     if let Some(img) = active_spine_img {
-        spine_face = spine_face.child(
+        spine_inner = spine_inner.child(
             el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
                 .radius(1.0)
                 .pixels_fit(img.pixels(), SurfaceFit::Fill),
@@ -876,7 +931,7 @@ fn render_spine_book(
         match resolved_style {
             "colorblock" => {
                 // 拼色头天：顶部 23% 撞色头天区块 + 细分隔线
-                spine_face = spine_face.child(
+                spine_inner = spine_inner.child(
                     el().pin(Some(0.0), Some(0.0), Some(0.0), None)
                         .h((h * 0.23).clamp(24.0, 54.0))
                         .fill(foil.alpha(0.84))
@@ -886,7 +941,7 @@ fn render_spine_book(
             "oriental_gold" => {
                 // 东方金丝：内嵌双金丝装饰边线
                 let gold = rgb(228, 192, 110);
-                spine_face = spine_face.child(
+                spine_inner = spine_inner.child(
                     el().pin(Some(3.5), Some(6.0), Some(3.5), Some(6.0))
                         .radius(1.0)
                         .border(0.8, gold.alpha(0.55)),
@@ -894,7 +949,7 @@ fn render_spine_book(
             }
             "avant_garde" => {
                 // 先锋画册：左侧几何撞色色条 + 底部编辑色块
-                spine_face = spine_face
+                spine_inner = spine_inner
                     .child(
                         el().pin(Some(0.0), Some(0.0), None, Some(0.0))
                             .w((front_w * 0.22).clamp(5.0, 11.0))
@@ -927,8 +982,8 @@ fn render_spine_book(
     };
     let bot_deco = match resolved_style {
         "bunko" => el()
-            .w((front_w - 12.0).max(8.0))
-            .h(10.0)
+            .w((front_w - 10.0).max(8.0))
+            .h(8.0)
             .radius(2.0)
             .fill(rgb(236, 230, 214).alpha(0.82))
             .border(0.6, Color::BLACK.alpha(0.20)),
@@ -951,7 +1006,7 @@ fn render_spine_book(
             .fill(foil.alpha(0.45)),
     };
 
-    spine_face = spine_face
+    spine_inner = spine_inner
         // 仅左右交界处几像素的曲面折光与暗缝（书脊中间大面积保持平整）
         .child(left_edge_curve)
         .child(right_edge_curve)
@@ -966,7 +1021,7 @@ fn render_spine_book(
                 .w_full()
                 .h_full()
                 .pt(5.0)
-                .pb(7.0)
+                .pb(6.0)
                 .px(2.0)
                 .center_y()
                 .justify_between()
@@ -981,6 +1036,8 @@ fn render_spine_book(
                 .child(vertical_title)
                 .child(bot_deco),
         );
+
+    spine_face = spine_face.child(spine_inner);
 
     el().key(format!("spine-book-{idx}"))
         .size(total_w, h)
@@ -1129,18 +1186,29 @@ fn build_grid_bookshelf(
     bs: &BookshelfSettings,
     items: &[(usize, &BookshelfItem)],
 ) -> El {
+    let base_cover_w = bs.cover_width.clamp(84.0, 200.0);
+    let base_h = bs.book_height.clamp(110.0, 260.0);
+    let slot_w = (base_cover_w + 18.0).max(BOOK_SLOT_W);
     let mut shelves = col().w_full().pt(8.0).px(8.0).gap(24.0);
 
     for (row_idx, chunk) in items.chunks(GRID_COLS).enumerate() {
+        let row_max_h = chunk
+            .iter()
+            .map(|(_, item)| item.custom_height.unwrap_or(base_h).clamp(110.0, 260.0))
+            .fold(base_h, f32::max);
         let mut cover_row = row().w_full().px(14.0).gap(20.0);
         for &(idx, item) in chunk {
+            let cw = item.custom_cover_width.unwrap_or(base_cover_w).clamp(84.0, 200.0);
+            let ch = item.custom_height.unwrap_or(base_h).clamp(110.0, 260.0);
             cover_row = cover_row.child(
-                row()
+                col()
                     .key(format!("shelf-3d-book-{idx}"))
-                    .w(BOOK_SLOT_W)
-                    .center()
+                    .w(slot_w)
+                    .h(row_max_h)
+                    .center_y()
+                    .child(el().grow(1.0))
                     .child(shelf_book_cover_inner(
-                        s, g, bs, idx, item, false, false, false, BOOK_COVER_W, BOOK_COVER_H,
+                        s, g, bs, idx, item, false, false, false, cw, ch,
                     )),
             );
         }
@@ -1707,6 +1775,8 @@ fn build_bookshelf_settings_dialog(s: &AppState, k: &Kit, g: &GlassTheme, layer:
                                 .h(26.0)
                                 .px(10.0)
                                 .on_press(|s: &mut AppState| {
+                                    s.config.bookshelf_settings.spine_width = 36.0;
+                                    s.config.bookshelf_settings.cover_width = 124.0;
                                     s.config.bookshelf_settings.book_width = 36.0;
                                     s.config.bookshelf_settings.book_height = 172.0;
                                     s.worker.save_config_async(s.config.clone());
@@ -1720,19 +1790,47 @@ fn build_bookshelf_settings_dialog(s: &AppState, k: &Kit, g: &GlassTheme, layer:
                         .center_y()
                         .gap(12.0)
                         .child(
-                            text(format!("书宽 {:.0} px", bs.book_width))
+                            text(format!("书脊宽度 {:.0} px", bs.spine_width))
                                 .font(TextStyle::new(12.0, 500.0).features("'tnum' 1"))
                                 .color(g.text_secondary)
-                                .w(92.0),
+                                .w(104.0),
                         )
                         .child(
-                            Slider::new("bs-book-width", bs.book_width)
+                            Slider::new("bs-spine-width", bs.spine_width)
                                 .range(20.0..=76.0)
-                                .width(340.0)
-                                .label("书宽")
+                                .width(328.0)
+                                .label("书脊宽度")
                                 .hide_label()
                                 .on_change(|s: &mut AppState, v, done| {
-                                    s.config.bookshelf_settings.book_width = v.round().clamp(20.0, 76.0);
+                                    let val = v.round().clamp(20.0, 76.0);
+                                    s.config.bookshelf_settings.spine_width = val;
+                                    s.config.bookshelf_settings.book_width = val;
+                                    if done {
+                                        s.worker.save_config_async(s.config.clone());
+                                    }
+                                })
+                                .build(k),
+                        ),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .center_y()
+                        .gap(12.0)
+                        .child(
+                            text(format!("封面书宽 {:.0} px", bs.cover_width))
+                                .font(TextStyle::new(12.0, 500.0).features("'tnum' 1"))
+                                .color(g.text_secondary)
+                                .w(104.0),
+                        )
+                        .child(
+                            Slider::new("bs-cover-width", bs.cover_width)
+                                .range(84.0..=200.0)
+                                .width(328.0)
+                                .label("封面书宽")
+                                .hide_label()
+                                .on_change(|s: &mut AppState, v, done| {
+                                    s.config.bookshelf_settings.cover_width = v.round().clamp(84.0, 200.0);
                                     if done {
                                         s.worker.save_config_async(s.config.clone());
                                     }
@@ -1749,16 +1847,16 @@ fn build_bookshelf_settings_dialog(s: &AppState, k: &Kit, g: &GlassTheme, layer:
                             text(format!("书高 {:.0} px", bs.book_height))
                                 .font(TextStyle::new(12.0, 500.0).features("'tnum' 1"))
                                 .color(g.text_secondary)
-                                .w(92.0),
+                                .w(104.0),
                         )
                         .child(
                             Slider::new("bs-book-height", bs.book_height)
-                                .range(110.0..=250.0)
-                                .width(340.0)
+                                .range(110.0..=260.0)
+                                .width(328.0)
                                 .label("书高")
                                 .hide_label()
                                 .on_change(|s: &mut AppState, v, done| {
-                                    s.config.bookshelf_settings.book_height = v.round().clamp(110.0, 250.0);
+                                    s.config.bookshelf_settings.book_height = v.round().clamp(110.0, 260.0);
                                     if done {
                                         s.worker.save_config_async(s.config.clone());
                                     }
@@ -1864,9 +1962,11 @@ fn build_book_editor_dialog(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut V
     };
     let bs = &s.config.bookshelf_settings;
     let cur_style = normalize_spine_style(&item.spine_style);
-    let cur_w = item.custom_width.unwrap_or(bs.book_width);
+    let cur_spine_w = item.custom_width.unwrap_or(bs.spine_width);
+    let cur_cover_w = item.custom_cover_width.unwrap_or(bs.cover_width);
     let cur_h = item.custom_height.unwrap_or(bs.book_height);
-    let has_custom_size = item.custom_width.is_some() || item.custom_height.is_some();
+    let has_custom_size =
+        item.custom_width.is_some() || item.custom_cover_width.is_some() || item.custom_height.is_some();
     let cover_local = item.cover_local_path.clone();
     let spine_local = item.spine_local_path.clone();
     let (plat_label, plat_color) = platform_meta(g, &item.platform);
@@ -2108,7 +2208,7 @@ fn build_book_editor_dialog(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut V
                                         .h(24.0)
                                         .px(9.0)
                                         .on_press(move |s: &mut AppState| {
-                                            s.set_book_custom_size(idx, None, None, true);
+                                            s.set_book_custom_size(idx, None, None, None, true);
                                         })
                                         .child(
                                             text("跟随全局")
@@ -2123,24 +2223,62 @@ fn build_book_editor_dialog(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut V
                                 .center_y()
                                 .gap(10.0)
                                 .child(
-                                    text(format!("书宽 {:.0} px", cur_w))
+                                    text(format!("书脊宽 {:.0} px", cur_spine_w))
                                         .font(TextStyle::new(11.5, 500.0).features("'tnum' 1"))
                                         .color(g.text_secondary)
-                                        .w(84.0),
+                                        .w(92.0),
                                 )
                                 .child(
-                                    Slider::new("book-edit-width", cur_w)
+                                    Slider::new("book-edit-spine-width", cur_spine_w)
                                         .range(20.0..=76.0)
-                                        .width(360.0)
-                                        .label("单本书宽")
+                                        .width(350.0)
+                                        .label("单本书脊宽度")
                                         .hide_label()
                                         .on_change(move |s: &mut AppState, v, done| {
+                                            let cw_now = s
+                                                .config
+                                                .bookshelf
+                                                .get(idx)
+                                                .and_then(|b| b.custom_cover_width);
                                             let h_now = s
                                                 .config
                                                 .bookshelf
                                                 .get(idx)
                                                 .and_then(|b| b.custom_height);
-                                            s.set_book_custom_size(idx, Some(v), h_now, done);
+                                            s.set_book_custom_size(idx, Some(v), cw_now, h_now, done);
+                                        })
+                                        .build(k),
+                                ),
+                        )
+                        .child(
+                            row()
+                                .w_full()
+                                .center_y()
+                                .gap(10.0)
+                                .child(
+                                    text(format!("封面宽 {:.0} px", cur_cover_w))
+                                        .font(TextStyle::new(11.5, 500.0).features("'tnum' 1"))
+                                        .color(g.text_secondary)
+                                        .w(92.0),
+                                )
+                                .child(
+                                    Slider::new("book-edit-cover-width", cur_cover_w)
+                                        .range(84.0..=200.0)
+                                        .width(350.0)
+                                        .label("单本封面书宽")
+                                        .hide_label()
+                                        .on_change(move |s: &mut AppState, v, done| {
+                                            let sw_now = s
+                                                .config
+                                                .bookshelf
+                                                .get(idx)
+                                                .and_then(|b| b.custom_width);
+                                            let h_now = s
+                                                .config
+                                                .bookshelf
+                                                .get(idx)
+                                                .and_then(|b| b.custom_height);
+                                            s.set_book_custom_size(idx, sw_now, Some(v), h_now, done);
                                         })
                                         .build(k),
                                 ),
@@ -2154,21 +2292,26 @@ fn build_book_editor_dialog(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut V
                                     text(format!("书高 {:.0} px", cur_h))
                                         .font(TextStyle::new(11.5, 500.0).features("'tnum' 1"))
                                         .color(g.text_secondary)
-                                        .w(84.0),
+                                        .w(92.0),
                                 )
                                 .child(
                                     Slider::new("book-edit-height", cur_h)
-                                        .range(110.0..=250.0)
-                                        .width(360.0)
+                                        .range(110.0..=260.0)
+                                        .width(350.0)
                                         .label("单本书高")
                                         .hide_label()
                                         .on_change(move |s: &mut AppState, v, done| {
-                                            let w_now = s
+                                            let sw_now = s
                                                 .config
                                                 .bookshelf
                                                 .get(idx)
                                                 .and_then(|b| b.custom_width);
-                                            s.set_book_custom_size(idx, w_now, Some(v), done);
+                                            let cw_now = s
+                                                .config
+                                                .bookshelf
+                                                .get(idx)
+                                                .and_then(|b| b.custom_cover_width);
+                                            s.set_book_custom_size(idx, sw_now, cw_now, Some(v), done);
                                         })
                                         .build(k),
                                 ),
@@ -2271,7 +2414,7 @@ fn build_book_editor_dialog(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut V
 
     let body = col()
         .w_full()
-        .h(620.0)
+        .h(650.0)
         .px(20.0)
         .pb(14.0)
         .gap(10.0)

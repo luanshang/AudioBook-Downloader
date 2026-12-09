@@ -71,7 +71,8 @@ fn main() {
                         spine_local_path: String::new(),
                         spine_style: (*style).to_string(),
                         custom_width: None,
-                        custom_height: None,
+                        custom_cover_width: None,
+                        custom_height: if i == 2 { Some(238.0) } else { None },
                     });
                 }
             }
@@ -97,6 +98,7 @@ fn main() {
                     spine_local_path: String::new(),
                     spine_style: "oriental_gold".to_string(),
                     custom_width: Some(42.0),
+                    custom_cover_width: Some(132.0),
                     custom_height: Some(186.0),
                 });
             }
@@ -223,6 +225,7 @@ mod tests {
             spine_local_path: String::new(),
             spine_style: "auto".into(),
             custom_width: None,
+            custom_cover_width: None,
             custom_height: None,
         });
         let mut rt = Runtime::new(state, shell::view, (1420.0, 860.0), Env::new(true, 1.0));
@@ -249,5 +252,36 @@ mod tests {
             rt.state.poll(step as f64 * 0.016, &mut tx);
         }
         assert_eq!(rt.state.bookshelf_pull_progress(0), 0.0);
+    }
+
+    #[test]
+    fn mouse_side_buttons_navigate_back_and_forward_and_rebind() {
+        use crate::ui::state::ShortcutAction;
+        use rune::PointerButton;
+
+        let mut state = AppState::new();
+        state.show_disclaimer_modal = false;
+        let mut tx = Tx::default();
+
+        assert_eq!(state.page, NavPage::Overview);
+        state.navigate_to(NavPage::Bookshelf);
+        state.navigate_to(NavPage::Lrts);
+        assert_eq!(state.page, NavPage::Lrts);
+
+        // 鼠标后退侧键 -> 回到书架
+        state.handle_global_mouse_button(PointerButton::Back, &mut tx);
+        assert_eq!(state.page, NavPage::Bookshelf);
+        // 再次后退 -> 回到概览
+        state.handle_global_mouse_button(PointerButton::Back, &mut tx);
+        assert_eq!(state.page, NavPage::Overview);
+        // 鼠标前进侧键 -> 前进到书架
+        state.handle_global_mouse_button(PointerButton::Forward, &mut tx);
+        assert_eq!(state.page, NavPage::Bookshelf);
+
+        // 录制自定义快捷键（将“切换外观”绑定到鼠标中键）
+        state.recording_shortcut = Some(ShortcutAction::ToggleTheme);
+        state.handle_global_mouse_button(PointerButton::Middle, &mut tx);
+        assert_eq!(state.recording_shortcut, None);
+        assert_eq!(state.shortcut_code(ShortcutAction::ToggleTheme), "MouseMiddle");
     }
 }

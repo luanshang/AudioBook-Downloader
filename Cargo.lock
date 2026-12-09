@@ -420,6 +420,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "dirs",
+ "image",
  "regex",
  "reqwest",
  "rune",

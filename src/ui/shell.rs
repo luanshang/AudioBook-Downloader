@@ -13,7 +13,8 @@ use crate::ui::{
 };
 use rune::tok::motion;
 use rune::{
-    Color, ColorScheme, Cursor, Cx, El, Image, TextStyle, Transition, Tx, col, el, row, text,
+    Color, ColorScheme, Cursor, Cx, El, Image, KeyEvent, PointerButton, TextStyle, Transition, Tx,
+    col, el, row, text,
 };
 use rune_kit::{Button, ButtonVariant, Dialog, Kit};
 
@@ -369,6 +370,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             .on_close(|s: &mut AppState| {
                 s.settings_open = false;
                 s.open_select = None;
+                s.recording_shortcut = None;
             })
             .child(settings_body)
             .build(&k, &mut layer);
@@ -510,6 +512,12 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         .child(foreground);
 
     rune_kit::root(root_canvas, layer)
+        .on_any_press(|s: &mut AppState, btn: PointerButton, _p, tx: &mut Tx| {
+            s.handle_global_mouse_button(btn, tx);
+        })
+        .on_key_preview(|s: &mut AppState, ev: &KeyEvent, tx: &mut Tx| {
+            s.handle_global_key(ev, tx)
+        })
 }
 
 fn side_section(g: &GlassTheme, label: &str) -> El {
@@ -557,11 +565,7 @@ fn side_nav_item(
         .cursor(Cursor::Pointer)
         .motion(motion::SNAPPY)
         .on_press(move |s: &mut AppState| {
-            s.page = page;
-            s.open_select = None;
-            if page == NavPage::Bookshelf {
-                s.ensure_bookshelf_covers();
-            }
+            s.navigate_to(page);
         });
 
     if let Some(img) = icon {

@@ -36,10 +36,13 @@ pub struct BookshelfItem {
     /// "cover"(封面书脊) | "custom_image"(自定义图片)
     #[serde(default)]
     pub spine_style: String,
-    /// 单本书脊自定义宽度（px，None 表示跟随全局拟真书宽）
+    /// 单本书脊自定义宽度（px，None 表示跟随全局书脊宽度）
     #[serde(default)]
     pub custom_width: Option<f32>,
-    /// 单本书脊自定义高度（px，None 表示跟随全局拟真书高）
+    /// 单本封面自定义宽度（px，用于展陈/平铺封面模式，None 表示跟随全局封面书宽）
+    #[serde(default)]
+    pub custom_cover_width: Option<f32>,
+    /// 单本书自定义高度（px，None 表示跟随全局书高）
     #[serde(default)]
     pub custom_height: Option<f32>,
 }
@@ -55,9 +58,13 @@ pub struct BookshelfSettings {
     pub view_mode: String,
     /// 网格与拟真视图隐藏书名/作者与遮罩蒙版（纯净书脊）
     pub hide_title_meta: bool,
-    /// 拟真书宽（px，20..=76，默认 46）
+    /// 拟真书脊宽度（px，20..=76，默认 36）
+    pub spine_width: f32,
+    /// 平铺/展陈封面书宽（px，84..=200，默认 124）
+    pub cover_width: f32,
+    /// 兼容旧配置的书宽字段
     pub book_width: f32,
-    /// 拟真书高（px，110..=250，默认 190）
+    /// 拟真书高（px，110..=260，默认 172）
     pub book_height: f32,
     /// 封面书脊：开启后书脊显示封面截取纹理，关闭使用精选装帧自然混搭
     pub cover_spine_pattern: bool,
@@ -76,12 +83,50 @@ impl Default for BookshelfSettings {
             show_side_switcher: true,
             view_mode: "realistic".to_string(),
             hide_title_meta: false,
+            spine_width: 36.0,
+            cover_width: 124.0,
             book_width: 36.0,
             book_height: 172.0,
             cover_spine_pattern: true,
             hide_rotate_button: false,
             cover_style: "solid".to_string(),
             shelf_style: "3d".to_string(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ShortcutSettings {
+    /// 页面后退（默认鼠标后退侧键 MouseBack）
+    pub nav_back: String,
+    /// 页面前进（默认鼠标前进侧键 MouseForward）
+    pub nav_forward: String,
+    /// 播放 / 暂停
+    pub play_pause: String,
+    /// 上一集
+    pub prev_track: String,
+    /// 下一集
+    pub next_track: String,
+    /// 打开 / 关闭设置
+    pub open_settings: String,
+    /// 切换到我的书架
+    pub go_bookshelf: String,
+    /// 切换深浅外观
+    pub toggle_theme: String,
+}
+
+impl Default for ShortcutSettings {
+    fn default() -> Self {
+        Self {
+            nav_back: "MouseBack".to_string(),
+            nav_forward: "MouseForward".to_string(),
+            play_pause: "Ctrl+Space".to_string(),
+            prev_track: "Ctrl+Left".to_string(),
+            next_track: "Ctrl+Right".to_string(),
+            open_settings: "Ctrl+,".to_string(),
+            go_bookshelf: "Ctrl+2".to_string(),
+            toggle_theme: "Ctrl+Shift+T".to_string(),
         }
     }
 }
@@ -131,6 +176,8 @@ pub struct AppConfig {
     pub wallpaper_dim: f32,
     /// 强调色预设：0=棱镜紫蓝 1=极光青 2=翡翠绿 3=琥珀金 4=玫瑰红 5=石墨灰（默认）
     pub accent_index: usize,
+    /// 自定义快捷键与鼠标侧键配置
+    pub shortcuts: ShortcutSettings,
 }
 
 impl Default for AppConfig {
@@ -159,6 +206,7 @@ impl Default for AppConfig {
             glass_opacity: 0.12,
             wallpaper_dim: 0.18,
             accent_index: 5,
+            shortcuts: ShortcutSettings::default(),
         }
     }
 }
@@ -231,6 +279,14 @@ pub fn cover_cache_path(platform: &str, album_id: &str) -> PathBuf {
 
 pub fn spine_cache_path(platform: &str, album_id: &str) -> PathBuf {
     covers_dir().join(format!("{}_spine.img", cover_cache_key(platform, album_id)))
+}
+
+pub fn local_cover_cache_path(platform: &str, album_id: &str) -> PathBuf {
+    covers_dir().join(format!("{}_local_cover.jpg", cover_cache_key(platform, album_id)))
+}
+
+pub fn local_spine_cache_path(platform: &str, album_id: &str) -> PathBuf {
+    covers_dir().join(format!("{}_local_spine.jpg", cover_cache_key(platform, album_id)))
 }
 
 pub fn read_lrts_auth_file() -> Option<Map<String, Value>> {

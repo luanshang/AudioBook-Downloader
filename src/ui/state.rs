@@ -5,13 +5,16 @@ use crate::core::logger;
 use crate::core::lrts_api::{LrtsSearchItem, LrtsSectionReq, LrtsTrack};
 use crate::core::qidian_api::{QidianBook, QidianChapter};
 use crate::core::settings::{
-    self, AppConfig, BookshelfItem, cover_cache_key, cover_cache_path, ensure_dir,
-    normalize_cookie, resolve_download_dir, spine_cache_path, write_lrts_auth_file,
+    self, AppConfig, BookshelfItem, ShortcutSettings, cover_cache_key, cover_cache_path,
+    ensure_dir, local_cover_cache_path, local_spine_cache_path, normalize_cookie,
+    resolve_download_dir, spine_cache_path, write_lrts_auth_file,
 };
 use crate::core::ximalaya_api::XimalayaTrack;
 use crate::player::AudioPlayer;
 use crate::worker::{LrtsLoadMode, Platform, Worker, WorkerEvent};
-use rune::{ColorScheme, Image, ImageCache, Player, TextEdit, Tx, Waker};
+use rune::{
+    ColorScheme, Image, ImageCache, Key, KeyEvent, Player, PointerButton, TextEdit, Tx, Waker,
+};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
@@ -37,8 +40,128 @@ pub enum OverviewTab {
 pub enum SettingsCategory {
     General,
     Wallpaper,
+    Shortcuts,
     Disclaimer,
     About,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShortcutAction {
+    NavBack,
+    NavForward,
+    PlayPause,
+    PrevTrack,
+    NextTrack,
+    OpenSettings,
+    GoBookshelf,
+    ToggleTheme,
+}
+
+impl ShortcutAction {
+    pub const ALL: [ShortcutAction; 8] = [
+        ShortcutAction::NavBack,
+        ShortcutAction::NavForward,
+        ShortcutAction::PlayPause,
+        ShortcutAction::PrevTrack,
+        ShortcutAction::NextTrack,
+        ShortcutAction::OpenSettings,
+        ShortcutAction::GoBookshelf,
+        ShortcutAction::ToggleTheme,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::NavBack => "后退",
+            Self::NavForward => "前进",
+            Self::PlayPause => "播放 / 暂停",
+            Self::PrevTrack => "上一集",
+            Self::NextTrack => "下一集",
+            Self::OpenSettings => "打开 / 关闭设置",
+            Self::GoBookshelf => "前往我的书架",
+            Self::ToggleTheme => "切换深浅外观",
+        }
+    }
+
+    pub fn desc(self) -> &'static str {
+        match self {
+            Self::NavBack => "关闭当前弹窗或返回上一个浏览页面（默认鼠标后退侧键）",
+            Self::NavForward => "前进到刚才返回的页面（默认鼠标前进侧键）",
+            Self::PlayPause => "快速切换当前有声书播放或暂停状态",
+            Self::PrevTrack => "切到当前专辑的上一集",
+            Self::NextTrack => "切到当前专辑的下一集",
+            Self::OpenSettings => "打开或关闭系统设置弹窗",
+            Self::GoBookshelf => "快速跳转到「我的书架」页面",
+            Self::ToggleTheme => "在黑曜石深色与瓷白浅色之间切换",
+        }
+    }
+}
+
+pub fn format_shortcut_label(code: &str) -> String {
+    let trimmed = code.trim();
+    if trimmed.is_empty() {
+        return "未设置".to_string();
+    }
+    match trimmed {
+        "MouseBack" => "鼠标后退键 (侧键1)".to_string(),
+        "MouseForward" => "鼠标前进键 (侧键2)".to_string(),
+        "MouseMiddle" => "鼠标中键".to_string(),
+        other => other
+            .replace("Left", "←")
+            .replace("Right", "→")
+            .replace("Up", "↑")
+            .replace("Down", "↓")
+            .replace("Space", "空格")
+            .replace('+', " + "),
+    }
+}
+
+fn key_event_to_shortcut_code(ev: &KeyEvent) -> Option<String> {
+    let base = match &ev.key {
+        Key::BrowserBack => return Some("MouseBack".to_string()),
+        Key::BrowserForward => return Some("MouseForward".to_string()),
+        Key::Left => "Left".to_string(),
+        Key::Right => "Right".to_string(),
+        Key::Up => "Up".to_string(),
+        Key::Down => "Down".to_string(),
+        Key::Home => "Home".to_string(),
+        Key::End => "End".to_string(),
+        Key::PageUp => "PageUp".to_string(),
+        Key::PageDown => "PageDown".to_string(),
+        Key::Enter => "Enter".to_string(),
+        Key::Tab => "Tab".to_string(),
+        Key::Backspace => "Backspace".to_string(),
+        Key::Delete => "Delete".to_string(),
+        Key::Command(c) => {
+            if *c == ' ' {
+                "Space".to_string()
+            } else {
+                c.to_ascii_uppercase().to_string()
+            }
+        }
+        Key::Text(s) => {
+            if s == " " {
+                "Space".to_string()
+            } else if s.chars().count() == 1 {
+                s.to_ascii_uppercase()
+            } else {
+                return None;
+            }
+        }
+        _ => return None,
+    };
+
+    let mut parts: Vec<String> = Vec::new();
+    if ev.mods.ctrl || ev.mods.cmd {
+        parts.push("Ctrl".to_string());
+    }
+    if ev.mods.alt {
+        parts.push("Alt".to_string());
+    }
+    if ev.mods.shift {
+        parts.push("Shift".to_string());
+    }
+    parts.push(base);
+    Some(parts.join("+"))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -111,6 +234,9 @@ pub struct AppState {
 
     // 导航与主题
     pub page: NavPage,
+    pub nav_back: Vec<NavPage>,
+    pub nav_forward: Vec<NavPage>,
+    pub recording_shortcut: Option<ShortcutAction>,
     pub overview_tab: OverviewTab,
     pub bookshelf_filter: String,
     pub bookshelf_edit_pose: bool,
@@ -263,6 +389,9 @@ impl AppState {
             icons: None,
 
             page: NavPage::Overview,
+            nav_back: Vec::new(),
+            nav_forward: Vec::new(),
+            recording_shortcut: None,
             overview_tab: OverviewTab::Recent,
             bookshelf_filter: String::new(),
             bookshelf_edit_pose: false,
@@ -404,13 +533,26 @@ impl AppState {
             .collect();
         for (platform, album_id, cover_url, cover_local, spine_url, spine_local) in items {
             let key = cover_cache_key(&platform, &album_id);
-            // 1. 封面图：优先本地相册 -> 缓存文件 -> 网络链接 / 自动回填
+            // 1. 封面图：优先本地相册（自动缩放防 8192px 超限）-> 缓存文件 -> 网络链接 / 自动回填
             if !self.book_covers.contains_key(&key) {
                 let mut loaded = false;
                 if !cover_local.trim().is_empty() && std::path::Path::new(cover_local.trim()).is_file() {
-                    if let Some(icons) = &self.icons {
-                        self.book_covers
-                            .insert(key.clone(), icons.cache.file(cover_local.trim(), 360.0, 1.0));
+                    let cached_local = local_cover_cache_path(&platform, &album_id);
+                    if cached_local.is_file()
+                        && std::fs::metadata(&cached_local).map(|m| m.len() > 128).unwrap_or(false)
+                    {
+                        if let (Some(icons), Ok(bytes)) = (&self.icons, std::fs::read(&cached_local)) {
+                            self.book_covers.insert(key.clone(), icons.cache.load(bytes));
+                            loaded = true;
+                        }
+                    } else if self.book_cover_inflight.insert(key.clone()) {
+                        self.worker.prepare_local_book_image(
+                            platform.clone(),
+                            album_id.clone(),
+                            cover_local.trim().to_string(),
+                            false,
+                            false,
+                        );
                         loaded = true;
                     }
                 }
@@ -419,10 +561,8 @@ impl AppState {
                     if local_path.is_file()
                         && std::fs::metadata(&local_path).map(|m| m.len() > 128).unwrap_or(false)
                     {
-                        if let Some(icons) = &self.icons {
-                            let path_str = local_path.to_string_lossy().to_string();
-                            self.book_covers
-                                .insert(key.clone(), icons.cache.file(&path_str, 360.0, 1.0));
+                        if let (Some(icons), Ok(bytes)) = (&self.icons, std::fs::read(&local_path)) {
+                            self.book_covers.insert(key.clone(), icons.cache.load(bytes));
                             loaded = true;
                         }
                     }
@@ -438,13 +578,26 @@ impl AppState {
                 }
             }
 
-            // 2. 自定义书脊图：优先书脊本地相册 -> 缓存文件 -> 书脊网络链接
+            // 2. 自定义书脊图：优先书脊本地相册（自动缩放防 8192px 超限）-> 缓存文件 -> 书脊网络链接
             if !self.book_spine_images.contains_key(&key) {
                 let mut loaded = false;
                 if !spine_local.trim().is_empty() && std::path::Path::new(spine_local.trim()).is_file() {
-                    if let Some(icons) = &self.icons {
-                        self.book_spine_images
-                            .insert(key.clone(), icons.cache.file(spine_local.trim(), 360.0, 1.0));
+                    let cached_local = local_spine_cache_path(&platform, &album_id);
+                    if cached_local.is_file()
+                        && std::fs::metadata(&cached_local).map(|m| m.len() > 128).unwrap_or(false)
+                    {
+                        if let (Some(icons), Ok(bytes)) = (&self.icons, std::fs::read(&cached_local)) {
+                            self.book_spine_images.insert(key.clone(), icons.cache.load(bytes));
+                            loaded = true;
+                        }
+                    } else if self.book_spine_inflight.insert(key.clone()) {
+                        self.worker.prepare_local_book_image(
+                            platform.clone(),
+                            album_id.clone(),
+                            spine_local.trim().to_string(),
+                            true,
+                            false,
+                        );
                         loaded = true;
                     }
                 }
@@ -453,10 +606,8 @@ impl AppState {
                     if local_path.is_file()
                         && std::fs::metadata(&local_path).map(|m| m.len() > 128).unwrap_or(false)
                     {
-                        if let Some(icons) = &self.icons {
-                            let path_str = local_path.to_string_lossy().to_string();
-                            self.book_spine_images
-                                .insert(key.clone(), icons.cache.file(&path_str, 360.0, 1.0));
+                        if let (Some(icons), Ok(bytes)) = (&self.icons, std::fs::read(&local_path)) {
+                            self.book_spine_images.insert(key.clone(), icons.cache.load(bytes));
                             loaded = true;
                         }
                     }
@@ -545,17 +696,22 @@ impl AppState {
         let Some(item) = self.config.bookshelf.get_mut(idx) else {
             return;
         };
-        let key = cover_cache_key(&item.platform, &item.album_id);
+        let platform = item.platform.clone();
+        let album_id = item.album_id.clone();
+        let key = cover_cache_key(&platform, &album_id);
         item.cover_local_path = path.clone();
-        if let Some(icons) = &self.icons {
-            if !path.is_empty() {
-                self.book_covers.insert(key, icons.cache.file(&path, 360.0, 1.0));
-            } else {
-                self.book_covers.remove(&key);
-            }
+        if !path.is_empty() && (item.spine_style.is_empty() || item.spine_style == "auto") {
+            item.spine_style = "cover".to_string();
         }
+        self.book_covers.remove(&key);
+        self.book_cover_inflight.remove(&key);
         self.worker.save_config_async(self.config.clone());
-        if path.is_empty() {
+        if !path.is_empty() {
+            self.book_cover_inflight.insert(key);
+            self.worker
+                .prepare_local_book_image(platform, album_id, path, false, true);
+        } else {
+            let _ = std::fs::remove_file(local_cover_cache_path(&platform, &album_id));
             self.ensure_bookshelf_covers();
         }
     }
@@ -564,21 +720,22 @@ impl AppState {
         let Some(item) = self.config.bookshelf.get_mut(idx) else {
             return;
         };
-        let key = cover_cache_key(&item.platform, &item.album_id);
+        let platform = item.platform.clone();
+        let album_id = item.album_id.clone();
+        let key = cover_cache_key(&platform, &album_id);
         item.spine_local_path = path.clone();
         if !path.is_empty() {
             item.spine_style = "custom_image".to_string();
         }
-        if let Some(icons) = &self.icons {
-            if !path.is_empty() {
-                self.book_spine_images
-                    .insert(key, icons.cache.file(&path, 360.0, 1.0));
-            } else {
-                self.book_spine_images.remove(&key);
-            }
-        }
+        self.book_spine_images.remove(&key);
+        self.book_spine_inflight.remove(&key);
         self.worker.save_config_async(self.config.clone());
-        if path.is_empty() {
+        if !path.is_empty() {
+            self.book_spine_inflight.insert(key);
+            self.worker
+                .prepare_local_book_image(platform, album_id, path, true, true);
+        } else {
+            let _ = std::fs::remove_file(local_spine_cache_path(&platform, &album_id));
             self.ensure_bookshelf_covers();
         }
     }
@@ -590,10 +747,18 @@ impl AppState {
         }
     }
 
-    pub fn set_book_custom_size(&mut self, idx: usize, width: Option<f32>, height: Option<f32>, save: bool) {
+    pub fn set_book_custom_size(
+        &mut self,
+        idx: usize,
+        spine_width: Option<f32>,
+        cover_width: Option<f32>,
+        height: Option<f32>,
+        save: bool,
+    ) {
         if let Some(item) = self.config.bookshelf.get_mut(idx) {
-            item.custom_width = width.map(|v| v.round().clamp(20.0, 76.0));
-            item.custom_height = height.map(|v| v.round().clamp(110.0, 250.0));
+            item.custom_width = spine_width.map(|v| v.round().clamp(20.0, 76.0));
+            item.custom_cover_width = cover_width.map(|v| v.round().clamp(84.0, 200.0));
+            item.custom_height = height.map(|v| v.round().clamp(110.0, 260.0));
             if save {
                 self.worker.save_config_async(self.config.clone());
             }
@@ -803,6 +968,221 @@ impl AppState {
     // ------------------------------------------------------------------ //
     // 书架操作
     // ------------------------------------------------------------------ //
+    pub fn navigate_to(&mut self, page: NavPage) {
+        self.open_select = None;
+        if page != self.page {
+            self.nav_back.push(self.page);
+            if self.nav_back.len() > 50 {
+                self.nav_back.remove(0);
+            }
+            self.nav_forward.clear();
+            self.page = page;
+        }
+        if page == NavPage::Bookshelf {
+            self.ensure_bookshelf_covers();
+        }
+    }
+
+    pub fn navigate_back(&mut self) {
+        self.open_select = None;
+        if self.book_edit_index.is_some() {
+            self.book_edit_index = None;
+            return;
+        }
+        if self.bookshelf_settings_open {
+            self.bookshelf_settings_open = false;
+            return;
+        }
+        if self.settings_open {
+            self.settings_open = false;
+            self.recording_shortcut = None;
+            return;
+        }
+        if self.lrts_login_open {
+            self.lrts_login_open = false;
+            return;
+        }
+        if self.xm_login_open {
+            self.xm_login_open = false;
+            return;
+        }
+        if self.qd_login_open {
+            self.qd_login_open = false;
+            return;
+        }
+        if self.lrts_download_all_open {
+            self.lrts_download_all_open = false;
+            return;
+        }
+        if let Some(prev) = self.nav_back.pop() {
+            self.nav_forward.push(self.page);
+            self.page = prev;
+            if prev == NavPage::Bookshelf {
+                self.ensure_bookshelf_covers();
+            }
+        }
+    }
+
+    pub fn navigate_forward(&mut self) {
+        self.open_select = None;
+        if let Some(next) = self.nav_forward.pop() {
+            self.nav_back.push(self.page);
+            self.page = next;
+            if next == NavPage::Bookshelf {
+                self.ensure_bookshelf_covers();
+            }
+        }
+    }
+
+    pub fn shortcut_code(&self, action: ShortcutAction) -> &str {
+        let sc = &self.config.shortcuts;
+        match action {
+            ShortcutAction::NavBack => &sc.nav_back,
+            ShortcutAction::NavForward => &sc.nav_forward,
+            ShortcutAction::PlayPause => &sc.play_pause,
+            ShortcutAction::PrevTrack => &sc.prev_track,
+            ShortcutAction::NextTrack => &sc.next_track,
+            ShortcutAction::OpenSettings => &sc.open_settings,
+            ShortcutAction::GoBookshelf => &sc.go_bookshelf,
+            ShortcutAction::ToggleTheme => &sc.toggle_theme,
+        }
+    }
+
+    pub fn set_shortcut(&mut self, action: ShortcutAction, code: String) {
+        let sc = &mut self.config.shortcuts;
+        match action {
+            ShortcutAction::NavBack => sc.nav_back = code.clone(),
+            ShortcutAction::NavForward => sc.nav_forward = code.clone(),
+            ShortcutAction::PlayPause => sc.play_pause = code.clone(),
+            ShortcutAction::PrevTrack => sc.prev_track = code.clone(),
+            ShortcutAction::NextTrack => sc.next_track = code.clone(),
+            ShortcutAction::OpenSettings => sc.open_settings = code.clone(),
+            ShortcutAction::GoBookshelf => sc.go_bookshelf = code.clone(),
+            ShortcutAction::ToggleTheme => sc.toggle_theme = code.clone(),
+        }
+        self.recording_shortcut = None;
+        self.worker.save_config_async(self.config.clone());
+        self.push_toast_now(format!(
+            "已绑定「{}」：{}",
+            action.label(),
+            format_shortcut_label(&code)
+        ));
+    }
+
+    pub fn reset_shortcuts(&mut self) {
+        self.config.shortcuts = ShortcutSettings::default();
+        self.recording_shortcut = None;
+        self.worker.save_config_async(self.config.clone());
+        self.push_toast_now("已恢复全部默认快捷键");
+    }
+
+    pub fn trigger_shortcut_action(&mut self, action: ShortcutAction, tx: &mut Tx) {
+        match action {
+            ShortcutAction::NavBack => self.navigate_back(),
+            ShortcutAction::NavForward => self.navigate_forward(),
+            ShortcutAction::PlayPause => self.player.toggle(),
+            ShortcutAction::PrevTrack => self.step_active_track(-1),
+            ShortcutAction::NextTrack => self.step_active_track(1),
+            ShortcutAction::OpenSettings => {
+                self.settings_open = !self.settings_open;
+                self.open_select = None;
+                self.recording_shortcut = None;
+            }
+            ShortcutAction::GoBookshelf => {
+                self.settings_open = false;
+                self.navigate_to(NavPage::Bookshelf);
+            }
+            ShortcutAction::ToggleTheme => {
+                let next = if self.appearance == ColorScheme::Dark {
+                    ColorScheme::Light
+                } else {
+                    ColorScheme::Dark
+                };
+                self.set_appearance(next, tx);
+            }
+        }
+    }
+
+    fn step_active_track(&mut self, delta: isize) {
+        match self.player.platform {
+            Some(Platform::Lrts) => {
+                if let Some(cur) = self.player.track_index {
+                    let next = cur as isize + delta;
+                    if next >= 0 && (next as usize) < self.lrts_tracks.len() {
+                        let idx = next as usize;
+                        self.lrts_page = (idx / self.lrts_page_size) + 1;
+                        self.lrts_play_track(idx);
+                    }
+                }
+            }
+            Some(Platform::Ximalaya) => {
+                if let Some(cur) = self.player.track_index {
+                    let next = cur as isize + delta;
+                    if next >= 0 && (next as usize) < self.xm_tracks.len() {
+                        self.xm_play_track(next as usize);
+                    }
+                }
+            }
+            Some(Platform::Qidian) => {
+                if let Some(cur) = self.player.track_index {
+                    let next = cur as isize + delta;
+                    if next >= 0 && (next as usize) < self.qd_chapters.len() {
+                        self.qd_play_chapter(next as usize);
+                    }
+                }
+            }
+            None => {}
+        }
+    }
+
+    pub fn handle_global_mouse_button(&mut self, btn: PointerButton, tx: &mut Tx) {
+        let code = match btn {
+            PointerButton::Back => "MouseBack",
+            PointerButton::Forward => "MouseForward",
+            PointerButton::Middle => "MouseMiddle",
+            _ => return,
+        };
+        if let Some(target) = self.recording_shortcut {
+            self.set_shortcut(target, code.to_string());
+            return;
+        }
+        for action in ShortcutAction::ALL {
+            if self.shortcut_code(action).eq_ignore_ascii_case(code) {
+                self.trigger_shortcut_action(action, tx);
+                return;
+            }
+        }
+    }
+
+    pub fn handle_global_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        if let Some(target) = self.recording_shortcut {
+            if ev.key == Key::Escape {
+                self.recording_shortcut = None;
+                return true;
+            }
+            if let Some(code) = key_event_to_shortcut_code(ev) {
+                self.set_shortcut(target, code);
+                return true;
+            }
+            return false;
+        }
+        let Some(code) = key_event_to_shortcut_code(ev) else {
+            return false;
+        };
+        // 避免单字符键干扰输入框打字（除非带修饰键或为浏览器前进/后退专用键）
+        let is_plain_text = matches!(ev.key, Key::Text(_)) && !ev.mods.ctrl && !ev.mods.cmd && !ev.mods.alt;
+        if is_plain_text {
+            return false;
+        }
+        for action in ShortcutAction::ALL {
+            if self.shortcut_code(action).eq_ignore_ascii_case(&code) {
+                self.trigger_shortcut_action(action, tx);
+                return true;
+            }
+        }
+        false
+    }
+
     pub fn set_bookshelf_hovered(&mut self, idx: usize, is_in: bool, tx: &mut Tx) {
         if is_in {
             self.bookshelf_hovered = Some(idx);
@@ -871,6 +1251,7 @@ impl AppState {
                     spine_local_path: String::new(),
                     spine_style: "auto".to_string(),
                     custom_width: None,
+                    custom_cover_width: None,
                     custom_height: None,
                 },
             );
@@ -939,7 +1320,7 @@ impl AppState {
         };
         match item.platform.as_str() {
             "lrts" => {
-                self.page = NavPage::Lrts;
+                self.navigate_to(NavPage::Lrts);
                 self.lrts_tracks.clear();
                 self.lrts_current_track = None;
                 self.lrts_album_id = item.album_id.clone();
@@ -950,12 +1331,12 @@ impl AppState {
                     .load_album_lrts(self.config.clone(), item.album_id, LrtsLoadMode::Cached);
             }
             "ximalaya" => {
-                self.page = NavPage::Ximalaya;
+                self.navigate_to(NavPage::Ximalaya);
                 self.xm_url_input = TextEdit::new(&item.album_id);
                 self.xm_do_parse(false);
             }
             "qidian" => {
-                self.page = NavPage::Qidian;
+                self.navigate_to(NavPage::Qidian);
                 self.qd_current_adid = item.album_id.clone();
                 self.qd_current_title = item.title.clone();
                 self.qd_chapters.clear();
@@ -1687,10 +2068,8 @@ impl AppState {
                 } => {
                     let key = cover_cache_key(&platform, &album_id);
                     self.book_cover_inflight.remove(&key);
-                    if let Some(icons) = &self.icons {
-                        let path_str = local_path.to_string_lossy().to_string();
-                        self.book_covers
-                            .insert(key, icons.cache.file(&path_str, 360.0, 1.0));
+                    if let (Some(icons), Ok(bytes)) = (&self.icons, std::fs::read(&local_path)) {
+                        self.book_covers.insert(key, icons.cache.load(bytes));
                     }
                     if !cover_url.is_empty() {
                         let mut updated = false;
@@ -1713,10 +2092,8 @@ impl AppState {
                 } => {
                     let key = cover_cache_key(&platform, &album_id);
                     self.book_spine_inflight.remove(&key);
-                    if let Some(icons) = &self.icons {
-                        let path_str = local_path.to_string_lossy().to_string();
-                        self.book_spine_images
-                            .insert(key, icons.cache.file(&path_str, 360.0, 1.0));
+                    if let (Some(icons), Ok(bytes)) = (&self.icons, std::fs::read(&local_path)) {
+                        self.book_spine_images.insert(key, icons.cache.load(bytes));
                     }
                 }
             }

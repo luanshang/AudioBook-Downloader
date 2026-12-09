@@ -3,7 +3,9 @@
 use crate::core::converter::{QUALITY_OPTIONS, SPEED_OPTIONS};
 use crate::core::logger;
 use crate::ui::glass::{GlassTheme, glass_card, glass_pill, glass_row};
-use crate::ui::state::{AppState, OpenSelect, SettingsCategory};
+use crate::ui::state::{
+    AppState, OpenSelect, SettingsCategory, ShortcutAction, format_shortcut_label,
+};
 use crate::ui::{DISCLAIMER_FULL, scrollable_box, svg_icon, wallpaper_page};
 use rune::{Color, ColorScheme, Cursor, El, FileDialogOptions, TextEdit, TextStyle, Tx, col, el, row, text};
 use rune_kit::{Divider, Kit, Select, SelectAppearance, Spinner, TextInput};
@@ -24,6 +26,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
         )
         .child(cat_item(s, g, SettingsCategory::General, "通用与转码", "cat-general"))
         .child(cat_item(s, g, SettingsCategory::Wallpaper, "壁纸与外观", "cat-wallpaper"))
+        .child(cat_item(s, g, SettingsCategory::Shortcuts, "快捷键与鼠标侧键", "cat-shortcuts"))
         .child(cat_item(s, g, SettingsCategory::Disclaimer, "版权与免责声明", "cat-disclaimer"))
         .child(cat_item(s, g, SettingsCategory::About, "关于本软件", "cat-about"));
 
@@ -38,6 +41,11 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
             .h_full()
             .padding(20.0)
             .child(general_view(s, k, g, layer)),
+        SettingsCategory::Shortcuts => glass_card(g)
+            .grow(1.0)
+            .h_full()
+            .padding(20.0)
+            .child(shortcuts_view(s, k, g)),
         SettingsCategory::Disclaimer => glass_card(g)
             .grow(1.0)
             .h_full()
@@ -68,12 +76,137 @@ fn cat_item(s: &AppState, g: &GlassTheme, cat: SettingsCategory, label: &str, ke
         .px(12.0)
         .center_y()
         .cursor(Cursor::Pointer)
-        .on_press(move |s: &mut AppState| s.settings_cat = cat)
+        .on_press(move |s: &mut AppState| {
+            s.settings_cat = cat;
+            s.recording_shortcut = None;
+        })
         .child(
             text(label)
                 .font(TextStyle::new(13.0, if active { 600.0 } else { 500.0 }))
                 .color(g.text_primary),
         )
+}
+
+fn shortcuts_view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
+    let mut list = col().w_full().gap(8.0).pb(8.0);
+    for action in ShortcutAction::ALL {
+        let recording = s.recording_shortcut == Some(action);
+        let cur_code = s.shortcut_code(action);
+        let display = if recording {
+            "请按下按键或鼠标侧键（Esc 取消）".to_string()
+        } else {
+            format_shortcut_label(cur_code)
+        };
+        list = list.child(
+            row()
+                .w_full()
+                .padding(12.0)
+                .gap(12.0)
+                .center_y()
+                .radius(10.0)
+                .fill(g.surface_sunken)
+                .border(
+                    1.0,
+                    if recording { g.accent } else { g.rim_subtle },
+                )
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .gap(2.0)
+                        .child(
+                            text(action.label())
+                                .font(TextStyle::new(13.0, 600.0))
+                                .color(g.text_primary),
+                        )
+                        .child(
+                            text(action.desc())
+                                .font(TextStyle::new(11.0, 400.0))
+                                .color(g.text_muted)
+                                .wrap()
+                                .w_full(),
+                        ),
+                )
+                .child(
+                    glass_pill(g, recording)
+                        .key(format!("shortcut-bind-{action:?}"))
+                        .h(30.0)
+                        .px(12.0)
+                        .on_press(move |s: &mut AppState| {
+                            if s.recording_shortcut == Some(action) {
+                                s.recording_shortcut = None;
+                            } else {
+                                s.recording_shortcut = Some(action);
+                            }
+                        })
+                        .child(
+                            text(display)
+                                .font(TextStyle::new(11.5, 600.0))
+                                .color(if recording {
+                                    g.accent_contrast
+                                } else {
+                                    g.text_primary
+                                }),
+                        ),
+                )
+                .child(if cur_code.is_empty() {
+                    el()
+                } else {
+                    glass_pill(g, false)
+                        .key(format!("shortcut-clear-{action:?}"))
+                        .h(30.0)
+                        .px(9.0)
+                        .on_press(move |s: &mut AppState| {
+                            s.set_shortcut(action, String::new());
+                        })
+                        .child(
+                            text("清空")
+                                .font(TextStyle::new(11.0, 500.0))
+                                .color(g.text_muted),
+                        )
+                }),
+        );
+    }
+
+    col()
+        .key("page-shortcuts")
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .gap(12.0)
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .justify_between()
+                .child(
+                    col()
+                        .gap(2.0)
+                        .child(
+                            text("快捷键与鼠标侧键设置")
+                                .font(TextStyle::new(16.0, 650.0))
+                                .color(g.text_primary),
+                        )
+                        .child(
+                            text("点击右侧按键胶囊即可录制自定义键盘组合键或鼠标侧键（前进 / 后退 / 中键）")
+                                .font(TextStyle::new(11.5, 400.0))
+                                .color(g.text_muted),
+                        ),
+                )
+                .child(
+                    glass_pill(g, false)
+                        .key("shortcuts-reset-all")
+                        .h(30.0)
+                        .px(12.0)
+                        .on_press(|s: &mut AppState| s.reset_shortcuts())
+                        .child(
+                            text("恢复全部默认")
+                                .font(TextStyle::new(11.5, 500.0))
+                                .color(g.text_primary),
+                        ),
+                ),
+        )
+        .child(scrollable_box("shortcuts-scroll", k, list))
 }
 
 fn general_view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {

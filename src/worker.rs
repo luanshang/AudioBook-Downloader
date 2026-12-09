@@ -956,6 +956,110 @@ impl Worker {
             }
         });
     }
+
+    /// 处理本地相册图片：解除 8192px 像素上限，自动将超大分辨率（如 4K/8K/12K）等比缩放并缓存为快速纹理文件。
+    pub fn prepare_local_book_image(
+        &self,
+        platform: String,
+        album_id: String,
+        src_path: String,
+        is_spine: bool,
+        force: bool,
+    ) {
+        self.spawn(move |tx, waker, _cache| {
+            let dst_path = if is_spine {
+                settings::local_spine_cache_path(&platform, &album_id)
+            } else {
+                settings::local_cover_cache_path(&platform, &album_id)
+            };
+            if !force && file_exists_non_empty(&dst_path) {
+                let ev = if is_spine {
+                    WorkerEvent::SpineImageReady {
+                        platform,
+                        album_id,
+                        spine_url: String::new(),
+                        local_path: dst_path,
+                    }
+                } else {
+                    WorkerEvent::CoverReady {
+                        platform,
+                        album_id,
+                        cover_url: String::new(),
+                        local_path: dst_path,
+                    }
+                };
+                Self::emit(&tx, &waker, ev);
+                return;
+            }
+            if transcode_and_fit_image(&std::path::PathBuf::from(&src_path), &dst_path, 1280) {
+                let ev = if is_spine {
+                    WorkerEvent::SpineImageReady {
+                        platform,
+                        album_id,
+                        spine_url: String::new(),
+                        local_path: dst_path,
+                    }
+                } else {
+                    WorkerEvent::CoverReady {
+                        platform,
+                        album_id,
+                        cover_url: String::new(),
+                        local_path: dst_path,
+                    }
+                };
+                Self::emit(&tx, &waker, ev);
+            }
+        });
+    }
+}
+
+/// 将任意尺寸/格式的本地图片（含 12K 超高清大图）安全解码并等比缩放到 `<= max_side` 像素保存，避免超出 GPU/Rune 8192px 纹理上限。
+fn transcode_and_fit_image(src: &std::path::Path, dst: &std::path::Path, max_side: u32) -> bool {
+    let mut reader = match image::ImageReader::open(src) {
+        Ok(r) => match r.with_guessed_format() {
+            Ok(r) => r,
+            Err(e) => {
+                logger::warn("worker", &format!("识别本地图片格式失败 ({}): {e}", src.display()));
+                return false;
+            }
+        },
+        Err(e) => {
+            logger::warn("worker", &format!("读取本地图片失败 ({}): {e}", src.display()));
+            return false;
+        }
+    };
+    reader.limits(image::Limits::no_limits());
+    let img = match reader.decode() {
+        Ok(i) => i,
+        Err(e) => {
+            logger::warn("worker", &format!("解码本地图片失败 ({}): {e}", src.display()));
+            return false;
+        }
+    };
+    let (w, h) = (img.width(), img.height());
+    let resized = if w > max_side || h > max_side {
+        img.resize(max_side, max_side, image::imageops::FilterType::Triangle)
+    } else {
+        img
+    };
+    if let Some(parent) = dst.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let rgb = resized.to_rgb8();
+    if let Err(e) = rgb.save_with_format(dst, image::ImageFormat::Jpeg) {
+        logger::warn("worker", &format!("保存缩放封面失败 ({}): {e}", dst.display()));
+        return false;
+    }
+    logger::info(
+        "worker",
+        &format!(
+            "本地封面已处理：{} ({w}x{h} -> {}x{})",
+            src.display(),
+            rgb.width(),
+            rgb.height()
+        ),
+    );
+    true
 }
 
 fn download_image_to(url: &str, platform: &str, local_path: &PathBuf) -> bool {
