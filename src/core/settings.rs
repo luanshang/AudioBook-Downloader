@@ -191,7 +191,7 @@ pub struct AppConfig {
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
-            dark_mode: 2, // 默认深色背景突出液态玻璃质感，用户可随时切换浅色/跟随系统
+            dark_mode: 0, // 默认跟随系统浅色/深色主题，用户可在设置或侧栏左下角手动切换
             save_dir: String::new(),
             disclaimer_acked: false,
             onboarding_done: false,
