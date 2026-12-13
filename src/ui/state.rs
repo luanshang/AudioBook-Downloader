@@ -448,6 +448,7 @@ impl AppState {
         let xm_cookie = config.ximalaya_cookie.clone();
         let qd_cookie = config.qidian_cookie.clone();
         let show_disclaimer_modal = !config.disclaimer_acked;
+        let show_onboarding = config.disclaimer_acked && !config.onboarding_done;
 
         let mut player = AudioPlayer::new();
         player.set_rate(config.playback_rate);
@@ -484,7 +485,7 @@ impl AppState {
             window_focused: true,
             appearance,
             show_disclaimer_modal,
-            show_onboarding: false,
+            show_onboarding,
             onboarding_step: 0,
             guide_doc: GuideDoc::QuickStart,
             guide_collapsed: HashSet::new(),
