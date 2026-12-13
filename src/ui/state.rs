@@ -460,12 +460,14 @@ pub struct AppState {
     // 懒人听书全部下载音质确认弹窗
     pub lrts_download_all_open: bool,
     pub lrts_download_all_quality: i32,
+    pub lrts_pending_download_all: Option<i32>,
 
     // 喜马拉雅状态
     pub xm_url_input: TextEdit,
     pub xm_quality: i32, // 1=标准 2=高清 3=超高 4=无损（默认最高音质）
     pub xm_download_all_open: bool,
     pub xm_download_all_quality: i32,
+    pub xm_pending_download_all: Option<i32>,
     pub xm_searching: bool,
     pub xm_last_search_guest: bool,
     pub xm_results: Vec<XimalayaSearchItem>,
@@ -676,11 +678,13 @@ impl AppState {
             lrts_wechat_cookie_edit: TextEdit::new(&lrts_cookie),
             lrts_download_all_open: false,
             lrts_download_all_quality: 1,
+            lrts_pending_download_all: None,
 
             xm_url_input: TextEdit::new(""),
             xm_quality: 4,
             xm_download_all_open: false,
             xm_download_all_quality: 4,
+            xm_pending_download_all: None,
             xm_searching: false,
             xm_last_search_guest: false,
             xm_results: Vec::new(),
@@ -2371,6 +2375,26 @@ impl AppState {
     }
 
     pub fn lrts_download_all(&mut self) {
+        if self.lrts_tracks.is_empty() && self.lrts_album_id.is_empty() {
+            self.lrts_status = "请先搜索并加载专辑".into();
+            return;
+        }
+        if !self.lrts_album_id.is_empty() {
+            // 先自动增量拉取该专辑全部剩余集数，完成后在 LrtsAlbumLoaded 中直接启动全集下载
+            self.lrts_pending_download_all = Some(self.lrts_quality);
+            self.lrts_loading_album = true;
+            self.lrts_status = "正在拉取该专辑全部剩余集数，完成后自动启动全集下载...".into();
+            self.worker.load_album_lrts(
+                self.config.clone(),
+                self.lrts_album_id.clone(),
+                LrtsLoadMode::UpdateEpisodes,
+            );
+            return;
+        }
+        self.lrts_start_download_all_loaded(self.lrts_quality);
+    }
+
+    fn lrts_start_download_all_loaded(&mut self, quality: i32) {
         if self.lrts_tracks.is_empty() {
             self.lrts_status = "请先搜索并加载专辑".into();
             return;
@@ -2385,13 +2409,13 @@ impl AppState {
                 name: t.title.clone(),
             })
             .collect();
-        self.lrts_status = format!("准备全部下载 {} 集...", sections.len());
+        self.lrts_status = format!("已拉取全集共 {} 集，开始全部下载...", sections.len());
         self.worker.download_batch_lrts(
             self.config.clone(),
             self.lrts_album_id.clone(),
             self.lrts_album_title.clone(),
             sections,
-            self.lrts_quality,
+            quality,
         );
     }
 
@@ -2792,6 +2816,26 @@ impl AppState {
     }
 
     pub fn xm_download_all(&mut self) {
+        if self.xm_tracks.is_empty() && self.xm_album_id.is_empty() {
+            self.xm_status = "当前没有可下载的节目".into();
+            return;
+        }
+        if !self.xm_album_id.is_empty() {
+            // 先自动增量拉取该专辑全部剩余集数，完成后在 XimalayaAlbumLoaded 中直接启动全集下载
+            self.xm_pending_download_all = Some(self.xm_quality);
+            self.xm_loading = true;
+            self.xm_status = "正在拉取该专辑全部剩余集数，完成后自动启动全集下载...".into();
+            self.worker.parse_ximalaya_album(
+                self.config.clone(),
+                self.xm_album_id.clone(),
+                XimalayaLoadMode::UpdateEpisodes,
+            );
+            return;
+        }
+        self.xm_start_download_all_loaded(self.xm_quality);
+    }
+
+    fn xm_start_download_all_loaded(&mut self, quality: i32) {
         if self.xm_tracks.is_empty() {
             self.xm_status = "当前没有可下载的节目".into();
             return;
@@ -2807,9 +2851,9 @@ impl AppState {
         } else {
             self.xm_album_title.clone()
         };
-        self.xm_status = format!("准备全部下载 {} 集...", selected.len());
+        self.xm_status = format!("已拉取全集共 {} 集，开始全部下载...", selected.len());
         self.worker
-            .download_ximalaya_tracks(self.config.clone(), title, selected, self.xm_quality);
+            .download_ximalaya_tracks(self.config.clone(), title, selected, quality);
     }
 
     pub fn xm_play_track(&mut self, idx: usize) {
@@ -3542,8 +3586,14 @@ impl AppState {
                                 "加载完成：{} 共 {count} 集{tag}",
                                 self.lrts_album_title
                             );
+                            if let Some(q) = self.lrts_pending_download_all.take() {
+                                self.lrts_start_download_all_loaded(q);
+                            }
                         }
-                        Err(e) => self.lrts_status = format!("加载专辑失败：{e}"),
+                        Err(e) => {
+                            self.lrts_pending_download_all = None;
+                            self.lrts_status = format!("加载专辑失败：{e}");
+                        }
                     }
                 }
                 WorkerEvent::LrtsTrackStatus { section, status } => {
@@ -3694,8 +3744,14 @@ impl AppState {
                                 "加载完成：{} 共 {count} 集{tag}",
                                 self.xm_album_title
                             );
+                            if let Some(q) = self.xm_pending_download_all.take() {
+                                self.xm_start_download_all_loaded(q);
+                            }
                         }
-                        Err(e) => self.xm_status = format!("解析失败：{e}"),
+                        Err(e) => {
+                            self.xm_pending_download_all = None;
+                            self.xm_status = format!("解析失败：{e}");
+                        }
                     }
                 }
                 WorkerEvent::XimalayaTrackStatus { track_id, status } => {
