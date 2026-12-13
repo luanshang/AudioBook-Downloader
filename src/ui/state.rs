@@ -1,6 +1,6 @@
 //! 应用全局状态、事件处理与后台轮询。
 
-use crate::core::converter::{QUALITY_OPTIONS, SPEED_OPTIONS};
+use crate::core::converter::{CONVERT_FORMAT_OPTIONS, QUALITY_OPTIONS, SPEED_OPTIONS};
 use crate::core::global_hotkey::{GlobalHotkeyAction, GlobalHotkeyBindings, GlobalHotkeyManager};
 use crate::core::logger;
 use crate::core::lrts_api::{LrtsSearchItem, LrtsSectionReq, LrtsTrack};
@@ -264,6 +264,8 @@ pub enum OpenSelect {
     LrtsPage,
     XimalayaQuality,
     Theme,
+    DownloadFormat,
+    ConvertFormat,
     ConvertQuality,
     ConvertSpeed,
 }
@@ -471,6 +473,7 @@ pub struct AppState {
     pub settings_status: String,
     // 音频转码工具
     pub convert_dir_edit: TextEdit,
+    pub convert_format_idx: usize,
     pub convert_quality_idx: usize,
     pub convert_speed_idx: usize,
     pub convert_running: bool,
@@ -645,6 +648,7 @@ impl AppState {
             save_dir_edit: TextEdit::new(&save_dir),
             settings_status: String::new(),
             convert_dir_edit: TextEdit::new(&save_dir),
+            convert_format_idx: 0, // MP3
             convert_quality_idx: 2, // 高音质 192k
             convert_speed_idx: 2,   // 1.0倍
             convert_running: false,
@@ -2707,6 +2711,10 @@ impl AppState {
             self.convert_status = "请先选择要转换的音频目录".into();
             return;
         }
+        let target_format = CONVERT_FORMAT_OPTIONS
+            .get(self.convert_format_idx)
+            .map(|(_, f)| (*f).to_string())
+            .unwrap_or_else(|| "mp3".into());
         let bitrate = QUALITY_OPTIONS
             .get(self.convert_quality_idx)
             .map(|(_, b)| (*b).to_string())
@@ -2716,8 +2724,9 @@ impl AppState {
             .map(|(_, s)| (*s).to_string())
             .unwrap_or_else(|| "1.0".into());
         self.convert_running = true;
-        self.convert_status = "正在调用 ffmpeg 批量转换...".into();
-        self.worker.convert_folder(folder.into(), bitrate, speed);
+        self.convert_status = format!("正在调用 ffmpeg 批量转换为 .{target_format} ...");
+        self.worker
+            .convert_folder(folder.into(), target_format, bitrate, speed);
     }
 
     // ------------------------------------------------------------------ //

@@ -167,6 +167,8 @@ pub struct AppConfig {
     pub playback_positions: HashMap<String, f64>,
     /// 批量下载每集间隔："0" | "1" | "2" | "3" | "random"(1~3秒)
     pub download_delay: String,
+    /// 默认下载音频格式："original"(原格式) | "mp3" | "m4a" | "flac" | "wav" | "wma" | "aac" | "ogg" | "opus"
+    pub default_download_format: String,
     /// 获取到加密音频时是否自动降级到低一档普通音质（全平台生效，默认开启）
     pub auto_downgrade_encrypted: bool,
 
@@ -215,6 +217,7 @@ impl Default for AppConfig {
             playback_rate: 1.0,
             playback_positions: HashMap::new(),
             download_delay: "0".to_string(),
+            default_download_format: "original".to_string(),
             auto_downgrade_encrypted: true,
             wallpaper_mode: "dynamic".to_string(),
             wallpaper_preset: 0,

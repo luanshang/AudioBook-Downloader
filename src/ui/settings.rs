@@ -1,6 +1,9 @@
 //! 设置液态玻璃页面：通用设置（主题、默认保存目录、日志目录、M4A→MP3 转码）、版权与免责声明、关于。
 
-use crate::core::converter::{QUALITY_OPTIONS, SPEED_OPTIONS};
+use crate::core::converter::{
+    CONVERT_FORMAT_OPTIONS, DOWNLOAD_FORMAT_OPTIONS, QUALITY_OPTIONS, SPEED_OPTIONS,
+    normalize_download_format,
+};
 use crate::core::logger;
 use crate::ui::glass::{GlassTheme, glass_card, glass_pill, glass_row};
 use crate::ui::state::{
@@ -264,6 +267,61 @@ fn general_view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> E
         })
         .build(k, layer);
 
+    let dl_fmt_labels: Vec<&str> = DOWNLOAD_FORMAT_OPTIONS.iter().map(|(l, _)| *l).collect();
+    let cur_dl_fmt_code = normalize_download_format(&s.config.default_download_format);
+    let cur_dl_fmt_label = DOWNLOAD_FORMAT_OPTIONS
+        .iter()
+        .find(|(_, code)| *code == cur_dl_fmt_code)
+        .map(|(l, _)| *l)
+        .or_else(|| dl_fmt_labels.first().copied());
+
+    let dl_format_select = Select::new("settings-dl-format", &dl_fmt_labels)
+        .label("默认下载格式")
+        .appearance(SelectAppearance::Field)
+        .width(176.0)
+        .current(cur_dl_fmt_label)
+        .open(s.open_select == Some(OpenSelect::DownloadFormat))
+        .on_toggle(|s: &mut AppState| {
+            s.open_select = if s.open_select == Some(OpenSelect::DownloadFormat) {
+                None
+            } else {
+                Some(OpenSelect::DownloadFormat)
+            };
+        })
+        .on_close(|s: &mut AppState| s.open_select = None)
+        .on_choose(|s: &mut AppState, val: &str, _: &mut Tx| {
+            if let Some((_, code)) = DOWNLOAD_FORMAT_OPTIONS.iter().find(|(l, _)| *l == val) {
+                s.config.default_download_format = (*code).to_string();
+                s.worker.save_config_async(s.config.clone());
+                s.settings_status = format!("默认下载格式已更新：{val}");
+            }
+            s.open_select = None;
+        })
+        .build(k, layer);
+
+    let conv_fmt_labels: Vec<&str> = CONVERT_FORMAT_OPTIONS.iter().map(|(l, _)| *l).collect();
+    let conv_fmt_select = Select::new("conv-format", &conv_fmt_labels)
+        .label("目标格式")
+        .appearance(SelectAppearance::Field)
+        .width(146.0)
+        .current(conv_fmt_labels.get(s.convert_format_idx).copied())
+        .open(s.open_select == Some(OpenSelect::ConvertFormat))
+        .on_toggle(|s: &mut AppState| {
+            s.open_select = if s.open_select == Some(OpenSelect::ConvertFormat) {
+                None
+            } else {
+                Some(OpenSelect::ConvertFormat)
+            };
+        })
+        .on_close(|s: &mut AppState| s.open_select = None)
+        .on_choose(|s: &mut AppState, val: &str, _: &mut Tx| {
+            if let Some(pos) = CONVERT_FORMAT_OPTIONS.iter().position(|(l, _)| *l == val) {
+                s.convert_format_idx = pos;
+            }
+            s.open_select = None;
+        })
+        .build(k, layer);
+
     let q_labels: Vec<&str> = QUALITY_OPTIONS.iter().map(|(l, _)| *l).collect();
     let s_labels: Vec<&str> = SPEED_OPTIONS.iter().map(|(l, _)| *l).collect();
 
@@ -479,6 +537,32 @@ fn general_view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> E
                 ),
         )
         .child(
+            col()
+                .w_full()
+                .gap(6.0)
+                .child(
+                    row()
+                        .w_full()
+                        .center_y()
+                        .gap(12.0)
+                        .child(
+                            text("默认下载格式")
+                                .font(TextStyle::new(13.0, 500.0))
+                                .color(g.text_primary)
+                                .w(110.0),
+                        )
+                        .child(dl_format_select),
+                )
+                .child(
+                    text("下载喜马拉雅、懒人听书等平台音频后，自动通过 FFmpeg 转为所选格式（MP3 / M4A / FLAC / WAV / WMA / AAC / OGG / OPUS）并清理原临时文件；选「原格式」则直接保存不转码。")
+                        .font(TextStyle::new(11.5, 400.0))
+                        .color(g.text_muted)
+                        .wrap()
+                        .w_full()
+                        .pl(118.0),
+                ),
+        )
+        .child(
             row()
                 .w_full()
                 .center_y()
@@ -513,7 +597,7 @@ fn general_view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> E
                 ),
         )
         .child(
-            text("音频格式转换（M4A / M4B / AAC → MP3）")
+            text("多格式音频批量转换（支持 MP3 / M4A / FLAC / WAV / WMA / AAC / OGG / OPUS 互转）")
                 .font(TextStyle::new(15.0, 600.0))
                 .color(g.text_primary),
         )
@@ -563,7 +647,8 @@ fn general_view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> E
                 .w_full()
                 .center_y()
                 .gap(10.0)
-                .child(text("输出码率 / 倍速").font(TextStyle::new(13.0, 500.0)).color(g.text_primary).w(110.0))
+                .child(text("格式 / 码率 / 倍速").font(TextStyle::new(13.0, 500.0)).color(g.text_primary).w(110.0))
+                .child(conv_fmt_select)
                 .child(conv_q_select)
                 .child(conv_s_select)
                 .child(

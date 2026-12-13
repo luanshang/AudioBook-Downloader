@@ -1,7 +1,7 @@
 //! 后台工作线程池 + `rune::Waker` 事件通道。
 //! 所有网络请求、文件下载、缓存读写、FFmpeg 转码均在后台线程执行，绝不阻塞 UI 线程。
 
-use crate::core::converter::Converter;
+use crate::core::converter::{Converter, normalize_download_format};
 use crate::core::downloader::{download_file, file_exists_non_empty};
 use crate::core::logger;
 use crate::core::lrts_api::{LrtsAlbumResult, LrtsClient, LrtsSearchItem, LrtsSectionReq};
@@ -342,6 +342,7 @@ impl Worker {
             let mode = cfg.lrts_mode.clone();
             let delay_mode = cfg.download_delay.clone();
             let auto_downgrade = cfg.auto_downgrade_encrypted;
+            let target_fmt = normalize_download_format(&cfg.default_download_format);
             let folder_title = if album_title.trim().is_empty() {
                 album_id.clone()
             } else {
@@ -483,13 +484,36 @@ impl Worker {
                     attempted += 1;
                     match download_file(&p.path, &dest, &[], None, None) {
                         Ok(_) => {
+                            let mut final_status = "已完成".to_string();
+                            if target_fmt != "original" {
+                                let src_ext = dest
+                                    .extension()
+                                    .and_then(|e| e.to_str())
+                                    .map(|s| s.to_ascii_lowercase())
+                                    .unwrap_or_default();
+                                if src_ext != target_fmt {
+                                    Self::emit(
+                                        &tx,
+                                        &waker,
+                                        WorkerEvent::LrtsTrackStatus {
+                                            section: p.section,
+                                            status: format!("转码 .{target_fmt}"),
+                                        },
+                                    );
+                                    let conv = Converter::with_format("192k", "1.0", target_fmt);
+                                    if let Err(e) = conv.convert_file_with_options::<fn(&str)>(&dest, None, true, None) {
+                                        logger::warn("worker", &format!("懒人听书第 {} 集自动转码失败（已保留原文件）：{e}", p.section));
+                                        final_status = "已完成(原格式)".into();
+                                    }
+                                }
+                            }
                             ok_count += 1;
                             Self::emit(
                                 &tx,
                                 &waker,
                                 WorkerEvent::LrtsTrackStatus {
                                     section: p.section,
-                                    status: "已完成".into(),
+                                    status: final_status,
                                 },
                             );
                         }
@@ -598,6 +622,7 @@ impl Worker {
         self.spawn(move |tx, waker, _| {
             let delay_mode = cfg.download_delay.clone();
             let auto_downgrade = cfg.auto_downgrade_encrypted;
+            let target_fmt = normalize_download_format(&cfg.default_download_format);
             let has_delay = !delay_mode.is_empty() && delay_mode != "0";
             let download_dir = resolve_download_dir(&cfg.save_dir, &album_title);
             let _ = std::fs::create_dir_all(&download_dir);
@@ -635,8 +660,14 @@ impl Worker {
                 };
                 let ext = if url.contains(".mp3") { ".mp3" } else { ".m4a" };
                 let clean = sanitize_name(&title, &track_id);
+                let final_ext = if target_fmt != "original" {
+                    format!(".{target_fmt}")
+                } else {
+                    ext.to_string()
+                };
+                let final_dest = download_dir.join(format!("{idx:04} {clean}{final_ext}"));
                 let dest = download_dir.join(format!("{idx:04} {clean}{ext}"));
-                if file_exists_non_empty(&dest) {
+                if file_exists_non_empty(&final_dest) || (target_fmt == "original" && file_exists_non_empty(&dest)) {
                     ok += 1;
                     Self::emit(
                         &tx,
@@ -651,13 +682,36 @@ impl Worker {
                 attempted += 1;
                 match download_file(&url, &dest, &[], None, None) {
                     Ok(_) => {
+                        let mut final_status = "已完成".to_string();
+                        if target_fmt != "original" {
+                            let src_ext = dest
+                                .extension()
+                                .and_then(|e| e.to_str())
+                                .map(|s| s.to_ascii_lowercase())
+                                .unwrap_or_default();
+                            if src_ext != target_fmt {
+                                Self::emit(
+                                    &tx,
+                                    &waker,
+                                    WorkerEvent::XimalayaTrackStatus {
+                                        track_id: track_id.clone(),
+                                        status: format!("转码 .{target_fmt}"),
+                                    },
+                                );
+                                let conv = Converter::with_format("192k", "1.0", target_fmt);
+                                if let Err(e) = conv.convert_file_with_options::<fn(&str)>(&dest, None, true, None) {
+                                    logger::warn("worker", &format!("喜马拉雅自动转码失败 {track_id}（已保留原文件）：{e}"));
+                                    final_status = "已完成(原格式)".into();
+                                }
+                            }
+                        }
                         ok += 1;
                         Self::emit(
                             &tx,
                             &waker,
                             WorkerEvent::XimalayaTrackStatus {
                                 track_id,
-                                status: "已完成".into(),
+                                status: final_status,
                             },
                         );
                     }
@@ -766,9 +820,9 @@ impl Worker {
     // ------------------------------------------------------------------ //
     // FFmpeg 音频格式转换
     // ------------------------------------------------------------------ //
-    pub fn convert_folder(&self, folder: PathBuf, bitrate: String, speed: String) {
+    pub fn convert_folder(&self, folder: PathBuf, target_format: String, bitrate: String, speed: String) {
         self.spawn(move |tx, waker, _| {
-            let conv = Converter::new(&bitrate, &speed);
+            let conv = Converter::with_format(&bitrate, &speed, &target_format);
             let mut cb = |msg: &str| {
                 Self::emit(&tx, &waker, WorkerEvent::ConvertProgress(msg.to_string()));
             };
