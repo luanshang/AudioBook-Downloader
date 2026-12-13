@@ -1339,7 +1339,6 @@ fn render_flat_book(
         _ => None,
     };
     let (plat_label, _) = platform_meta(g, &item.platform);
-    let paper_bg = if g.dark { rgb(206, 202, 190) } else { rgb(232, 228, 218) };
     let border_c = if selected { g.accent } else { Color::WHITE.alpha(0.20) };
     let border_w = if selected { 1.8 } else { 0.8 };
 
@@ -1402,14 +1401,6 @@ fn render_flat_book(
         .gap(0.0)
         .offset(0.0, -4.0 * t)
         .scale(1.0 + 0.03 * t)
-        .child(
-            el().w(flat_w - 6.0)
-                .h(4.5 + 2.0 * t)
-                .ml(3.0)
-                .radius(2.0)
-                .fill(paper_bg)
-                .border_sides([1.0, 1.0, 0.0, 1.0], Color::WHITE.alpha(0.22)),
-        )
         .child({
             let mut spine_box = el()
                 .w(flat_w)
