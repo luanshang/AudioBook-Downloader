@@ -12,7 +12,6 @@ use rune_kit::Kit;
 
 pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
     let mb = s.local_audio_bytes as f64 / (1024.0 * 1024.0);
-    let checked_count = s.lrts_tracks.iter().filter(|t| t.checked).count();
     let mode_text = match s.config.lrts_mode.as_str() {
         "wechat" => "微信 H5",
         "web" => "网页 Cookie",
@@ -24,10 +23,28 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
         _ => "内置流光",
     };
 
-    // Row 1: 4 栏 SEDELA 内凹缺口液态玻璃 KPI 卡片
+    // Row 1: 4 栏 SEDELA 内凹缺口液态玻璃 KPI 卡片（「使用说明」置于「本地有声书库」之前，位居首位）
     let kpi_row = row()
         .w_full()
         .gap(14.0)
+        .child(
+            kpi_card(
+                g,
+                k,
+                "kpi-guide",
+                "📖",
+                "使用说明",
+                "新手必看",
+                "抓包教程",
+                "手动 + AI",
+                "登录配置",
+                "智能解析 JSON",
+                "打开使用说明",
+                |s, _| s.navigate_to(NavPage::Guide),
+            )
+            .cursor(Cursor::Pointer)
+            .on_press(|s: &mut AppState| s.navigate_to(NavPage::Guide)),
+        )
         .child(kpi_card(
             g,
             k,
@@ -41,20 +58,6 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
             "点击右上↗打开",
             "打开本地有声书保存目录",
             |s, tx| s.open_download_dir("", tx),
-        ))
-        .child(kpi_card(
-            g,
-            k,
-            "kpi-tracks",
-            "≡",
-            "当前加载曲目",
-            &format!("{}", s.lrts_tracks.len() + s.xm_tracks.len() + s.qd_chapters.len()),
-            "已勾选待下载",
-            &format!("{checked_count} 集"),
-            "懒人 / 喜马",
-            &format!("{} / {}", s.lrts_tracks.len(), s.xm_tracks.len()),
-            "前往懒人听书",
-            |s, _| s.navigate_to(NavPage::Lrts),
         ))
         .child(kpi_card(
             g,

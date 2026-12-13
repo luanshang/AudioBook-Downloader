@@ -1,6 +1,7 @@
 pub mod bookshelf;
 pub mod glass;
 pub mod guide;
+pub mod login_config;
 pub mod lrts;
 pub mod overview;
 pub mod qidian;

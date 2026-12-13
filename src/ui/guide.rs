@@ -195,24 +195,41 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
                 )
                 .child(glass_badge(g, doc.rel_path(), None)),
         )
-        .child(if has_disk_file {
-            let open_p = disk_path.clone();
-            glass_pill(g, false)
-                .key("guide-open-md")
-                .h(28.0)
-                .px(10.0)
-                .on_press_tx(move |s: &mut AppState, tx: &mut Tx| {
-                    let _ = tx.open_path(open_p.clone());
-                    s.push_toast_now(format!("已打开文档：{}", doc.rel_path()));
-                })
+        .child(
+            row()
+                .center_y()
+                .gap(8.0)
                 .child(
-                    text("✎ 编辑 Markdown 文档")
-                        .font(TextStyle::new(11.5, 500.0))
-                        .color(g.text_primary),
+                    glass_pill(g, true)
+                        .key("guide-open-login-config")
+                        .h(28.0)
+                        .px(12.0)
+                        .on_press(|s: &mut AppState| s.open_login_config(None))
+                        .child(
+                            text("🔑 登录配置")
+                                .font(TextStyle::new(11.5, 600.0))
+                                .color(g.accent_contrast),
+                        ),
                 )
-        } else {
-            el()
-        });
+                .child(if has_disk_file {
+                    let open_p = disk_path.clone();
+                    glass_pill(g, false)
+                        .key("guide-open-md")
+                        .h(28.0)
+                        .px(10.0)
+                        .on_press_tx(move |s: &mut AppState, tx: &mut Tx| {
+                            let _ = tx.open_path(open_p.clone());
+                            s.push_toast_now(format!("已打开文档：{}", doc.rel_path()));
+                        })
+                        .child(
+                            text("✎ 编辑 Markdown 文档")
+                                .font(TextStyle::new(11.5, 500.0))
+                                .color(g.text_primary),
+                        )
+                } else {
+                    el()
+                }),
+        );
 
     let md_body = render_markdown(g, &md_text);
 

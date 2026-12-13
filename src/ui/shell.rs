@@ -10,13 +10,13 @@ use crate::ui::glass::{
 };
 use crate::ui::state::{AppState, NavPage};
 use crate::ui::{
-    DISCLAIMER_SHORT, bookshelf, fmt_duration, guide, lrts, overview, qidian, settings, svg_icon,
-    wallpaper, ximalaya,
+    DISCLAIMER_SHORT, bookshelf, fmt_duration, guide, login_config, lrts, overview, qidian,
+    settings, svg_icon, wallpaper, ximalaya,
 };
 use rune::tok::motion;
 use rune::{
-    Color, ColorScheme, Cursor, Cx, El, Image, KeyEvent, PointerButton, TextStyle, Transition, Tx,
-    col, el, row, text,
+    Color, ColorScheme, Cursor, Cx, El, Image, KeyEvent, LineCap, PointerButton, Shape, TextStyle,
+    Transition, Tx, col, el, row, text,
 };
 use rune_kit::{Button, ButtonVariant, Dialog, Kit};
 
@@ -92,11 +92,11 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             &g,
             &k,
             NavPage::Overview,
-            "概览",
+            "首页",
             None,
-            "✦",
+            "home",
             "nav-overview",
-            (s.local_audio_count > 0).then_some(s.local_audio_count),
+            None,
         ))
         .child(side_nav_item(
             s,
@@ -105,7 +105,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             NavPage::Bookshelf,
             "我的书架",
             None,
-            "★",
+            "book",
             "nav-bookshelf",
             (!s.config.bookshelf.is_empty()).then_some(s.config.bookshelf.len()),
         ))
@@ -266,7 +266,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     // ===================================================================== //
     let (page_title, page_sub) = match s.page {
         NavPage::Overview => (
-            "概览仪表盘".to_string(),
+            "首页".to_string(),
             format!("本地 {} 个音频 · {} 条缓存", s.local_audio_count, s.cache_entries),
         ),
         NavPage::Bookshelf => (
@@ -309,7 +309,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             "快速上手 · 手动抓包步骤 · AI 协作提示词 · 新手引导".to_string(),
         ),
         NavPage::Settings => (
-            "概览仪表盘".to_string(),
+            "首页".to_string(),
             format!("本地 {} 个音频 · {} 条缓存", s.local_audio_count, s.cache_entries),
         ),
     };
@@ -479,6 +479,11 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
 
         // 下拉菜单浮层置于设置弹窗之上，避免被模态框遮挡
         layer.extend(settings_dropdowns);
+    }
+
+    // 平台登录配置弹窗（从「使用说明」点击「登录配置」打开）
+    if s.login_cfg_open {
+        layer.push(login_config::modal_overlay(s, &k, &g));
     }
 
     // ===================================================================== //
@@ -690,16 +695,15 @@ fn side_nav_item(
     if let Some(img) = icon {
         item = item.child(svg_icon(Some(img), 15.0, fallback, k));
     } else {
-        item = item.child(
-            row()
-                .size(16.0, 16.0)
-                .center()
-                .child(
-                    text(fallback)
-                        .font(TextStyle::new(12.5, 600.0))
-                        .color(if active { g.accent } else { g.text_secondary }),
-                ),
-        );
+        let fg = if active { g.accent } else { g.text_secondary };
+        let glyph = match fallback {
+            "home" => nav_home_icon(15.5, fg),
+            "book" => nav_book_icon(15.5, fg),
+            _ => text(fallback)
+                .font(TextStyle::new(12.5, 600.0))
+                .color(fg),
+        };
+        item = item.child(row().size(16.0, 16.0).center().child(glyph));
     }
 
     item = item.child(
@@ -804,6 +808,26 @@ fn build_sidebar_status_card(s: &AppState, g: &GlassTheme) -> El {
         .border(1.0, g.rim_subtle)
         .child(header)
         .child(body)
+}
+
+fn nav_home_icon(size: f32, color: Color) -> El {
+    let shape = Shape::new().view_box(24.0, 24.0).stroke_svg(
+        "M3 10.5 L12 3.5 L21 10.5 M5.5 9.5 V20 H18.5 V9.5 M9.5 20 V14 H14.5 V20",
+        1.85,
+        LineCap::Round,
+        color,
+    );
+    el().size(size, size).shape(shape).inert()
+}
+
+fn nav_book_icon(size: f32, color: Color) -> El {
+    let shape = Shape::new().view_box(24.0, 24.0).stroke_svg(
+        "M4.5 5.5 C4.5 4.2 5.5 3.5 6.8 3.5 H19.5 V20.5 H6.8 C5.5 20.5 4.5 19.6 4.5 18.4 Z M4.5 18.2 C4.5 17.0 5.5 16.3 6.8 16.3 H19.5 M8.5 7.8 H15.5",
+        1.85,
+        LineCap::Round,
+        color,
+    );
+    el().size(size, size).shape(shape).inert()
 }
 
 fn win_icon_minimize(g: &GlassTheme) -> El {

@@ -509,4 +509,94 @@ mod tests {
         rt.frame(0.080);
         assert!((rt.state.track_title_col_w - (orig_w + 220.0)).abs() < 1.5);
     }
+
+    #[test]
+    fn home_kpi_guide_first_and_navigates_to_guide() {
+        let mut state = AppState::new();
+        state.show_disclaimer_modal = false;
+        state.show_onboarding = false;
+        state.local_audio_count = 12;
+        state.page = crate::ui::state::NavPage::Overview;
+        let mut rt = Runtime::new(state, shell::view, (1420.0, 860.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+
+        // 「使用说明」卡片应位于「本地有声书库」之前（x 更靠左），且「当前加载曲目」已移除
+        let (gx, gy) = rt.find("kpi-guide").expect("kpi-guide card should exist");
+        let (dx, _dy) = rt.find("kpi-downloads").expect("kpi-downloads card should exist");
+        assert!(gx < dx, "kpi-guide ({gx}) should appear before kpi-downloads ({dx})");
+        assert!(rt.find("kpi-tracks").is_none(), "kpi-tracks should be replaced by kpi-guide");
+
+        // 点击「使用说明」卡片跳转至使用说明页
+        rt.pointer_down(gx, gy);
+        rt.pointer_up(gx, gy);
+        rt.frame(0.016);
+        assert_eq!(rt.state.page, crate::ui::state::NavPage::Guide);
+    }
+
+    #[test]
+    fn login_config_smart_parse_and_modal_flow() {
+        use crate::ui::login_config::{LoginConfigPlatform, smart_parse_login_input};
+
+        // 1. 测试 cURL 智能解析（Query + Headers + ClientVersion）
+        let curl = r#"curl 'https://gzapi.mting.info/yyting/bookclient/ClientGetBookInfo.action?token=TOK_ABC&imei=IMEI_123&lrid=8888&duId=DU_9&sc=SIG_XYZ&ts=1760000000000' \
+            -H 'ClientVersion: 8.8.29' \
+            -H 'User-Agent: Android15/yyting/vivo/V2284A' \
+            -H 'shield_token: SH_TOK_77' \
+            -H 'model: V2284A'"#;
+        let parsed = smart_parse_login_input(LoginConfigPlatform::LrtsApp, curl);
+        assert_eq!(parsed.get("token").map(String::as_str), Some("TOK_ABC"));
+        assert_eq!(parsed.get("ClientVersion").map(String::as_str), Some("8.8.29"));
+        assert_eq!(parsed.get("Host").map(String::as_str), Some("gzapi.mting.info"));
+        assert_eq!(parsed.get("shield_token").map(String::as_str), Some("SH_TOK_77"));
+        assert_eq!(parsed.get("model").map(String::as_str), Some("V2284A"));
+
+        // 2. 测试 JSON 智能解析（含别名 timestamp -> ts、clientversion -> ClientVersion）
+        let json_raw = "```json\n{\"token\":\"T2\",\"clientversion\":\"8.9.1\",\"timestamp\":\"1770000000000\"}\n```";
+        let parsed_json = smart_parse_login_input(LoginConfigPlatform::LrtsApp, json_raw);
+        assert_eq!(parsed_json.get("token").map(String::as_str), Some("T2"));
+        assert_eq!(parsed_json.get("ClientVersion").map(String::as_str), Some("8.9.1"));
+        assert_eq!(parsed_json.get("ts").map(String::as_str), Some("1770000000000"));
+
+        // 3. 测试 Cookie 平台智能解析（喜马拉雅）
+        let xm_raw = "Cookie: 1&_token=xm_secret_1; _xmLog=h5&abc";
+        let parsed_xm = smart_parse_login_input(LoginConfigPlatform::Ximalaya, xm_raw);
+        assert_eq!(
+            parsed_xm.get("ximalaya_cookie").map(String::as_str),
+            Some("1&_token=xm_secret_1; _xmLog=h5&abc")
+        );
+
+        // 4. UI 交互流：从「使用说明」点击「登录配置」按钮 -> 弹窗打开 -> 智能解析填充字段
+        let mut state = AppState::new();
+        state.show_disclaimer_modal = false;
+        state.show_onboarding = false;
+        state.page = crate::ui::state::NavPage::Guide;
+        let mut rt = Runtime::new(state, shell::view, (1420.0, 860.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+
+        let (bx, by) = rt.find("guide-open-login-config").expect("guide login config button");
+        rt.pointer_down(bx, by);
+        rt.pointer_up(bx, by);
+        rt.frame(0.016);
+        assert!(rt.state.login_cfg_open);
+        assert!(rt.find("login-cfg-modal").is_some());
+
+        // 填入智能解析文本框并点击「智能解析」按钮
+        rt.state.login_cfg_smart_input = rune::TextEdit::new(curl);
+        rt.frame(0.032);
+        let (px, py) = rt.find("login-cfg-smart-parse-btn").expect("smart parse btn");
+        rt.pointer_down(px, py);
+        rt.pointer_up(px, py);
+        rt.frame(0.048);
+
+        let cv_idx = LoginConfigPlatform::LrtsApp
+            .fields()
+            .iter()
+            .position(|f| f.key == "ClientVersion")
+            .unwrap();
+        assert_eq!(rt.state.login_cfg_fields[cv_idx].text, "8.8.29");
+        assert_eq!(
+            LoginConfigPlatform::LrtsApp.fields()[cv_idx].display_label(),
+            "ClientVersion（客户端版本）"
+        );
+    }
 }

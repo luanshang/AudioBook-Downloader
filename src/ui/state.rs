@@ -11,6 +11,7 @@ use crate::core::settings::{
 };
 use crate::core::ximalaya_api::XimalayaTrack;
 use crate::player::AudioPlayer;
+use crate::ui::login_config::{LoginConfigPlatform, smart_parse_login_input};
 use crate::worker::{LrtsLoadMode, Platform, Worker, WorkerEvent};
 use rune::{
     ColorScheme, Drag, Image, ImageCache, Key, KeyEvent, Phase, Player, PointerButton, TextEdit,
@@ -310,6 +311,12 @@ pub struct AppState {
     pub onboarding_step: usize,
     pub guide_doc: GuideDoc,
     pub guide_collapsed: HashSet<String>,
+    // 平台登录配置弹窗（JSON 键值对编辑 + 智能解析）
+    pub login_cfg_open: bool,
+    pub login_cfg_platform: LoginConfigPlatform,
+    pub login_cfg_smart_input: TextEdit,
+    pub login_cfg_fields: Vec<TextEdit>,
+    pub login_cfg_status: String,
     // 曲目列表可拖拽表头列宽与排序状态
     pub track_title_col_w: f32,
     track_title_col_drag_start: f32,
@@ -480,6 +487,11 @@ impl AppState {
             onboarding_step: 0,
             guide_doc: GuideDoc::QuickStart,
             guide_collapsed: HashSet::new(),
+            login_cfg_open: false,
+            login_cfg_platform: LoginConfigPlatform::LrtsApp,
+            login_cfg_smart_input: TextEdit::new(""),
+            login_cfg_fields: Vec::new(),
+            login_cfg_status: String::new(),
             track_title_col_w: 440.0,
             track_title_col_drag_start: 440.0,
             track_dur_col_w: 72.0,
@@ -1434,6 +1446,10 @@ impl AppState {
             self.bookshelf_settings_open = false;
             return;
         }
+        if self.login_cfg_open {
+            self.login_cfg_open = false;
+            return;
+        }
         if self.settings_open {
             self.settings_open = false;
             self.recording_shortcut = None;
@@ -2163,6 +2179,196 @@ impl AppState {
         self.qd_login_status = "起点 Cookie 已应用并保存".into();
         self.qd_status = self.qd_login_status.clone();
         self.qd_login_open = false;
+    }
+
+    // ------------------------------------------------------------------ //
+    // 平台登录配置（使用说明入口：智能解析 + 手动键值对替换目标 JSON）
+    // ------------------------------------------------------------------ //
+    pub fn open_login_config(&mut self, platform: Option<LoginConfigPlatform>) {
+        self.login_cfg_platform =
+            platform.unwrap_or_else(|| LoginConfigPlatform::from_guide_doc(self.guide_doc));
+        self.login_cfg_smart_input = TextEdit::new("");
+        self.login_cfg_status.clear();
+        self.reload_login_config_fields();
+        self.login_cfg_open = true;
+    }
+
+    pub fn switch_login_config_platform(&mut self, platform: LoginConfigPlatform) {
+        if self.login_cfg_platform == platform && !self.login_cfg_fields.is_empty() {
+            return;
+        }
+        self.login_cfg_platform = platform;
+        self.login_cfg_status.clear();
+        self.reload_login_config_fields();
+    }
+
+    pub fn reload_login_config_fields(&mut self) {
+        let platform = self.login_cfg_platform;
+        if platform == LoginConfigPlatform::LrtsApp {
+            if let Some(file_auth) = settings::read_lrts_auth_file() {
+                if !file_auth.is_empty() {
+                    self.config.lrts_auth = file_auth;
+                }
+            }
+        }
+        let mut fields = Vec::with_capacity(platform.fields().len());
+        for spec in platform.fields() {
+            let val = match platform {
+                LoginConfigPlatform::LrtsApp => self
+                    .config
+                    .lrts_auth
+                    .get(spec.key)
+                    .map(|v| match v {
+                        Value::String(s) => s.clone(),
+                        Value::Number(n) => n.to_string(),
+                        Value::Bool(b) => b.to_string(),
+                        _ => String::new(),
+                    })
+                    .unwrap_or_default(),
+                LoginConfigPlatform::LrtsWechat => match spec.key {
+                    "lrts_cookie" => self.config.lrts_cookie.clone(),
+                    "lrts_mode" => self.config.lrts_mode.clone(),
+                    _ => String::new(),
+                },
+                LoginConfigPlatform::Ximalaya => match spec.key {
+                    "ximalaya_cookie" => self.config.ximalaya_cookie.clone(),
+                    _ => String::new(),
+                },
+                LoginConfigPlatform::Qidian => match spec.key {
+                    "qidian_cookie" => self.config.qidian_cookie.clone(),
+                    _ => String::new(),
+                },
+            };
+            fields.push(TextEdit::new(&val));
+        }
+        self.login_cfg_fields = fields;
+    }
+
+    pub fn run_login_config_smart_parse(&mut self) {
+        let raw = self.login_cfg_smart_input.text.clone();
+        if raw.trim().is_empty() {
+            self.login_cfg_status = "请先在上方文本框粘贴抓包 JSON / cURL / 请求头 / Cookie".into();
+            self.push_toast_now(self.login_cfg_status.clone());
+            return;
+        }
+        let platform = self.login_cfg_platform;
+        if self.login_cfg_fields.len() != platform.fields().len() {
+            self.reload_login_config_fields();
+        }
+        let parsed = smart_parse_login_input(platform, &raw);
+        let mut matched = 0usize;
+        for (idx, spec) in platform.fields().iter().enumerate() {
+            if let Some(val) = parsed.get(spec.key) {
+                if let Some(slot) = self.login_cfg_fields.get_mut(idx) {
+                    *slot = TextEdit::new(val);
+                    matched += 1;
+                }
+            }
+        }
+        if matched > 0 {
+            self.login_cfg_status = format!("智能解析成功：已自动填充 {matched} 个字段，核对后点击保存即可替换目标 JSON");
+        } else {
+            self.login_cfg_status = "未能识别到当前平台的有效字段，请检查所选平台或粘贴完整请求头/JSON".into();
+        }
+        self.push_toast_now(self.login_cfg_status.clone());
+    }
+
+    pub fn save_login_config(&mut self) {
+        let platform = self.login_cfg_platform;
+        let specs = platform.fields();
+        match platform {
+            LoginConfigPlatform::LrtsApp => {
+                let mut map = self.config.lrts_auth.clone();
+                let mut updated = 0usize;
+                for (idx, spec) in specs.iter().enumerate() {
+                    let val = self
+                        .login_cfg_fields
+                        .get(idx)
+                        .map(|e| e.text.trim().to_string())
+                        .unwrap_or_default();
+                    if val.is_empty() {
+                        map.remove(spec.key);
+                    } else {
+                        map.insert(spec.key.to_string(), Value::String(val));
+                        updated += 1;
+                    }
+                }
+                if !map
+                    .get("token")
+                    .and_then(Value::as_str)
+                    .map(|s| !s.is_empty())
+                    .unwrap_or(false)
+                {
+                    self.login_cfg_status = "保存失败：懒人听书 App 认证缺少 token（登录令牌）".into();
+                    self.push_toast_now(self.login_cfg_status.clone());
+                    return;
+                }
+                if let Ok(pretty) = serde_json::to_string_pretty(&map) {
+                    self.lrts_auth_edit = TextEdit::new(&pretty);
+                }
+                self.config.lrts_auth = map.clone();
+                self.config.lrts_mode = "app".into();
+                write_lrts_auth_file(&map);
+                let cfg = self.config.clone();
+                self.worker.save_config_async(cfg);
+                self.login_cfg_status = format!(
+                    "已保存并替换 {}（共 {} 项），已自动切换为懒人 App 模式",
+                    platform.target_file_label(),
+                    updated
+                );
+                self.lrts_status = self.login_cfg_status.clone();
+                self.push_toast_now(self.login_cfg_status.clone());
+            }
+            LoginConfigPlatform::LrtsWechat => {
+                let raw_cookie = self
+                    .login_cfg_fields
+                    .first()
+                    .map(|e| e.text.trim().to_string())
+                    .unwrap_or_default();
+                let normalized = normalize_cookie(&raw_cookie);
+                let mode = self
+                    .login_cfg_fields
+                    .get(1)
+                    .map(|e| e.text.trim().to_string())
+                    .filter(|m| m == "app" || m == "wechat")
+                    .unwrap_or_else(|| "wechat".into());
+                self.config.lrts_cookie = normalized.clone();
+                self.config.lrts_mode = mode;
+                self.lrts_wechat_cookie_edit = TextEdit::new(&normalized);
+                self.worker.save_config_async(self.config.clone());
+                self.login_cfg_status = format!("已保存并替换 {} 中的 lrts_cookie", platform.target_file_label());
+                self.lrts_status = self.login_cfg_status.clone();
+                self.push_toast_now(self.login_cfg_status.clone());
+            }
+            LoginConfigPlatform::Ximalaya => {
+                let raw_cookie = self
+                    .login_cfg_fields
+                    .first()
+                    .map(|e| e.text.trim().to_string())
+                    .unwrap_or_default();
+                let normalized = normalize_cookie(&raw_cookie);
+                self.config.ximalaya_cookie = normalized.clone();
+                self.xm_cookie_edit = TextEdit::new(&normalized);
+                self.worker.save_config_async(self.config.clone());
+                self.login_cfg_status = format!("已保存并替换 {} 中的 ximalaya_cookie", platform.target_file_label());
+                self.xm_status = self.login_cfg_status.clone();
+                self.push_toast_now(self.login_cfg_status.clone());
+            }
+            LoginConfigPlatform::Qidian => {
+                let raw_cookie = self
+                    .login_cfg_fields
+                    .first()
+                    .map(|e| e.text.trim().to_string())
+                    .unwrap_or_default();
+                let normalized = normalize_cookie(&raw_cookie);
+                self.config.qidian_cookie = normalized.clone();
+                self.qd_cookie_edit = TextEdit::new(&normalized);
+                self.worker.save_config_async(self.config.clone());
+                self.login_cfg_status = format!("已保存并替换 {} 中的 qidian_cookie", platform.target_file_label());
+                self.qd_status = self.login_cfg_status.clone();
+                self.push_toast_now(self.login_cfg_status.clone());
+            }
+        }
     }
 
     // ------------------------------------------------------------------ //
