@@ -43,20 +43,14 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     // ===================================================================== //
     let brand_icon = if let Some(icon) = icons.map(|i| &i.app_icon) {
         row()
-            .size(30.0, 30.0)
+            .size(28.0, 28.0)
             .center()
-            .radius(8.0)
-            .fill(crate::ui::glass::rgb(26, 28, 38))
-            .border(1.0, Color::WHITE.alpha(0.16))
-            .shadow(2.0, 8.0, g.shadow_card)
-            .child(el().size(24.0, 24.0).radius(6.0).pixels(icon.pixels()))
+            .child(el().size(26.0, 26.0).pixels(icon.pixels()))
     } else {
-        el().size(28.0, 28.0)
-            .radius(8.0)
+        row()
+            .size(28.0, 28.0)
             .center()
-            .fill(g.accent_solid)
-            .border(1.0, Color::WHITE.alpha(0.25))
-            .child(text("♪").font(TextStyle::new(14.0, 700.0)).color(g.accent_contrast))
+            .child(text("♪").font(TextStyle::new(15.0, 700.0)).color(g.text_primary))
     };
 
     let brand = row()
