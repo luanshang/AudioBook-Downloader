@@ -8,7 +8,7 @@ use crate::core::qidian_api::{QidianBook, QidianChapter};
 use crate::core::settings::{
     self, AppConfig, BookshelfItem, ShortcutSettings, cover_cache_key, cover_cache_path,
     ensure_dir, local_cover_cache_path, local_spine_cache_path, normalize_cookie,
-    resolve_download_dir, spine_cache_path, write_lrts_auth_file,
+    resolve_download_dir, spine_cache_path, write_lrts_auth_file, write_qidian_auth_file,
 };
 use crate::core::ximalaya_api::{XimalayaClient, XimalayaQrStatus, XimalayaSearchItem, XimalayaTrack};
 use crate::player::AudioPlayer;
@@ -258,6 +258,7 @@ pub enum LrtsLoginMode {
 pub enum QidianLoginMode {
     WebQr,
     Cookie,
+    App,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -476,6 +477,7 @@ pub struct AppState {
     pub qd_login_open: bool,
     pub qd_login_mode: QidianLoginMode,
     pub qd_cookie_edit: TextEdit,
+    pub qd_auth_edit: TextEdit,
     pub qd_login_status: String,
 
     // 设置页状态（弹出式模态框）
@@ -516,6 +518,16 @@ impl AppState {
         let lrts_cookie = config.lrts_cookie.clone();
         let xm_cookie = config.ximalaya_cookie.clone();
         let qd_cookie = config.qidian_cookie.clone();
+        let qd_auth_text = if config.qidian_auth.is_empty() {
+            String::new()
+        } else {
+            serde_json::to_string_pretty(&config.qidian_auth).unwrap_or_default()
+        };
+        let qd_login_mode = if config.qidian_mode == "app" {
+            QidianLoginMode::App
+        } else {
+            QidianLoginMode::WebQr
+        };
         let show_disclaimer_modal = !config.disclaimer_acked;
         let show_onboarding = config.disclaimer_acked && !config.onboarding_done;
 
@@ -661,9 +673,10 @@ impl AppState {
             qd_current_chapter: None,
             qd_status: "就绪".into(),
             qd_login_open: false,
-            qd_login_mode: QidianLoginMode::WebQr,
+            qd_login_mode,
             qd_cookie_edit: TextEdit::new(&qd_cookie),
-            qd_login_status: "在浏览器扫码后可复制起点 Cookie 粘贴应用".into(),
+            qd_auth_edit: TextEdit::new(&qd_auth_text),
+            qd_login_status: "在浏览器通过账密或短信验证码登录后，复制起点 Cookie 粘贴应用".into(),
 
             settings_open: false,
             settings_cat: SettingsCategory::General,
@@ -2586,6 +2599,35 @@ impl AppState {
     }
 
     pub fn qd_apply_cookie(&mut self) {
+        if self.qd_login_mode == QidianLoginMode::App {
+            let raw = self.qd_auth_edit.text.trim().to_string();
+            if raw.is_empty() {
+                self.qd_login_status = "请输入起点 App 认证 JSON（或点击右侧「智能解析」）".into();
+                return;
+            }
+            match serde_json::from_str::<Value>(&raw) {
+                Ok(Value::Object(map)) => {
+                    if map.is_empty() {
+                        self.qd_login_status = "起点 App 认证 JSON 不能为空".into();
+                        return;
+                    }
+                    if let Ok(pretty) = serde_json::to_string_pretty(&map) {
+                        self.qd_auth_edit = TextEdit::new(&pretty);
+                    }
+                    self.config.qidian_auth = map.clone();
+                    self.config.qidian_mode = "app".into();
+                    write_qidian_auth_file(&map);
+                    self.worker.save_config_async(self.config.clone());
+                    self.qd_login_status = "起点 App 认证参数已应用并保存".into();
+                    self.qd_status = self.qd_login_status.clone();
+                    self.push_toast_now(self.qd_login_status.clone());
+                    self.qd_login_open = false;
+                }
+                Ok(_) => self.qd_login_status = "起点 App 认证 JSON 必须为对象格式".into(),
+                Err(e) => self.qd_login_status = format!("起点 App 认证 JSON 解析失败：{e}"),
+            }
+            return;
+        }
         let raw = self.qd_cookie_edit.text.trim();
         if raw.is_empty() {
             self.qd_login_status = "请输入起点 Cookie".into();
@@ -2593,6 +2635,7 @@ impl AppState {
         }
         let normalized = normalize_cookie(raw);
         self.config.qidian_cookie = normalized;
+        self.config.qidian_mode = "web".into();
         self.worker.save_config_async(self.config.clone());
         self.qd_login_status = "起点 Cookie 已应用并保存".into();
         self.qd_status = self.qd_login_status.clone();
@@ -2628,6 +2671,12 @@ impl AppState {
                     self.config.lrts_auth = file_auth;
                 }
             }
+        } else if platform == LoginConfigPlatform::QidianApp {
+            if let Some(qd_auth) = settings::read_qidian_auth_file() {
+                if !qd_auth.is_empty() {
+                    self.config.qidian_auth = qd_auth;
+                }
+            }
         }
         let mut fields = Vec::with_capacity(platform.fields().len());
         for spec in platform.fields() {
@@ -2656,6 +2705,17 @@ impl AppState {
                     "qidian_cookie" => self.config.qidian_cookie.clone(),
                     _ => String::new(),
                 },
+                LoginConfigPlatform::QidianApp => self
+                    .config
+                    .qidian_auth
+                    .get(spec.key)
+                    .map(|v| match v {
+                        Value::String(s) => s.clone(),
+                        Value::Number(n) => n.to_string(),
+                        Value::Bool(b) => b.to_string(),
+                        _ => String::new(),
+                    })
+                    .unwrap_or_default(),
             };
             fields.push(TextEdit::new(&val));
         }
@@ -2780,9 +2840,46 @@ impl AppState {
                     .unwrap_or_default();
                 let normalized = normalize_cookie(&raw_cookie);
                 self.config.qidian_cookie = normalized.clone();
+                self.config.qidian_mode = "web".into();
                 self.qd_cookie_edit = TextEdit::new(&normalized);
                 self.worker.save_config_async(self.config.clone());
                 self.login_cfg_status = format!("已保存并替换 {} 中的 qidian_cookie", platform.target_file_label());
+                self.qd_status = self.login_cfg_status.clone();
+                self.push_toast_now(self.login_cfg_status.clone());
+            }
+            LoginConfigPlatform::QidianApp => {
+                let mut map = self.config.qidian_auth.clone();
+                let mut updated = 0usize;
+                for (idx, spec) in specs.iter().enumerate() {
+                    let val = self
+                        .login_cfg_fields
+                        .get(idx)
+                        .map(|e| e.text.trim().to_string())
+                        .unwrap_or_default();
+                    if val.is_empty() {
+                        map.remove(spec.key);
+                    } else {
+                        map.insert(spec.key.to_string(), Value::String(val));
+                        updated += 1;
+                    }
+                }
+                if updated == 0 {
+                    self.login_cfg_status = "保存失败：请至少填写一项起点 App 认证字段".into();
+                    self.push_toast_now(self.login_cfg_status.clone());
+                    return;
+                }
+                if let Ok(pretty) = serde_json::to_string_pretty(&map) {
+                    self.qd_auth_edit = TextEdit::new(&pretty);
+                }
+                self.config.qidian_auth = map.clone();
+                self.config.qidian_mode = "app".into();
+                write_qidian_auth_file(&map);
+                self.worker.save_config_async(self.config.clone());
+                self.login_cfg_status = format!(
+                    "已保存并替换 {}（共 {} 项），已自动切换为起点 App 模式",
+                    platform.target_file_label(),
+                    updated
+                );
                 self.qd_status = self.login_cfg_status.clone();
                 self.push_toast_now(self.login_cfg_status.clone());
             }

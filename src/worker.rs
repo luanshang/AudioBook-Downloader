@@ -855,7 +855,7 @@ impl Worker {
                 }
             }
 
-            let client = QidianClient::new(cfg.qidian_cookie);
+            let client = QidianClient::with_auth(cfg.qidian_cookie, cfg.qidian_mode, cfg.qidian_auth);
             let res = client.search(&keyword, 1, 50);
             if let Ok(ref books) = res {
                 if let (Ok(mut c), Ok(v)) = (cache.lock(), serde_json::to_value(books)) {
@@ -879,7 +879,7 @@ impl Worker {
                 }
             }
 
-            let client = QidianClient::new(cfg.qidian_cookie);
+            let client = QidianClient::with_auth(cfg.qidian_cookie, cfg.qidian_mode, cfg.qidian_auth);
             let res = client.load_book(&adid);
             if let Ok(ref book) = res {
                 if let (Ok(mut c), Ok(v)) = (cache.lock(), serde_json::to_value(book)) {
@@ -900,7 +900,7 @@ impl Worker {
         chapter_index: usize,
     ) {
         self.spawn(move |tx, waker, _| {
-            let client = QidianClient::new(cfg.qidian_cookie);
+            let client = QidianClient::with_auth(cfg.qidian_cookie, cfg.qidian_mode, cfg.qidian_auth);
             let result = client.play_url(&adid, &acid, cfg.auto_downgrade_encrypted);
             Self::emit(
                 &tx,
@@ -1044,7 +1044,7 @@ impl Worker {
                         client.fetch_cover_url(&album_id).unwrap_or_default()
                     }
                     "qidian" => {
-                        let client = QidianClient::new(cfg.qidian_cookie);
+                        let client = QidianClient::with_auth(cfg.qidian_cookie, cfg.qidian_mode, cfg.qidian_auth);
                         client.fetch_cover_url(&album_id).unwrap_or_default()
                     }
                     _ => String::new(),

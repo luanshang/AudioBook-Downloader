@@ -154,6 +154,9 @@ pub struct AppConfig {
     pub lrts_cookie: String,
     pub lrts_auth: Map<String, Value>,
     pub qidian_cookie: String,
+    /// "web" | "app"
+    pub qidian_mode: String,
+    pub qidian_auth: Map<String, Value>,
     pub ximalaya_cookie: String,
     /// 书架收藏的专辑列表
     pub bookshelf: Vec<BookshelfItem>,
@@ -210,6 +213,8 @@ impl Default for AppConfig {
             lrts_cookie: String::new(),
             lrts_auth: Map::new(),
             qidian_cookie: String::new(),
+            qidian_mode: "web".to_string(),
+            qidian_auth: Map::new(),
             ximalaya_cookie: String::new(),
             bookshelf: Vec::new(),
             bookshelf_view_mode: "spine".to_string(),
@@ -279,6 +284,10 @@ pub fn lrts_auth_file() -> PathBuf {
     config_dir().join("lrts_app_auth.json")
 }
 
+pub fn qidian_auth_file() -> PathBuf {
+    config_dir().join("qidian_app_auth.json")
+}
+
 fn settings_file() -> PathBuf {
     config_dir().join("settings.json")
 }
@@ -335,6 +344,28 @@ pub fn write_lrts_auth_file(auth: &Map<String, Value>) {
     }
 }
 
+pub fn read_qidian_auth_file() -> Option<Map<String, Value>> {
+    let path = qidian_auth_file();
+    let text = std::fs::read_to_string(&path).ok()?;
+    let val: Value = serde_json::from_str(&text).ok()?;
+    val.as_object().cloned()
+}
+
+pub fn write_qidian_auth_file(auth: &Map<String, Value>) {
+    let path = qidian_auth_file();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    match serde_json::to_string_pretty(auth) {
+        Ok(text) => {
+            if let Err(e) = std::fs::write(&path, format!("{text}\n")) {
+                logger::warn("settings", &format!("保存起点 App 认证文件失败：{e}"));
+            }
+        }
+        Err(e) => logger::warn("settings", &format!("序列化起点 App 认证参数失败：{e}")),
+    }
+}
+
 pub fn load_config() -> AppConfig {
     let mut cfg = std::fs::read_to_string(settings_file())
         .ok()
@@ -345,6 +376,11 @@ pub fn load_config() -> AppConfig {
     if let Some(file_auth) = read_lrts_auth_file() {
         if !file_auth.is_empty() {
             cfg.lrts_auth = file_auth;
+        }
+    }
+    if let Some(qd_auth) = read_qidian_auth_file() {
+        if !qd_auth.is_empty() {
+            cfg.qidian_auth = qd_auth;
         }
     }
     cfg

@@ -28,12 +28,28 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                         .color(g.text_primary),
                 )
                 .child(
-                    glass_pill(g, false)
+                    glass_pill(g, !s.config.qidian_cookie.is_empty() || !s.config.qidian_auth.is_empty())
                         .key("qd-login-btn")
                         .h(30.0)
                         .px(12.0)
                         .on_press(|s: &mut AppState| s.qd_login_open = true)
-                        .child(text("用户登录").font(TextStyle::new(12.0, 500.0)).color(g.text_primary)),
+                        .child(
+                            text(if s.config.qidian_mode == "app" && !s.config.qidian_auth.is_empty() {
+                                "已登录（App 模式）"
+                            } else if !s.config.qidian_cookie.is_empty() {
+                                "已登录（Cookie）"
+                            } else {
+                                "账密 / App 登录"
+                            })
+                            .font(TextStyle::new(12.0, 500.0))
+                            .color(
+                                if !s.config.qidian_cookie.is_empty() || !s.config.qidian_auth.is_empty() {
+                                    g.accent_contrast
+                                } else {
+                                    g.text_primary
+                                },
+                            ),
+                        ),
                 )
                 .child(el().grow(1.0))
                 .child(
@@ -333,16 +349,21 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
 
 fn build_login_dialog(s: &AppState, k: &Kit, layer: &mut Vec<El>) {
     let modes = col()
-        .w(150.0)
+        .w(168.0)
         .gap(10.0)
         .child(
-            RadioItem::new("网页扫码登录", s.qd_login_mode == QidianLoginMode::WebQr)
+            RadioItem::new("网页账密 / 验证码", s.qd_login_mode == QidianLoginMode::WebQr)
                 .on_select(|s: &mut AppState| s.qd_login_mode = QidianLoginMode::WebQr)
                 .build(k),
         )
         .child(
             RadioItem::new("手动粘贴 Cookie", s.qd_login_mode == QidianLoginMode::Cookie)
                 .on_select(|s: &mut AppState| s.qd_login_mode = QidianLoginMode::Cookie)
+                .build(k),
+        )
+        .child(
+            RadioItem::new("App 抓包登录", s.qd_login_mode == QidianLoginMode::App)
+                .on_select(|s: &mut AppState| s.qd_login_mode = QidianLoginMode::App)
                 .build(k),
         );
 
@@ -351,7 +372,7 @@ fn build_login_dialog(s: &AppState, k: &Kit, layer: &mut Vec<El>) {
             .grow(1.0)
             .gap(10.0)
             .child(
-                text("在浏览器打开起点页面完成扫码登录，然后复制 Cookie 切换到左侧“手动粘贴 Cookie”应用。起点认证与懒人听书相互独立。")
+                text("起点网页端支持「账号密码」与「手机短信验证码」登录。在浏览器完成登录后，按 F12 复制起点域名请求中的 Cookie，切换到左侧「手动粘贴 Cookie」（或侧栏「登录配置 → 智能解析」）保存应用。起点认证与懒人听书相互独立。")
                     .font(k.ty.text_small)
                     .color(k.c.text_muted)
                     .wrap()
@@ -359,10 +380,10 @@ fn build_login_dialog(s: &AppState, k: &Kit, layer: &mut Vec<El>) {
             )
             .child(
                 row().gap(8.0).child(
-                    Button::new("打开起点扫码登录")
+                    Button::new("打开起点登录页（账密 / 验证码）")
                         .variant(ButtonVariant::Neutral)
                         .on_press_tx(|_: &mut AppState, tx: &mut Tx| {
-                            let _ = tx.open_url("https://my.qidian.com/?ticket=");
+                            let _ = tx.open_url("https://my.qidian.com/");
                         })
                         .build(k),
                 ),
@@ -396,6 +417,56 @@ fn build_login_dialog(s: &AppState, k: &Kit, layer: &mut Vec<El>) {
                     .scroll_bar(true)
                     .on_edit(|s: &mut AppState| &mut s.qd_cookie_edit)
                     .build(k)
+                    .w_full(),
+            ),
+        QidianLoginMode::App => col()
+            .grow(1.0)
+            .min_w(0.0)
+            .gap(10.0)
+            .child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .justify_between()
+                    .gap(8.0)
+                    .child(
+                        text("粘贴起点 App 抓包整理的认证 JSON（保存至 config/qidian_app_auth.json）：")
+                            .font(k.ty.text_small)
+                            .color(k.c.text_muted)
+                            .wrap()
+                            .grow(1.0)
+                            .min_w(0.0),
+                    )
+                    .child(
+                        Button::new("智能解析填充")
+                            .variant(ButtonVariant::Neutral)
+                            .on_press(|s: &mut AppState| {
+                                s.qd_login_open = false;
+                                s.open_login_config(Some(
+                                    crate::ui::login_config::LoginConfigPlatform::QidianApp,
+                                ));
+                            })
+                            .build(k),
+                    ),
+            )
+            .child(
+                TextArea::new(&s.qd_auth_edit)
+                    .label("起点 App 认证 JSON")
+                    .placeholder("{\"Cookie\":\"...\",\"YWGuid\":\"...\",\"QIMEI36\":\"...\",\"User-Agent\":\"...\"}")
+                    .width(None)
+                    .rows(6)
+                    .max_height(150.0)
+                    .wrap_anywhere()
+                    .scroll_bar(true)
+                    .on_edit(|s: &mut AppState| &mut s.qd_auth_edit)
+                    .build(k)
+                    .w_full(),
+            )
+            .child(
+                text(&s.qd_login_status)
+                    .font(k.ty.text_small)
+                    .color(k.c.text_muted)
+                    .wrap()
                     .w_full(),
             ),
     };

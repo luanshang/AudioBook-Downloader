@@ -6,7 +6,7 @@
 //! - 喜马拉雅 (Cookie -> `config/settings.json`)
 //! - 起点听书 (Cookie -> `config/settings.json`)
 
-use crate::core::settings::{config_dir, lrts_auth_file, normalize_cookie};
+use crate::core::settings::{config_dir, lrts_auth_file, normalize_cookie, qidian_auth_file};
 use crate::ui::glass::{
     GlassTheme, glass_badge, glass_card, glass_modal_panel, glass_pill, icon_sparkle,
 };
@@ -25,14 +25,16 @@ pub enum LoginConfigPlatform {
     LrtsWechat,
     Ximalaya,
     Qidian,
+    QidianApp,
 }
 
 impl LoginConfigPlatform {
-    pub const ALL: [LoginConfigPlatform; 4] = [
+    pub const ALL: [LoginConfigPlatform; 5] = [
         Self::LrtsApp,
         Self::LrtsWechat,
         Self::Ximalaya,
         Self::Qidian,
+        Self::QidianApp,
     ];
 
     pub fn label(self) -> &'static str {
@@ -40,13 +42,15 @@ impl LoginConfigPlatform {
             Self::LrtsApp => "懒人听书 (App)",
             Self::LrtsWechat => "懒人听书 (微信)",
             Self::Ximalaya => "喜马拉雅",
-            Self::Qidian => "起点听书",
+            Self::Qidian => "起点听书 (网页)",
+            Self::QidianApp => "起点听书 (App)",
         }
     }
 
     pub fn target_file_label(self) -> &'static str {
         match self {
             Self::LrtsApp => "config/lrts_app_auth.json",
+            Self::QidianApp => "config/qidian_app_auth.json",
             Self::LrtsWechat | Self::Ximalaya | Self::Qidian => "config/settings.json",
         }
     }
@@ -54,6 +58,7 @@ impl LoginConfigPlatform {
     pub fn target_file_path(self) -> PathBuf {
         match self {
             Self::LrtsApp => lrts_auth_file(),
+            Self::QidianApp => qidian_auth_file(),
             Self::LrtsWechat | Self::Ximalaya | Self::Qidian => {
                 config_dir().join("settings.json")
             }
@@ -63,7 +68,7 @@ impl LoginConfigPlatform {
     pub fn from_guide_doc(doc: GuideDoc) -> Self {
         match doc {
             GuideDoc::XmManualSniff | GuideDoc::XmAiSniff => Self::Ximalaya,
-            GuideDoc::QdManualSniff | GuideDoc::QdAiSniff => Self::Qidian,
+            GuideDoc::QdManualSniff | GuideDoc::QdAiSniff => Self::QidianApp,
             _ => Self::LrtsApp,
         }
     }
@@ -74,6 +79,7 @@ impl LoginConfigPlatform {
             Self::LrtsWechat => LRTS_WECHAT_FIELDS,
             Self::Ximalaya => XIMALAYA_FIELDS,
             Self::Qidian => QIDIAN_FIELDS,
+            Self::QidianApp => QIDIAN_APP_FIELDS,
         }
     }
 }
@@ -138,9 +144,22 @@ pub const XIMALAYA_FIELDS: &[LoginFieldSpec] = &[
 pub const QIDIAN_FIELDS: &[LoginFieldSpec] = &[
     LoginFieldSpec {
         key: "qidian_cookie",
-        zh: "起点听书登录 Cookie",
+        zh: "起点网页登录 Cookie",
         placeholder: "包含 _csrfToken / ywguid 等字段的完整 Cookie",
     },
+];
+
+pub const QIDIAN_APP_FIELDS: &[LoginFieldSpec] = &[
+    LoginFieldSpec { key: "Cookie", zh: "起点 App 登录 Cookie", placeholder: "抓包请求头中的完整 Cookie" },
+    LoginFieldSpec { key: "YWGuid", zh: "阅文用户 ID", placeholder: "抓包请求中的 ywguid / YWGuid" },
+    LoginFieldSpec { key: "_csrfToken", zh: "CSRF 校验令牌", placeholder: "抓包中的 _csrfToken" },
+    LoginFieldSpec { key: "token", zh: "登录令牌", placeholder: "抓包请求中的 token（如有）" },
+    LoginFieldSpec { key: "Authorization", zh: "身份认证头", placeholder: "请求头中的 Authorization（如有）" },
+    LoginFieldSpec { key: "QIMEI36", zh: "腾讯设备指纹 QIMEI36", placeholder: "请求头中的 QIMEI36 / qimei36" },
+    LoginFieldSpec { key: "User-Agent", zh: "客户端标识 UA", placeholder: "起点读书 App 的 User-Agent" },
+    LoginFieldSpec { key: "Referer", zh: "来源页面", placeholder: "如 https://my.qidian.com/" },
+    LoginFieldSpec { key: "Host", zh: "接口主机域名", placeholder: "如 qdcg.qidian.com" },
+    LoginFieldSpec { key: "appId", zh: "应用 ID", placeholder: "如 10" },
 ];
 
 /// 将任意大小写/别名键归一化为当前平台的目标 JSON 键名。
@@ -179,6 +198,15 @@ fn canonical_key(platform: LoginConfigPlatform, raw_key: &str) -> Option<&'stati
         },
         LoginConfigPlatform::Qidian => match lower.as_str() {
             "cookie" | "qd_cookie" | "qidian_cookie" => Some("qidian_cookie"),
+            _ => None,
+        },
+        LoginConfigPlatform::QidianApp => match lower.as_str() {
+            "cookie" | "qd_cookie" | "qidian_cookie" => Some("Cookie"),
+            "ywguid" | "uid" | "userid" => Some("YWGuid"),
+            "_csrftoken" | "csrftoken" => Some("_csrfToken"),
+            "user_agent" | "ua" => Some("User-Agent"),
+            "qimei" | "qimei36" => Some("QIMEI36"),
+            "appid" => Some("appId"),
             _ => None,
         },
     }

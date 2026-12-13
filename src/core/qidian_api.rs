@@ -1,9 +1,9 @@
 //! 起点听书客户端：搜索书籍、加载详情与章节列表、获取播放地址。
 
 use reqwest::blocking::Client;
-use reqwest::header::{COOKIE, HeaderMap, HeaderValue, REFERER, USER_AGENT};
+use reqwest::header::{COOKIE, HeaderMap, HeaderName, HeaderValue, REFERER, USER_AGENT};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::time::Duration;
 
 const QDCG_BASE: &str = "https://qdcg.qidian.com";
@@ -37,26 +37,89 @@ pub struct QidianBookResult {
 pub struct QidianClient {
     client: Client,
     cookie: String,
+    mode: String,
+    auth: Map<String, Value>,
 }
 
 impl QidianClient {
     pub fn new(cookie: String) -> Self {
+        Self::with_auth(cookie, "web".into(), Map::new())
+    }
+
+    pub fn with_auth(cookie: String, mode: String, auth: Map<String, Value>) -> Self {
         let client = Client::builder()
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(20))
             .build()
             .unwrap_or_else(|_| Client::new());
-        Self { client, cookie }
+        Self {
+            client,
+            cookie,
+            mode: if mode.is_empty() { "web".into() } else { mode },
+            auth,
+        }
+    }
+
+    fn auth_str(&self, key: &str) -> String {
+        self.auth
+            .get(key)
+            .and_then(|v| match v {
+                Value::String(s) => Some(s.clone()),
+                Value::Number(n) => Some(n.to_string()),
+                _ => None,
+            })
+            .unwrap_or_default()
+            .trim()
+            .to_string()
     }
 
     fn headers(&self) -> HeaderMap {
         let mut h = HeaderMap::new();
-        h.insert(USER_AGENT, HeaderValue::from_static(UA));
+        let ua = if self.mode == "app" && !self.auth_str("User-Agent").is_empty() {
+            self.auth_str("User-Agent")
+        } else {
+            UA.to_string()
+        };
+        if let Ok(v) = HeaderValue::from_str(&ua) {
+            h.insert(USER_AGENT, v);
+        }
         h.insert("Accept", HeaderValue::from_static("*/*"));
-        h.insert(REFERER, HeaderValue::from_static("https://my.qidian.com/"));
-        if !self.cookie.trim().is_empty() {
-            if let Ok(v) = HeaderValue::from_str(self.cookie.trim()) {
+        let referer = if self.mode == "app" && !self.auth_str("Referer").is_empty() {
+            self.auth_str("Referer")
+        } else {
+            "https://my.qidian.com/".to_string()
+        };
+        if let Ok(v) = HeaderValue::from_str(&referer) {
+            h.insert(REFERER, v);
+        }
+
+        let raw_cookie = if self.mode == "app" && !self.auth_str("Cookie").is_empty() {
+            self.auth_str("Cookie")
+        } else {
+            self.cookie.clone()
+        };
+        let clean_cookie: String = raw_cookie
+            .trim()
+            .chars()
+            .filter(|&c| c.is_ascii() && !c.is_ascii_control())
+            .collect();
+        if !clean_cookie.is_empty() {
+            if let Ok(v) = HeaderValue::from_str(&clean_cookie) {
                 h.insert(COOKIE, v);
+            }
+        }
+
+        if self.mode == "app" {
+            for key in ["Authorization", "QIMEI36", "YWGuid", "token", "appId", "_csrfToken"] {
+                let val = self.auth_str(key);
+                if !val.is_empty() {
+                    if let (Ok(name), Ok(hv)) = (
+                        HeaderName::from_bytes(key.as_bytes()),
+                        HeaderValue::from_str(&val),
+                    ) {
+                        h.insert(name, hv);
+                    }
+                }
             }
         }
         h
