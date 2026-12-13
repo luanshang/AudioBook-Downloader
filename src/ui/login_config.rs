@@ -6,7 +6,10 @@
 //! - 喜马拉雅 (Cookie -> `config/settings.json`)
 //! - 起点听书 (Cookie -> `config/settings.json`)
 
-use crate::core::settings::{config_dir, lrts_auth_file, normalize_cookie, qidian_auth_file};
+use crate::core::settings::{
+    config_dir, lrts_auth_file, normalize_cookie, qidian_auth_file, ximalaya_auth_file,
+};
+use crate::core::ximalaya_api::parse_ximalaya_capture;
 use crate::ui::glass::{
     GlassTheme, glass_badge, glass_card, glass_modal_panel, glass_pill, icon_sparkle,
 };
@@ -24,15 +27,17 @@ pub enum LoginConfigPlatform {
     LrtsApp,
     LrtsWechat,
     Ximalaya,
+    XimalayaClient,
     Qidian,
     QidianApp,
 }
 
 impl LoginConfigPlatform {
-    pub const ALL: [LoginConfigPlatform; 5] = [
+    pub const ALL: [LoginConfigPlatform; 6] = [
         Self::LrtsApp,
         Self::LrtsWechat,
         Self::Ximalaya,
+        Self::XimalayaClient,
         Self::Qidian,
         Self::QidianApp,
     ];
@@ -41,7 +46,8 @@ impl LoginConfigPlatform {
         match self {
             Self::LrtsApp => "懒人听书 (App)",
             Self::LrtsWechat => "懒人听书 (微信)",
-            Self::Ximalaya => "喜马拉雅",
+            Self::Ximalaya => "喜马拉雅 (网页)",
+            Self::XimalayaClient => "喜马拉雅 (PC 客户端)",
             Self::Qidian => "起点听书 (网页)",
             Self::QidianApp => "起点听书 (App)",
         }
@@ -50,6 +56,7 @@ impl LoginConfigPlatform {
     pub fn target_file_label(self) -> &'static str {
         match self {
             Self::LrtsApp => "config/lrts_app_auth.json",
+            Self::XimalayaClient => "config/ximalaya_client_auth.json",
             Self::QidianApp => "config/qidian_app_auth.json",
             Self::LrtsWechat | Self::Ximalaya | Self::Qidian => "config/settings.json",
         }
@@ -58,6 +65,7 @@ impl LoginConfigPlatform {
     pub fn target_file_path(self) -> PathBuf {
         match self {
             Self::LrtsApp => lrts_auth_file(),
+            Self::XimalayaClient => ximalaya_auth_file(),
             Self::QidianApp => qidian_auth_file(),
             Self::LrtsWechat | Self::Ximalaya | Self::Qidian => {
                 config_dir().join("settings.json")
@@ -67,7 +75,7 @@ impl LoginConfigPlatform {
 
     pub fn from_guide_doc(doc: GuideDoc) -> Self {
         match doc {
-            GuideDoc::XmManualSniff | GuideDoc::XmAiSniff => Self::Ximalaya,
+            GuideDoc::XmManualSniff | GuideDoc::XmAiSniff => Self::XimalayaClient,
             GuideDoc::QdManualSniff | GuideDoc::QdAiSniff => Self::QidianApp,
             _ => Self::LrtsApp,
         }
@@ -78,6 +86,7 @@ impl LoginConfigPlatform {
             Self::LrtsApp => LRTS_APP_FIELDS,
             Self::LrtsWechat => LRTS_WECHAT_FIELDS,
             Self::Ximalaya => XIMALAYA_FIELDS,
+            Self::XimalayaClient => XIMALAYA_CLIENT_FIELDS,
             Self::Qidian => QIDIAN_FIELDS,
             Self::QidianApp => QIDIAN_APP_FIELDS,
         }
@@ -136,8 +145,41 @@ pub const LRTS_WECHAT_FIELDS: &[LoginFieldSpec] = &[
 pub const XIMALAYA_FIELDS: &[LoginFieldSpec] = &[
     LoginFieldSpec {
         key: "ximalaya_cookie",
-        zh: "喜马拉雅登录 Cookie",
+        zh: "喜马拉雅网页 Cookie",
         placeholder: "包含 1&_token=... 等字段的完整 Cookie",
+    },
+];
+
+pub const XIMALAYA_CLIENT_FIELDS: &[LoginFieldSpec] = &[
+    LoginFieldSpec {
+        key: "1&_token",
+        zh: "PC 客户端登录令牌",
+        placeholder: "如 <uid>&<token>（抓包 Cookie 中的 1&_token）",
+    },
+    LoginFieldSpec {
+        key: "1&_device",
+        zh: "PC 客户端设备标识",
+        placeholder: "如 win32&<uuid>&4.0.15",
+    },
+    LoginFieldSpec {
+        key: "1_l_flag",
+        zh: "登录状态标记",
+        placeholder: "抓包 Cookie 中的 1_l_flag（可选）",
+    },
+    LoginFieldSpec {
+        key: "1&remember_me",
+        zh: "记住登录状态",
+        placeholder: "通常为 y",
+    },
+    LoginFieldSpec {
+        key: "User-Agent",
+        zh: "PC 客户端标识 UA",
+        placeholder: "Electron/19.1.1 4.0.15（留空自动使用内置 PC UA）",
+    },
+    LoginFieldSpec {
+        key: "Cookie",
+        zh: "完整喜马拉雅 Cookie",
+        placeholder: "智能解析后自动提取并规范化",
     },
 ];
 
@@ -194,6 +236,15 @@ fn canonical_key(platform: LoginConfigPlatform, raw_key: &str) -> Option<&'stati
         },
         LoginConfigPlatform::Ximalaya => match lower.as_str() {
             "cookie" | "xm_cookie" | "ximalaya_cookie" => Some("ximalaya_cookie"),
+            _ => None,
+        },
+        LoginConfigPlatform::XimalayaClient => match lower.as_str() {
+            "cookie" | "xm_cookie" | "ximalaya_cookie" => Some("Cookie"),
+            "1&_token" | "token" => Some("1&_token"),
+            "1&_device" | "device" => Some("1&_device"),
+            "1_l_flag" => Some("1_l_flag"),
+            "1&remember_me" | "remember_me" => Some("1&remember_me"),
+            "user_agent" | "user-agent" | "ua" => Some("User-Agent"),
             _ => None,
         },
         LoginConfigPlatform::Qidian => match lower.as_str() {
@@ -372,6 +423,22 @@ pub fn smart_parse_login_input(
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return out;
+    }
+
+    // 喜马拉雅 PC 客户端：专用解析器自动拆分 1&_token / 1&_device / 1_l_flag / User-Agent 并过滤第三方噪声
+    if platform == LoginConfigPlatform::XimalayaClient {
+        let (clean_cookie, auth) = parse_ximalaya_capture(trimmed);
+        for (k, v) in auth {
+            if let Some(s) = v.as_str() {
+                put_if_matched(platform, &mut out, &k, s);
+            }
+        }
+        if !clean_cookie.is_empty() && !out.contains_key("Cookie") {
+            out.insert("Cookie", clean_cookie);
+        }
+        if !out.is_empty() {
+            return out;
+        }
     }
 
     // 1. 尝试直接解析 JSON 或提取文本中的首个 JSON 对象（含 ```json ... ```）

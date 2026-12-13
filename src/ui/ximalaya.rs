@@ -1,8 +1,8 @@
 //! 喜马拉雅液态玻璃页面：专辑解析、试听、批量下载、Cookie/扫码登录。
 
-use crate::core::settings::normalize_cookie;
+use crate::core::ximalaya_api::XimalayaThirdParty;
 use crate::ui::glass::{GlassTheme, glass_badge, glass_card, glass_modal_panel, glass_pill, glass_row};
-use crate::ui::state::{AppState, OpenSelect};
+use crate::ui::state::{AppState, OpenSelect, XimalayaLoginTab};
 use crate::ui::{
     album_cover_thumb, fmt_duration, player_bar, scrollable_box, scrollable_box_xy,
     track_table_header,
@@ -58,11 +58,19 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                         .on_press(|s: &mut AppState| s.xm_open_login())
                         .child(
                             text(if !s.xm_user_name.is_empty() {
-                                format!("已登录：{}", s.xm_user_name)
+                                if s.config.ximalaya_mode == "pc_client" {
+                                    format!("已登录：{}（PC）", s.xm_user_name)
+                                } else {
+                                    format!("已登录：{}", s.xm_user_name)
+                                }
                             } else if !s.config.ximalaya_cookie.is_empty() {
-                                "已登录（Cookie）".to_string()
+                                if s.config.ximalaya_mode == "pc_client" {
+                                    "已登录（PC 客户端）".to_string()
+                                } else {
+                                    "已登录（Cookie）".to_string()
+                                }
                             } else {
-                                "扫码 / Cookie 登录".to_string()
+                                "客户端 / 第三方登录".to_string()
                             })
                             .font(TextStyle::new(12.0, 500.0))
                             .color(if !s.config.ximalaya_cookie.is_empty() {
@@ -427,120 +435,340 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
         .child(scrollable_box_xy("xm-tracks-scroll", k, tracks_col));
 
     if s.xm_login_open {
-        let qr_box = col()
-            .w(210.0)
-            .center()
-            .gap(10.0)
+        let tab = s.xm_login_tab;
+        let tabs = row()
+            .w_full()
+            .gap(8.0)
+            .center_y()
             .child(
-                row()
-                    .size(184.0, 184.0)
-                    .center()
-                    .radius(12.0)
-                    .fill(Color::WHITE)
-                    .border(1.0, g.rim_subtle)
-                    .child(if let Some(img) = &s.xm_qr_image {
-                        el().size(168.0, 168.0).pixels(img.pixels())
-                    } else if s.xm_qr_loading {
-                        Spinner::new().size(28.0).build(k)
-                    } else {
-                        text("点击刷新获取二维码")
-                            .font(TextStyle::new(11.5, 500.0))
-                            .color(Color::BLACK.alpha(0.6))
-                    }),
-            )
-            .child(
-                text(if s.xm_qr_status.is_empty() {
-                    "请使用手机「喜马拉雅」App 扫码登录".to_string()
-                } else {
-                    s.xm_qr_status.clone()
-                })
-                .font(TextStyle::new(11.5, 500.0))
-                .color(g.text_secondary)
-                .wrap()
-                .w_full(),
-            )
-            .child(
-                glass_pill(g, false)
-                    .key("xm-qr-refresh")
-                    .h(28.0)
-                    .px(12.0)
-                    .on_press(|s: &mut AppState| s.xm_refresh_qr())
+                glass_pill(g, tab == XimalayaLoginTab::PcQr)
+                    .key("xm-tab-pc-qr")
+                    .h(30.0)
+                    .px(13.0)
+                    .on_press(|s: &mut AppState| s.xm_switch_login_tab(XimalayaLoginTab::PcQr))
                     .child(
-                        text("刷新二维码")
-                            .font(TextStyle::new(11.5, 500.0))
-                            .color(g.text_primary),
+                        text("PC 客户端扫码")
+                            .font(TextStyle::new(12.0, if tab == XimalayaLoginTab::PcQr { 650.0 } else { 500.0 }))
+                            .color(if tab == XimalayaLoginTab::PcQr { g.accent_contrast } else { g.text_primary }),
+                    ),
+            )
+            .child(
+                glass_pill(g, tab == XimalayaLoginTab::ThirdParty)
+                    .key("xm-tab-thirdparty")
+                    .h(30.0)
+                    .px(13.0)
+                    .on_press(|s: &mut AppState| s.xm_switch_login_tab(XimalayaLoginTab::ThirdParty))
+                    .child(
+                        text("微信 / QQ 第三方登录")
+                            .font(TextStyle::new(12.0, if tab == XimalayaLoginTab::ThirdParty { 650.0 } else { 500.0 }))
+                            .color(if tab == XimalayaLoginTab::ThirdParty { g.accent_contrast } else { g.text_primary }),
+                    ),
+            )
+            .child(
+                glass_pill(g, tab == XimalayaLoginTab::ClientCapture)
+                    .key("xm-tab-capture")
+                    .h(30.0)
+                    .px(13.0)
+                    .on_press(|s: &mut AppState| s.xm_switch_login_tab(XimalayaLoginTab::ClientCapture))
+                    .child(
+                        text("PC 客户端抓包 / Cookie")
+                            .font(TextStyle::new(12.0, if tab == XimalayaLoginTab::ClientCapture { 650.0 } else { 500.0 }))
+                            .color(if tab == XimalayaLoginTab::ClientCapture { g.accent_contrast } else { g.text_primary }),
                     ),
             );
 
-        let manual_box = col()
-            .grow(1.0)
-            .min_w(0.0)
-            .gap(10.0)
-            .child(
-                text("方式一：左侧直接扫码（推荐）")
-                    .font(TextStyle::new(12.5, 600.0))
-                    .color(g.text_primary),
-            )
-            .child(
-                text("打开手机「喜马拉雅」App 扫一扫左侧二维码，手机点击确认后软件将自动保存登录态并自动关闭本窗口。")
-                    .font(TextStyle::new(11.5, 400.0))
-                    .color(g.text_muted)
-                    .wrap()
-                    .w_full(),
-            )
-            .child(
-                text("方式二：手动粘贴 Cookie（可选）")
-                    .font(TextStyle::new(12.5, 600.0))
-                    .color(g.text_primary)
-                    .pt(4.0),
-            )
-            .child(
-                TextArea::new(&s.xm_cookie_edit)
-                    .label("喜马拉雅 Cookie")
-                    .placeholder("粘贴浏览器或抓包获取的喜马拉雅 Cookie（如 1&_token=...）")
-                    .width(None)
-                    .rows(4)
-                    .max_height(110.0)
-                    .wrap_anywhere()
-                    .scroll_bar(true)
-                    .on_edit(|s: &mut AppState| &mut s.xm_cookie_edit)
-                    .build(k)
-                    .w_full(),
-            )
-            .child(
-                row()
-                    .w_full()
-                    .justify_end()
-                    .gap(8.0)
+        let body = match tab {
+            XimalayaLoginTab::PcQr => {
+                let qr_box = col()
+                    .w(210.0)
+                    .center()
+                    .gap(10.0)
                     .child(
-                        glass_pill(g, false)
-                            .key("xm-login-cancel")
-                            .h(30.0)
-                            .px(14.0)
-                            .on_press(|s: &mut AppState| s.xm_close_login())
-                            .child(text("取消").font(TextStyle::new(12.0, 500.0)).color(g.text_secondary)),
+                        row()
+                            .size(184.0, 184.0)
+                            .center()
+                            .radius(12.0)
+                            .fill(Color::WHITE)
+                            .border(1.0, g.rim_subtle)
+                            .child(if let Some(img) = &s.xm_qr_image {
+                                el().size(168.0, 168.0).pixels(img.pixels())
+                            } else if s.xm_qr_loading {
+                                Spinner::new().size(28.0).build(k)
+                            } else {
+                                text("点击刷新获取二维码")
+                                    .font(TextStyle::new(11.5, 500.0))
+                                    .color(Color::BLACK.alpha(0.6))
+                            }),
                     )
                     .child(
-                        glass_pill(g, true)
-                            .key("xm-login-save-cookie")
-                            .h(30.0)
-                            .px(16.0)
-                            .on_press(|s: &mut AppState| {
-                                let normalized = normalize_cookie(&s.xm_cookie_edit.text);
-                                s.config.ximalaya_cookie = normalized.clone();
-                                s.xm_cookie_edit = rune::TextEdit::new(&normalized);
-                                s.worker.save_config_async(s.config.clone());
-                                s.xm_status = "喜马拉雅 Cookie 已保存".into();
-                                s.push_toast_now("喜马拉雅 Cookie 已保存并应用");
-                                s.xm_close_login();
-                            })
-                            .child(text("保存 Cookie").font(TextStyle::new(12.0, 600.0)).color(g.accent_contrast)),
-                    ),
-            );
+                        text(if s.xm_qr_status.is_empty() {
+                            "请使用手机「喜马拉雅」App 扫码登录（PC 客户端模式）".to_string()
+                        } else {
+                            s.xm_qr_status.clone()
+                        })
+                        .font(TextStyle::new(11.5, 500.0))
+                        .color(g.text_secondary)
+                        .wrap()
+                        .w_full(),
+                    )
+                    .child(
+                        glass_pill(g, false)
+                            .key("xm-qr-refresh")
+                            .h(28.0)
+                            .px(12.0)
+                            .on_press(|s: &mut AppState| s.xm_refresh_qr())
+                            .child(
+                                text("刷新二维码")
+                                    .font(TextStyle::new(11.5, 500.0))
+                                    .color(g.text_primary),
+                            ),
+                    );
+
+                let info_box = col()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .gap(10.0)
+                    .child(
+                        text("喜马拉雅 PC 客户端官方扫码（推荐）")
+                            .font(TextStyle::new(13.0, 600.0))
+                            .color(g.text_primary),
+                    )
+                    .child(
+                        text("使用官方「喜马拉雅电脑版」协议（source=喜马拉雅电脑版、1&_device=win32&...&4.0.15）生成二维码。手机扫码确认后，自动提取 1&_token、持久化保存登录态与昵称并自动关闭本窗口。")
+                            .font(TextStyle::new(11.5, 400.0))
+                            .color(g.text_muted)
+                            .wrap()
+                            .w_full(),
+                    )
+                    .child(
+                        text("提示：如需使用微信或 QQ 账号登录，请切换到上方「微信 / QQ 第三方登录」标签；如已用 Reqable 抓取了 PC 客户端请求，可直接切换到「PC 客户端抓包 / Cookie」一键智能提取。")
+                            .font(TextStyle::new(11.5, 400.0))
+                            .color(g.text_secondary)
+                            .wrap()
+                            .w_full(),
+                    )
+                    .child(el().grow(1.0))
+                    .child(
+                        row()
+                            .w_full()
+                            .justify_end()
+                            .gap(8.0)
+                            .child(
+                                glass_pill(g, false)
+                                    .key("xm-login-cancel")
+                                    .h(30.0)
+                                    .px(14.0)
+                                    .on_press(|s: &mut AppState| s.xm_close_login())
+                                    .child(text("关闭").font(TextStyle::new(12.0, 500.0)).color(g.text_secondary)),
+                            ),
+                    );
+
+                row().w_full().gap(18.0).child(qr_box).child(info_box)
+            }
+            XimalayaLoginTab::ThirdParty => {
+                let wx_qr_box = col()
+                    .w(210.0)
+                    .center()
+                    .gap(10.0)
+                    .child(
+                        row()
+                            .size(184.0, 184.0)
+                            .center()
+                            .radius(12.0)
+                            .fill(Color::WHITE)
+                            .border(1.0, g.rim_subtle)
+                            .child(if let Some(img) = &s.xm_qr_image {
+                                el().size(168.0, 168.0).pixels(img.pixels())
+                            } else if s.xm_qr_loading {
+                                Spinner::new().size(28.0).build(k)
+                            } else {
+                                text("点击刷新获取微信二维码")
+                                    .font(TextStyle::new(11.5, 500.0))
+                                    .color(Color::BLACK.alpha(0.6))
+                            }),
+                    )
+                    .child(
+                        text(if s.xm_qr_status.is_empty() {
+                            "请使用手机「微信」扫一扫授权登录喜马拉雅".to_string()
+                        } else {
+                            s.xm_qr_status.clone()
+                        })
+                        .font(TextStyle::new(11.5, 500.0))
+                        .color(g.text_secondary)
+                        .wrap()
+                        .w_full(),
+                    )
+                    .child(
+                        glass_pill(g, false)
+                            .key("xm-wx-qr-refresh")
+                            .h(28.0)
+                            .px(12.0)
+                            .on_press(|s: &mut AppState| s.xm_refresh_wechat_qr())
+                            .child(
+                                text("刷新微信二维码")
+                                    .font(TextStyle::new(11.5, 500.0))
+                                    .color(g.text_primary),
+                            ),
+                    );
+
+                let oauth_box = col()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .gap(10.0)
+                    .child(
+                        text("方式一：左侧微信官方扫码（自动提取并关闭）")
+                            .font(TextStyle::new(12.5, 600.0))
+                            .color(g.text_primary),
+                    )
+                    .child(
+                        text("微信扫一扫确认后，自动回调喜马拉雅换取 1&_token 并持久化保存。")
+                            .font(TextStyle::new(11.5, 400.0))
+                            .color(g.text_muted)
+                            .wrap()
+                            .w_full(),
+                    )
+                    .child(
+                        text("方式二：QQ / 微博 官方授权登录")
+                            .font(TextStyle::new(12.5, 600.0))
+                            .color(g.text_primary)
+                            .pt(2.0),
+                    )
+                    .child(
+                        row()
+                            .w_full()
+                            .gap(8.0)
+                            .child(
+                                glass_pill(g, true)
+                                    .key("xm-oauth-qq")
+                                    .h(30.0)
+                                    .px(14.0)
+                                    .on_press(|s: &mut AppState| {
+                                        s.xm_open_thirdparty_browser(XimalayaThirdParty::Qq)
+                                    })
+                                    .child(
+                                        text("打开 QQ 授权登录")
+                                            .font(TextStyle::new(12.0, 600.0))
+                                            .color(g.accent_contrast),
+                                    ),
+                            )
+                            .child(
+                                glass_pill(g, false)
+                                    .key("xm-oauth-weibo")
+                                    .h(30.0)
+                                    .px(14.0)
+                                    .on_press(|s: &mut AppState| {
+                                        s.xm_open_thirdparty_browser(XimalayaThirdParty::Weibo)
+                                    })
+                                    .child(
+                                        text("打开微博授权登录")
+                                            .font(TextStyle::new(12.0, 500.0))
+                                            .color(g.text_primary),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        TextArea::new(&s.xm_cookie_edit)
+                            .label("QQ / 微博授权完成后粘贴 Cookie 或抓包请求（自动提取 1&_token）")
+                            .placeholder("支持直接粘贴浏览器 Cookie、Reqable 原始 HTTP 请求或 cURL")
+                            .width(None)
+                            .rows(3)
+                            .max_height(88.0)
+                            .wrap_anywhere()
+                            .scroll_bar(true)
+                            .on_edit(|s: &mut AppState| &mut s.xm_cookie_edit)
+                            .build(k)
+                            .w_full(),
+                    )
+                    .child(
+                        row()
+                            .w_full()
+                            .justify_end()
+                            .gap(8.0)
+                            .child(
+                                glass_pill(g, false)
+                                    .key("xm-login-cancel")
+                                    .h(30.0)
+                                    .px(14.0)
+                                    .on_press(|s: &mut AppState| s.xm_close_login())
+                                    .child(text("取消").font(TextStyle::new(12.0, 500.0)).color(g.text_secondary)),
+                            )
+                            .child(
+                                glass_pill(g, true)
+                                    .key("xm-login-save-thirdparty")
+                                    .h(30.0)
+                                    .px(16.0)
+                                    .on_press(|s: &mut AppState| {
+                                        let raw = s.xm_cookie_edit.text.clone();
+                                        s.xm_apply_capture_or_cookie(&raw, true);
+                                    })
+                                    .child(text("智能解析并保存").font(TextStyle::new(12.0, 600.0)).color(g.accent_contrast)),
+                            ),
+                    );
+
+                row().w_full().gap(18.0).child(wx_qr_box).child(oauth_box)
+            }
+            XimalayaLoginTab::ClientCapture => col()
+                .w_full()
+                .gap(10.0)
+                .child(
+                    text("喜马拉雅 PC 客户端抓包 / Cookie 智能解析")
+                        .font(TextStyle::new(13.0, 600.0))
+                        .color(g.text_primary),
+                )
+                .child(
+                    text("直接粘贴 Reqable 捕获的喜马拉雅 PC 客户端原始 HTTP 请求、cURL、JSON 或完整 Cookie。软件将自动提取 1&_token、1&_device、1_l_flag 与 User-Agent，自动过滤第三方跳转噪声，保存至 config/ximalaya_client_auth.json 并联网校验昵称。")
+                        .font(TextStyle::new(11.5, 400.0))
+                        .color(g.text_muted)
+                        .wrap()
+                        .w_full(),
+                )
+                .child(
+                    TextArea::new(&s.xm_capture_edit)
+                        .label("粘贴原始 HTTP 请求 / cURL / JSON / Cookie")
+                        .placeholder("例如直接粘贴 Reqable 复制的 GET /... HTTP/1.1 含 Cookie: 1&_device=win32&...; 1&_token=... 整段文本")
+                        .width(None)
+                        .rows(6)
+                        .max_height(145.0)
+                        .wrap_anywhere()
+                        .scroll_bar(true)
+                        .on_edit(|s: &mut AppState| &mut s.xm_capture_edit)
+                        .build(k)
+                        .w_full(),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .justify_end()
+                        .gap(8.0)
+                        .child(
+                            glass_pill(g, false)
+                                .key("xm-login-cancel")
+                                .h(30.0)
+                                .px(14.0)
+                                .on_press(|s: &mut AppState| s.xm_close_login())
+                                .child(text("取消").font(TextStyle::new(12.0, 500.0)).color(g.text_secondary)),
+                        )
+                        .child(
+                            glass_pill(g, true)
+                                .key("xm-login-save-capture")
+                                .h(30.0)
+                                .px(16.0)
+                                .on_press(|s: &mut AppState| {
+                                    let raw = if !s.xm_capture_edit.text.trim().is_empty() {
+                                        s.xm_capture_edit.text.clone()
+                                    } else {
+                                        s.xm_cookie_edit.text.clone()
+                                    };
+                                    s.xm_apply_capture_or_cookie(&raw, true);
+                                })
+                                .child(text("智能解析并保存（PC 客户端模式）").font(TextStyle::new(12.0, 600.0)).color(g.accent_contrast)),
+                        ),
+                ),
+        };
 
         let modal_panel = glass_modal_panel(g)
             .key("xm-login-modal")
-            .w(620.0)
+            .w(660.0)
             .padding(20.0)
             .gap(14.0)
             .on_press(|_: &mut AppState| {})
@@ -558,7 +786,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                                     .font(TextStyle::new(15.5, 650.0))
                                     .color(g.text_primary),
                             )
-                            .child(glass_badge(g, "扫码自动关闭", Some(g.accent))),
+                            .child(glass_badge(g, "PC 客户端 · 微信 / QQ", Some(g.accent))),
                     )
                     .child(
                         row()
@@ -574,13 +802,8 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                             .child(text("✕").font(TextStyle::new(11.5, 600.0)).color(g.text_secondary)),
                     ),
             )
-            .child(
-                row()
-                    .w_full()
-                    .gap(18.0)
-                    .child(qr_box)
-                    .child(manual_box),
-            );
+            .child(tabs)
+            .child(body);
 
         layer.push(
             row()

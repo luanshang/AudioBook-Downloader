@@ -11,6 +11,7 @@ use crate::core::settings::{
 };
 use crate::core::ximalaya_api::{
     XimalayaAlbumResult, XimalayaClient, XimalayaQrGen, XimalayaQrStatus, XimalayaSearchItem,
+    XimalayaThirdParty, XimalayaWeChatQrGen,
 };
 use rune::Waker;
 use serde_json::Value;
@@ -48,7 +49,10 @@ pub enum WorkerEvent {
 
     XimalayaSearchDone(Result<(Vec<XimalayaSearchItem>, bool), String>),
     XimalayaQrReady(Result<XimalayaQrGen, String>),
+    XimalayaWeChatQrReady(Result<XimalayaWeChatQrGen, String>),
     XimalayaQrPolled(Result<XimalayaQrStatus, String>),
+    XimalayaThirdPartyUrlReady(Result<(String, String), String>),
+    XimalayaNicknameVerified(Result<String, String>),
     XimalayaAlbumLoaded(Result<(XimalayaAlbumResult, bool), String>),
     XimalayaTrackStatus { track_id: String, status: String },
     XimalayaDownloadFinished(String),
@@ -564,15 +568,21 @@ impl Worker {
     // ------------------------------------------------------------------ //
     // 喜马拉雅
     // ------------------------------------------------------------------ //
-    pub fn ximalaya_qr_generate(&self) {
+    pub fn ximalaya_qr_generate(&self, pc_client: bool) {
         self.spawn(move |tx, waker, _| {
             let client = XimalayaClient::new(String::new());
-            let res = client.qr_generate();
+            let res = client.qr_generate_with_mode(pc_client);
             Self::emit(&tx, &waker, WorkerEvent::XimalayaQrReady(res));
         });
     }
 
-    pub fn ximalaya_qr_poll(&self, qr_id: String, cancel: Arc<AtomicBool>) {
+    pub fn ximalaya_qr_poll(
+        &self,
+        qr_id: String,
+        pc_client: bool,
+        device_cookie: String,
+        cancel: Arc<AtomicBool>,
+    ) {
         self.spawn(move |tx, waker, _| {
             let client = XimalayaClient::new(String::new());
             let mut last_status: Option<XimalayaQrStatus> = None;
@@ -584,7 +594,7 @@ impl Worker {
                 if cancel.load(Ordering::Relaxed) {
                     return;
                 }
-                match client.qr_check(&qr_id) {
+                match client.qr_check_with_mode(&qr_id, pc_client, &device_cookie) {
                     Ok(st) => {
                         let done = matches!(
                             st,
@@ -614,6 +624,86 @@ impl Worker {
         });
     }
 
+    pub fn ximalaya_wechat_qr_generate(&self) {
+        self.spawn(move |tx, waker, _| {
+            let client = XimalayaClient::new(String::new());
+            let res = client.wechat_qr_generate();
+            Self::emit(&tx, &waker, WorkerEvent::XimalayaWeChatQrReady(res));
+        });
+    }
+
+    pub fn ximalaya_wechat_qr_poll(
+        &self,
+        uuid: String,
+        redirect_uri: String,
+        state: String,
+        cancel: Arc<AtomicBool>,
+    ) {
+        self.spawn(move |tx, waker, _| {
+            let client = XimalayaClient::new(String::new());
+            let mut last_status: Option<XimalayaQrStatus> = None;
+            for _ in 0..40 {
+                if cancel.load(Ordering::Relaxed) {
+                    return;
+                }
+                match client.wechat_qr_check(&uuid, &redirect_uri, &state) {
+                    Ok(st) => {
+                        if cancel.load(Ordering::Relaxed) {
+                            return;
+                        }
+                        let done = matches!(
+                            st,
+                            XimalayaQrStatus::Success { .. } | XimalayaQrStatus::Expired
+                        );
+                        if last_status.as_ref() != Some(&st) || done {
+                            last_status = Some(st.clone());
+                            Self::emit(&tx, &waker, WorkerEvent::XimalayaQrPolled(Ok(st)));
+                        }
+                        if done {
+                            return;
+                        }
+                        thread::sleep(std::time::Duration::from_millis(600));
+                    }
+                    Err(e) => {
+                        if !cancel.load(Ordering::Relaxed) {
+                            Self::emit(&tx, &waker, WorkerEvent::XimalayaQrPolled(Err(e)));
+                        }
+                        return;
+                    }
+                }
+            }
+            if !cancel.load(Ordering::Relaxed) {
+                Self::emit(
+                    &tx,
+                    &waker,
+                    WorkerEvent::XimalayaQrPolled(Ok(XimalayaQrStatus::Expired)),
+                );
+            }
+        });
+    }
+
+    pub fn ximalaya_fetch_thirdparty_url(&self, provider: XimalayaThirdParty) {
+        self.spawn(move |tx, waker, _| {
+            let client = XimalayaClient::new(String::new());
+            let res = client
+                .thirdparty_authorize_url(provider)
+                .map(|url| (provider.label().to_string(), url));
+            Self::emit(&tx, &waker, WorkerEvent::XimalayaThirdPartyUrlReady(res));
+        });
+    }
+
+    pub fn ximalaya_verify_login(&self, cfg: AppConfig) {
+        self.spawn(move |tx, waker, _| {
+            let client = XimalayaClient::from_config(
+                &cfg.ximalaya_cookie,
+                &cfg.ximalaya_mode,
+                &cfg.ximalaya_auth,
+            );
+            let res = client.fetch_current_user_nickname();
+            Self::emit(&tx, &waker, WorkerEvent::XimalayaNicknameVerified(res));
+        });
+    }
+
     pub fn search_ximalaya(
         &self,
         cfg: AppConfig,
@@ -621,8 +711,10 @@ impl Worker {
         force_refresh: bool,
         guest_only: bool,
     ) {
-        let mode_tag = if guest_only || cfg.ximalaya_cookie.trim().is_empty() {
+        let mode_tag = if guest_only || (cfg.ximalaya_cookie.trim().is_empty() && cfg.ximalaya_auth.is_empty()) {
             "guest"
+        } else if cfg.ximalaya_mode == "pc_client" {
+            "pc_auth"
         } else {
             "auth"
         };
@@ -638,12 +730,15 @@ impl Worker {
                     }
                 }
             }
-            let cookie = if guest_only {
-                String::new()
+            let client = if guest_only {
+                XimalayaClient::new(String::new())
             } else {
-                cfg.ximalaya_cookie
+                XimalayaClient::from_config(
+                    &cfg.ximalaya_cookie,
+                    &cfg.ximalaya_mode,
+                    &cfg.ximalaya_auth,
+                )
             };
-            let client = XimalayaClient::new(cookie);
             let res = client.search_albums(&keyword, 1, 20).map(|items| {
                 if let Ok(val) = serde_json::to_value(&items) {
                     if let Ok(mut guard) = cache.lock() {
@@ -674,7 +769,11 @@ impl Worker {
                 }
             }
 
-            let client = XimalayaClient::new(cfg.ximalaya_cookie);
+            let client = XimalayaClient::from_config(
+                &cfg.ximalaya_cookie,
+                &cfg.ximalaya_mode,
+                &cfg.ximalaya_auth,
+            );
             let res = client.parse_album(&url_or_id);
             if let Ok(ref album) = res {
                 if let (Ok(mut c), Ok(v)) = (cache.lock(), serde_json::to_value(album)) {
@@ -695,7 +794,11 @@ impl Worker {
         track_index: usize,
     ) {
         self.spawn(move |tx, waker, _| {
-            let client = XimalayaClient::new(cfg.ximalaya_cookie);
+            let client = XimalayaClient::from_config(
+                &cfg.ximalaya_cookie,
+                &cfg.ximalaya_mode,
+                &cfg.ximalaya_auth,
+            );
             let result = client.get_track_url(&track_id, quality, cfg.auto_downgrade_encrypted);
             Self::emit(
                 &tx,
@@ -725,7 +828,11 @@ impl Worker {
             let has_delay = !delay_mode.is_empty() && delay_mode != "0";
             let download_dir = resolve_download_dir(&cfg.save_dir, &album_title);
             let _ = std::fs::create_dir_all(&download_dir);
-            let client = XimalayaClient::new(cfg.ximalaya_cookie);
+            let client = XimalayaClient::from_config(
+                &cfg.ximalaya_cookie,
+                &cfg.ximalaya_mode,
+                &cfg.ximalaya_auth,
+            );
             let total = tracks.len();
             let mut ok = 0usize;
             let mut attempted = 0usize;

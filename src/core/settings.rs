@@ -159,6 +159,9 @@ pub struct AppConfig {
     pub qidian_auth: Map<String, Value>,
     pub ximalaya_cookie: String,
     pub ximalaya_nickname: String,
+    /// "pc_client" | "web"
+    pub ximalaya_mode: String,
+    pub ximalaya_auth: Map<String, Value>,
     /// 书架收藏的专辑列表
     pub bookshelf: Vec<BookshelfItem>,
     /// 书架展示方式（旧字段兼容）："spine" | "3d" | "list"
@@ -218,6 +221,8 @@ impl Default for AppConfig {
             qidian_auth: Map::new(),
             ximalaya_cookie: String::new(),
             ximalaya_nickname: String::new(),
+            ximalaya_mode: "pc_client".to_string(),
+            ximalaya_auth: Map::new(),
             bookshelf: Vec::new(),
             bookshelf_view_mode: "spine".to_string(),
             bookshelf_settings: BookshelfSettings::default(),
@@ -288,6 +293,10 @@ pub fn lrts_auth_file() -> PathBuf {
 
 pub fn qidian_auth_file() -> PathBuf {
     config_dir().join("qidian_app_auth.json")
+}
+
+pub fn ximalaya_auth_file() -> PathBuf {
+    config_dir().join("ximalaya_client_auth.json")
 }
 
 fn settings_file() -> PathBuf {
@@ -368,6 +377,28 @@ pub fn write_qidian_auth_file(auth: &Map<String, Value>) {
     }
 }
 
+pub fn read_ximalaya_auth_file() -> Option<Map<String, Value>> {
+    let path = ximalaya_auth_file();
+    let text = std::fs::read_to_string(&path).ok()?;
+    let val: Value = serde_json::from_str(&text).ok()?;
+    val.as_object().cloned()
+}
+
+pub fn write_ximalaya_auth_file(auth: &Map<String, Value>) {
+    let path = ximalaya_auth_file();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    match serde_json::to_string_pretty(auth) {
+        Ok(text) => {
+            if let Err(e) = std::fs::write(&path, format!("{text}\n")) {
+                logger::warn("settings", &format!("保存喜马拉雅 PC 客户端认证文件失败：{e}"));
+            }
+        }
+        Err(e) => logger::warn("settings", &format!("序列化喜马拉雅 PC 客户端认证参数失败：{e}")),
+    }
+}
+
 pub fn load_config() -> AppConfig {
     let mut cfg = std::fs::read_to_string(settings_file())
         .ok()
@@ -383,6 +414,11 @@ pub fn load_config() -> AppConfig {
     if let Some(qd_auth) = read_qidian_auth_file() {
         if !qd_auth.is_empty() {
             cfg.qidian_auth = qd_auth;
+        }
+    }
+    if let Some(xm_auth) = read_ximalaya_auth_file() {
+        if !xm_auth.is_empty() {
+            cfg.ximalaya_auth = xm_auth;
         }
     }
     cfg

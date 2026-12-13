@@ -9,8 +9,12 @@ use crate::core::settings::{
     self, AppConfig, BookshelfItem, ShortcutSettings, cover_cache_key, cover_cache_path,
     ensure_dir, local_cover_cache_path, local_spine_cache_path, normalize_cookie,
     resolve_download_dir, spine_cache_path, write_lrts_auth_file, write_qidian_auth_file,
+    write_ximalaya_auth_file,
 };
-use crate::core::ximalaya_api::{XimalayaClient, XimalayaQrStatus, XimalayaSearchItem, XimalayaTrack};
+use crate::core::ximalaya_api::{
+    XimalayaClient, XimalayaQrStatus, XimalayaSearchItem, XimalayaThirdParty, XimalayaTrack,
+    build_effective_ximalaya_cookie, parse_ximalaya_capture,
+};
 use crate::player::AudioPlayer;
 use crate::ui::login_config::{LoginConfigPlatform, smart_parse_login_input};
 use crate::worker::{LrtsLoadMode, Platform, Worker, WorkerEvent};
@@ -262,6 +266,16 @@ pub enum QidianLoginMode {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum XimalayaLoginTab {
+    /// 喜马拉雅 PC 客户端扫码（source=喜马拉雅电脑版）
+    PcQr,
+    /// 微信扫码 + QQ / 微博 第三方授权登录
+    ThirdParty,
+    /// PC 客户端抓包 / Cookie 智能解析登录
+    ClientCapture,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OpenSelect {
     LrtsQuality,
     LrtsPage,
@@ -453,7 +467,9 @@ pub struct AppState {
     pub xm_current_track: Option<usize>,
     pub xm_status: String,
     pub xm_login_open: bool,
+    pub xm_login_tab: XimalayaLoginTab,
     pub xm_cookie_edit: TextEdit,
+    pub xm_capture_edit: TextEdit,
     pub xm_qr_image: Option<Image>,
     pub xm_qr_id: String,
     pub xm_qr_status: String,
@@ -653,7 +669,9 @@ impl AppState {
             xm_current_track: None,
             xm_status: "就绪".into(),
             xm_login_open: false,
+            xm_login_tab: XimalayaLoginTab::PcQr,
             xm_cookie_edit: TextEdit::new(&xm_cookie),
+            xm_capture_edit: TextEdit::new(""),
             xm_qr_image: None,
             xm_qr_id: String::new(),
             xm_qr_status: String::new(),
@@ -2479,7 +2497,24 @@ impl AppState {
 
     pub fn xm_open_login(&mut self) {
         self.xm_login_open = true;
+        self.xm_login_tab = XimalayaLoginTab::PcQr;
         self.xm_refresh_qr();
+    }
+
+    pub fn xm_switch_login_tab(&mut self, tab: XimalayaLoginTab) {
+        if self.xm_login_tab == tab {
+            return;
+        }
+        self.xm_login_tab = tab;
+        self.xm_qr_cancel.store(true, Ordering::Relaxed);
+        match tab {
+            XimalayaLoginTab::PcQr => self.xm_refresh_qr(),
+            XimalayaLoginTab::ThirdParty => self.xm_refresh_wechat_qr(),
+            XimalayaLoginTab::ClientCapture => {
+                self.xm_qr_loading = false;
+                self.xm_qr_status.clear();
+            }
+        }
     }
 
     pub fn xm_close_login(&mut self) {
@@ -2492,8 +2527,52 @@ impl AppState {
         self.xm_qr_image = None;
         self.xm_qr_id.clear();
         self.xm_qr_loading = true;
-        self.xm_qr_status = "正在生成喜马拉雅扫码登录二维码...".into();
-        self.worker.ximalaya_qr_generate();
+        self.xm_qr_status = "正在生成喜马拉雅 PC 客户端扫码二维码...".into();
+        self.worker.ximalaya_qr_generate(true);
+    }
+
+    pub fn xm_refresh_wechat_qr(&mut self) {
+        self.xm_qr_cancel.store(true, Ordering::Relaxed);
+        self.xm_qr_image = None;
+        self.xm_qr_id.clear();
+        self.xm_qr_loading = true;
+        self.xm_qr_status = "正在生成微信官方授权登录二维码...".into();
+        self.worker.ximalaya_wechat_qr_generate();
+    }
+
+    pub fn xm_open_thirdparty_browser(&mut self, provider: XimalayaThirdParty) {
+        self.xm_qr_status = format!("正在获取喜马拉雅 {} 官方授权页...", provider.label());
+        self.worker.ximalaya_fetch_thirdparty_url(provider);
+    }
+
+    pub fn xm_apply_capture_or_cookie(&mut self, raw: &str, pc_client: bool) {
+        let (clean_cookie, auth) = parse_ximalaya_capture(raw);
+        if clean_cookie.is_empty() {
+            self.xm_status = "未识别到有效喜马拉雅 Cookie（请粘贴包含 1&_token=... 的内容或抓包请求）".into();
+            self.push_toast_now(self.xm_status.clone());
+            return;
+        }
+        self.config.ximalaya_cookie = clean_cookie.clone();
+        self.config.ximalaya_mode = if pc_client || clean_cookie.contains("1&_device=win32&") {
+            "pc_client".into()
+        } else {
+            "web".into()
+        };
+        if !auth.is_empty() {
+            self.config.ximalaya_auth = auth.clone();
+            write_ximalaya_auth_file(&auth);
+        }
+        self.xm_cookie_edit = TextEdit::new(&clean_cookie);
+        self.xm_capture_edit = TextEdit::new("");
+        self.worker.save_config_async(self.config.clone());
+        self.worker.ximalaya_verify_login(self.config.clone());
+        self.xm_status = if self.config.ximalaya_mode == "pc_client" {
+            "喜马拉雅 PC 客户端登录凭证已保存，正在校验昵称...".into()
+        } else {
+            "喜马拉雅 Cookie 已保存，正在校验昵称...".into()
+        };
+        self.push_toast_now(self.xm_status.clone());
+        self.xm_close_login();
     }
 
     pub fn xm_select_album(&mut self, idx: usize) {
@@ -2672,6 +2751,12 @@ impl AppState {
                     self.config.lrts_auth = file_auth;
                 }
             }
+        } else if platform == LoginConfigPlatform::XimalayaClient {
+            if let Some(xm_auth) = settings::read_ximalaya_auth_file() {
+                if !xm_auth.is_empty() {
+                    self.config.ximalaya_auth = xm_auth;
+                }
+            }
         } else if platform == LoginConfigPlatform::QidianApp {
             if let Some(qd_auth) = settings::read_qidian_auth_file() {
                 if !qd_auth.is_empty() {
@@ -2702,6 +2787,17 @@ impl AppState {
                     "ximalaya_cookie" => self.config.ximalaya_cookie.clone(),
                     _ => String::new(),
                 },
+                LoginConfigPlatform::XimalayaClient => self
+                    .config
+                    .ximalaya_auth
+                    .get(spec.key)
+                    .map(|v| match v {
+                        Value::String(s) => s.clone(),
+                        Value::Number(n) => n.to_string(),
+                        Value::Bool(b) => b.to_string(),
+                        _ => String::new(),
+                    })
+                    .unwrap_or_default(),
                 LoginConfigPlatform::Qidian => match spec.key {
                     "qidian_cookie" => self.config.qidian_cookie.clone(),
                     _ => String::new(),
@@ -2827,9 +2923,54 @@ impl AppState {
                     .unwrap_or_default();
                 let normalized = normalize_cookie(&raw_cookie);
                 self.config.ximalaya_cookie = normalized.clone();
+                self.config.ximalaya_mode = "web".into();
                 self.xm_cookie_edit = TextEdit::new(&normalized);
                 self.worker.save_config_async(self.config.clone());
+                if !normalized.is_empty() {
+                    self.worker.ximalaya_verify_login(self.config.clone());
+                }
                 self.login_cfg_status = format!("已保存并替换 {} 中的 ximalaya_cookie", platform.target_file_label());
+                self.xm_status = self.login_cfg_status.clone();
+                self.push_toast_now(self.login_cfg_status.clone());
+            }
+            LoginConfigPlatform::XimalayaClient => {
+                let mut map = self.config.ximalaya_auth.clone();
+                let mut updated = 0usize;
+                for (idx, spec) in specs.iter().enumerate() {
+                    let val = self
+                        .login_cfg_fields
+                        .get(idx)
+                        .map(|e| e.text.trim().to_string())
+                        .unwrap_or_default();
+                    if val.is_empty() {
+                        map.remove(spec.key);
+                    } else {
+                        map.insert(spec.key.to_string(), Value::String(val));
+                        updated += 1;
+                    }
+                }
+                if updated == 0 {
+                    self.login_cfg_status = "保存失败：请至少填写一项喜马拉雅 PC 客户端认证字段".into();
+                    self.push_toast_now(self.login_cfg_status.clone());
+                    return;
+                }
+                let eff_cookie = build_effective_ximalaya_cookie("", "pc_client", &map);
+                if !eff_cookie.is_empty() {
+                    self.config.ximalaya_cookie = eff_cookie.clone();
+                    self.xm_cookie_edit = TextEdit::new(&eff_cookie);
+                }
+                self.config.ximalaya_auth = map.clone();
+                self.config.ximalaya_mode = "pc_client".into();
+                write_ximalaya_auth_file(&map);
+                self.worker.save_config_async(self.config.clone());
+                if !self.config.ximalaya_cookie.is_empty() {
+                    self.worker.ximalaya_verify_login(self.config.clone());
+                }
+                self.login_cfg_status = format!(
+                    "已保存并替换 {}（共 {} 项），已自动切换为喜马拉雅 PC 客户端模式",
+                    platform.target_file_label(),
+                    updated
+                );
                 self.xm_status = self.login_cfg_status.clone();
                 self.push_toast_now(self.login_cfg_status.clone());
             }
@@ -3149,11 +3290,20 @@ impl AppState {
                                 self.xm_qr_image = Some(icons.cache.load(qr.png_bytes));
                             }
                             self.xm_qr_id = qr.qr_id.clone();
-                            self.xm_qr_status = "请使用手机「喜马拉雅」App 扫码登录".into();
-                            if self.xm_login_open {
+                            self.xm_qr_status = if qr.pc_client {
+                                "请使用手机「喜马拉雅」App 扫码登录（PC 客户端模式）".into()
+                            } else {
+                                "请使用手机「喜马拉雅」App 扫码登录".into()
+                            };
+                            if self.xm_login_open && self.xm_login_tab == XimalayaLoginTab::PcQr {
                                 let cancel = Arc::new(AtomicBool::new(false));
                                 self.xm_qr_cancel = Arc::clone(&cancel);
-                                self.worker.ximalaya_qr_poll(qr.qr_id, cancel);
+                                self.worker.ximalaya_qr_poll(
+                                    qr.qr_id,
+                                    qr.pc_client,
+                                    qr.device_cookie,
+                                    cancel,
+                                );
                             }
                         }
                         Err(e) => {
@@ -3161,9 +3311,63 @@ impl AppState {
                         }
                     }
                 }
+                WorkerEvent::XimalayaWeChatQrReady(res) => {
+                    self.xm_qr_loading = false;
+                    match res {
+                        Ok(wx) => {
+                            if let Some(icons) = &self.icons {
+                                self.xm_qr_image = Some(icons.cache.load(wx.png_bytes));
+                            }
+                            self.xm_qr_id = wx.uuid.clone();
+                            self.xm_qr_status = "请使用手机「微信」扫一扫授权登录喜马拉雅".into();
+                            if self.xm_login_open && self.xm_login_tab == XimalayaLoginTab::ThirdParty {
+                                let cancel = Arc::new(AtomicBool::new(false));
+                                self.xm_qr_cancel = Arc::clone(&cancel);
+                                self.worker.ximalaya_wechat_qr_poll(
+                                    wx.uuid,
+                                    wx.redirect_uri,
+                                    wx.state,
+                                    cancel,
+                                );
+                            }
+                        }
+                        Err(e) => {
+                            self.xm_qr_status = format!("微信二维码获取失败：{e}");
+                        }
+                    }
+                }
+                WorkerEvent::XimalayaThirdPartyUrlReady(res) => match res {
+                    Ok((label, url)) => {
+                        let _ = tx.open_url(&url);
+                        self.xm_qr_status = format!(
+                            "已在浏览器打开喜马拉雅 {label} 官方授权页；完成登录后可复制浏览器/抓包 Cookie 粘贴至下方自动解析保存。"
+                        );
+                        self.push_toast_now(format!("已打开喜马拉雅 {label} 官方登录页"));
+                    }
+                    Err(e) => {
+                        self.xm_qr_status = e.clone();
+                        self.push_toast_now(e);
+                    }
+                },
+                WorkerEvent::XimalayaNicknameVerified(res) => match res {
+                    Ok(nick) => {
+                        self.xm_user_name = nick.clone();
+                        self.config.ximalaya_nickname = nick.clone();
+                        self.worker.save_config_async(self.config.clone());
+                        self.xm_status = format!("喜马拉雅已登录：{nick}");
+                        self.push_toast_now(format!("喜马拉雅登录校验成功：{nick}"));
+                    }
+                    Err(e) => {
+                        self.xm_status = format!("Cookie 已保存（昵称校验未通过：{e}）");
+                    }
+                },
                 WorkerEvent::XimalayaQrPolled(res) => match res {
                     Ok(XimalayaQrStatus::Waiting) => {
-                        self.xm_qr_status = "请使用手机「喜马拉雅」App 扫码登录".into();
+                        self.xm_qr_status = if self.xm_login_tab == XimalayaLoginTab::ThirdParty {
+                            "请使用手机「微信」扫一扫授权登录喜马拉雅".into()
+                        } else {
+                            "请使用手机「喜马拉雅」App 扫码登录（PC 客户端模式）".into()
+                        };
                     }
                     Ok(XimalayaQrStatus::Scanned) => {
                         self.xm_qr_status = "已扫码，请在手机端点击「确认登录」...".into();
@@ -3174,15 +3378,26 @@ impl AppState {
                     Ok(XimalayaQrStatus::Success { cookie, nickname }) => {
                         self.xm_qr_cancel.store(true, Ordering::Relaxed);
                         if !cookie.is_empty() {
-                            self.config.ximalaya_cookie = cookie.clone();
-                            self.xm_cookie_edit = TextEdit::new(&cookie);
+                            let (clean_cookie, auth) = parse_ximalaya_capture(&cookie);
+                            let final_cookie = if clean_cookie.is_empty() {
+                                cookie.clone()
+                            } else {
+                                clean_cookie
+                            };
+                            self.config.ximalaya_cookie = final_cookie.clone();
+                            self.xm_cookie_edit = TextEdit::new(&final_cookie);
+                            if !auth.is_empty() {
+                                self.config.ximalaya_auth = auth.clone();
+                                write_ximalaya_auth_file(&auth);
+                            }
                         }
+                        self.config.ximalaya_mode = "pc_client".into();
                         self.config.ximalaya_nickname = nickname.clone();
                         self.worker.save_config_async(self.config.clone());
                         self.xm_user_name = nickname.clone();
                         self.xm_login_open = false;
                         self.xm_status = format!("喜马拉雅扫码登录成功（{nickname}）");
-                        self.push_toast_now(format!("喜马拉雅扫码登录成功（{nickname}），已持久化保存并自动关闭窗口"));
+                        self.push_toast_now(format!("喜马拉雅登录成功（{nickname}），已持久化保存并自动关闭窗口"));
                     }
                     Err(e) => {
                         self.xm_qr_status = format!("轮询异常：{e}");
