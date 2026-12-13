@@ -1,41 +1,56 @@
-# AudioBook Downloader (Rust + Rune)
+# AudioBook Downloader
 
-A native GPU-rendered desktop tool built with **Rust + Rune** for searching, previewing, and downloading authorized audiobook content across multiple platforms, featuring a frameless **iOS Liquid Glass** aesthetic and minimalist hairline vector icons.
+A native GPU-rendered desktop application built with **Rust + Rune** for searching, previewing, organizing, and downloading authorized audiobooks across multiple platforms—featuring a frameless **iOS Liquid Glass** interface, minimalist hairline vector icons, and automatic OS Light/Dark theme following.
 
 [中文 README](../README.md) · [Download Latest Release](https://github.com/luanshang/AudioBook-Downloader/releases/latest) · [All Releases & Changelogs](https://github.com/luanshang/AudioBook-Downloader/releases) · [Reqable Capture Skill](SKILL.md)
 
 > Use this project only where you have lawful authorization. Copyright belongs to the respective rights holders.
 
+## Preview
+
+### 1. 3D Realistic Bookshelf · Hover Pull-Out, Local Import & Custom Spines
+> Switch between Realistic 3D, Cover Grid, and List views; 60fps hover pull-out, drag-and-drop reordering, 5 per-book poses, and one-click local audiobook folder import.
+
+![3D Realistic Bookshelf Preview](../assets/nomo-img-09143658896d5ef5183195dc.png)
+
+### 2. Multi-Platform Search, Tracklist & Floating Playlist Drawer
+> Album cover thumbnails, auto-wrapping titles, sortable Index/Duration headers, draggable column widths, `Shift + Mouse Wheel` horizontal scroll, WSOLA `0.5x ~ 3.0x` pitch-preserving player, and floating Playlist drawer.
+
+![Search, Tracklist and Floating Playlist Preview](../assets/nomo-img-f2dfa8b66c06c0b5994db285.png)
+
+### 3. Batch Download Quality Selector & Encrypted Audio Auto-Downgrade
+> Confirm default quality (Standard / HD / Ultra with estimated sizes) before full-album downloads, paired with automatic encrypted-audio fallback and configurable anti-throttle delays.
+
+![Batch Download Quality Selector Preview](../assets/nomo-img-658a5fbd7f838d303fa3932d.png)
+
 ## Download & Install
 
-Download the latest bilingual Windows installer (`AudioBook Downloader-v*-setup.exe`) from **[GitHub Releases (Latest)](https://github.com/luanshang/AudioBook-Downloader/releases/latest)**. The installer supports both **Simplified Chinese** and **English**, automatically following the OS display language by default.
+Download the latest bilingual Windows installer (`AudioBook Downloader-v*-setup.exe`) from **[GitHub Releases (Latest)](https://github.com/luanshang/AudioBook-Downloader/releases/latest)**:
 
-- Installed builds store configuration, bookshelf data, cover cache, and logs in `%LOCALAPPDATA%\AudioBook Downloader\` so no administrator privileges are required at runtime.
+- Supports **Simplified Chinese** and **English**; both installer language and Light/Dark appearance follow Windows system settings by default.
+- Installed builds store configuration, bookshelf data, cover cache, and logs in `%LOCALAPPDATA%\AudioBook Downloader\` with no administrator privileges required.
 
 ## Features
 
 - **True-Transparency iOS Liquid Glass & Minimalist Hairline UI**:
-  - Frameless native window with OS-level transparency (default 20% Liquid Glass opacity; switchable between **iOS Liquid Glass** and **Acrylic** materials with customizable blur, opacity, and 6 accent presets including Graphite).
-  - Floating frosted sidebar with borderless merged content area, unified `1.65px` minimalist hairline vector icons, high-density antialiased 1080p corners, embedded **Leon Sans** variable font, borderless bottom player bar, and auto-dismissing selectable toast notifications.
-- **3D Realistic Bookshelf & Custom Spine Styling**:
-  - Switch between **3D Realistic Bookshelf**, **Cover Grid**, and **List** views; hover pull-out animation, drag-and-drop book reordering, and per-book poses (Upright, Flat, Lean Left, Lean Right, Display).
+  - Frameless native window with OS-level transparency (default 20% Liquid Glass opacity, frameless transparent logo, OS Light/Dark theme auto-following; switchable between **iOS Liquid Glass** and **Acrylic** with 6 accent presets).
+  - Unified `1.65px` minimalist hairline vector icons, high-density antialiased 1080p corners, embedded **Leon Sans** variable font, borderless bottom player bar, and copyable toast notifications.
+- **3D Realistic Bookshelf, Local Import & Safe Removal**:
+  - Switch between **3D Realistic Bookshelf**, **Cover Grid**, and **List** views; 60fps hover pull-out, drag-and-drop reordering, and 5 per-book poses (Upright, Flat, Lean Left, Lean Right, Display).
+  - Click **Import** in the Bookshelf to load local audiobook folders (`mp3/m4a/m4b/aac/flac/wav/ogg/opus/wma`) with natural episode sorting and automatic cover detection, then click any book to play immediately.
+  - Removing a book opens a confirmation dialog asking whether to also delete local downloaded files, preventing accidental deletion.
   - Draggable translucent book editor supporting custom cover/spine URLs or local files, 8 realistic spine styles, and independent spine width, cover width, and book height controls.
-- **Built-in Guide Center & Visual Login Config with Smart Parse**:
-  - Home page puts **User Guide** first for one-click access; collapsible tree navigation (all expanded by default) with an inline Markdown & screenshot renderer, one-click copyable code/prompt blocks, and an interactive 7-step onboarding tour.
-  - Step-by-step **Manual Sniffing (MuMu Emulator + Reqable)** and **AI-Assisted Sniffing (Prompts / Reqable MCP)** guides for all three platforms.
-  - Built-in **Login Config** modal directly in the Guide page: paste raw HTTP requests, cURL commands, JSON, or Cookies into **Smart Parse** to automatically decode `%3D`, map aliases, and populate labeled key-value fields (e.g., `ClientVersion（客户端版本）`), then click **Save** to replace the target JSON keys in `config/lrts_app_auth.json` or `config/settings.json` immediately.
-- **Native Audio Player with Pitch-Preserving Speed (WSOLA)**:
-  - Real-time WSOLA time-stretching (`0.5x ~ 3.0x`) that keeps voice pitch natural; automatically remembers playback speed and per-track progress across restarts, with automatic next-episode playback.
-- **Sortable & Resizable Track Tables + Custom Shortcuts**:
-  - Album cover thumbnails and auto-wrapping titles in search results; interactive **Index / Duration** ascending/descending column sorting, draggable column width handles, and `Shift + Mouse Wheel` / horizontal scrollbar support.
-  - Customizable keyboard shortcuts and mouse side-button bindings (defaults to Back/Forward navigation on mouse side buttons).
-- **Multi-Platform Support, Auto-Downgrade & Batch Downloads**:
-  - **LRTS**: Mobile App and WeChat Mini-Program modes, cached/fresh search, incremental *Update Tracks* and full *Refetch All*, default quality prompt before batch download, configurable download delay, and automatic fallback when encrypted audio is returned.
-  - **Ximalaya**: Album URL or ID parsing, album cover display, built-in `get_sound_crypt_link` decryption, preview, and batch download.
-  - **Qidian**: Book search, cover thumbnails, chapter loading, audio preview, and standalone Cookie authentication.
+- **Visual Login Config (Smart Parse) & Built-in Illustrated Guide**:
+  - Quick **Login Config** button directly above **User Guide** in the left sidebar: paste raw HTTP requests, cURL commands, JSON, or Cookies into **Smart Parse** to automatically decode `%3D`, map aliases, and populate labeled key-value fields (e.g., `ClientVersion（客户端版本）`), then click **Save** to replace `config/lrts_app_auth.json` or `config/settings.json` immediately.
+  - Built-in collapsible Markdown guide center with inline screenshot previews, one-click copyable prompts/code blocks, step-by-step **Manual Sniffing (MuMu Emulator + Reqable)** and **AI-Assisted Sniffing (Prompts / Reqable MCP)** tutorials, and a 7-step interactive onboarding tour.
+- **Native Audio Player, Floating Playlist & WSOLA Speed**:
+  - Real-time WSOLA time-stretching (`0.5x ~ 3.0x`) keeping voice pitch natural; remembers playback speed and per-track progress for both online and local audiobooks, with automatic next-episode playback.
+  - Bottom player bar includes a **Playlist** button opening a floating glass queue drawer.
+- **System-Wide Global Hotkeys & Mouse Side Buttons**:
+  - Native Windows global hotkeys (**Global Play/Pause**, **Global Previous**, **Global Next**) that work even when minimized or in the background—left **unset by default** for conflict-free customization under *Settings → Shortcuts*.
+  - Customizable in-app shortcuts and mouse side-button navigation (Back / Forward).
 - **Custom Wallpapers & FFmpeg Batch Conversion**:
-  - 4 built-in animated ambient wallpapers (Dark & Light) plus custom local image (`PNG`/`JPG`/`WebP`) and looping video (`MP4`/`MOV`/`WebM`) wallpapers.
-  - Automatic per-album download folders and built-in FFmpeg M4A/M4B/AAC → MP3 batch converter with bitrate & speed controls.
+  - 4 built-in animated ambient wallpapers plus custom local image (`PNG`/`JPG`/`WebP`) and looping video (`MP4`/`MOV`/`WebM`) wallpapers, and a built-in FFmpeg M4A/M4B/AAC → MP3 batch converter.
 
 ## Requirements
 
@@ -51,7 +66,7 @@ Download the latest bilingual Windows installer (`AudioBook Downloader-v*-setup.
 # Run in development
 cargo run
 
-# Run unit tests and Rune headless UI tests (13 tests)
+# Run unit tests and Rune headless UI tests (14 tests)
 cargo test --offline
 
 # Build release binary
