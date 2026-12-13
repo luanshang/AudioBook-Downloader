@@ -6,7 +6,8 @@
 //! - 首次启动版权与免责声明弹窗
 
 use crate::ui::glass::{
-    GlassTheme, equalizer_bars, glass_badge, glass_modal_panel, glass_squircle,
+    GlassTheme, equalizer_bars, glass_badge, glass_modal_panel, glass_squircle, icon_book,
+    icon_guide, icon_home, icon_moon, icon_sun,
 };
 use crate::ui::state::{AppState, NavPage};
 use crate::ui::{
@@ -15,8 +16,8 @@ use crate::ui::{
 };
 use rune::tok::motion;
 use rune::{
-    Color, ColorScheme, Cursor, Cx, El, Image, KeyEvent, LineCap, PointerButton, Shape, TextStyle,
-    Transition, Tx, col, el, row, text,
+    Color, ColorScheme, Cursor, Cx, El, Image, KeyEvent, PointerButton, TextStyle, Transition, Tx,
+    col, el, row, text,
 };
 use rune_kit::{Button, ButtonVariant, Dialog, Kit};
 
@@ -173,11 +174,10 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                     s.settings_open = false;
                     s.navigate_to(NavPage::Guide);
                 })
-                .child(
-                    text("📖")
-                        .font(TextStyle::new(13.0, 500.0))
-                        .color(if guide_active { g.accent } else { g.text_secondary }),
-                )
+                .child(icon_guide(
+                    15.0,
+                    if guide_active { g.accent } else { g.text_secondary },
+                ))
                 .child(
                     text("使用说明")
                         .font(TextStyle::new(12.5, if guide_active { 600.0 } else { 500.0 }))
@@ -230,11 +230,11 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                 .key("theme-toggle")
                 .label(if dark { "切换瓷白浅色主题" } else { "切换黑曜石暗色主题" })
                 .on_press_tx(move |s: &mut AppState, tx: &mut Tx| s.toggle_dark(dark, tx))
-                .child(
-                    text(if dark { "☀" } else { "☾" })
-                        .font(TextStyle::new(13.0, 600.0))
-                        .color(g.text_primary),
-                ),
+                .child(if dark {
+                    icon_sun(14.5, g.text_primary)
+                } else {
+                    icon_moon(14.5, g.text_primary)
+                }),
         );
 
     let mut sidebar = col()
@@ -697,8 +697,8 @@ fn side_nav_item(
     } else {
         let fg = if active { g.accent } else { g.text_secondary };
         let glyph = match fallback {
-            "home" => nav_home_icon(15.5, fg),
-            "book" => nav_book_icon(15.5, fg),
+            "home" => icon_home(15.5, fg),
+            "book" => icon_book(15.5, fg),
             _ => text(fallback)
                 .font(TextStyle::new(12.5, 600.0))
                 .color(fg),
@@ -808,26 +808,6 @@ fn build_sidebar_status_card(s: &AppState, g: &GlassTheme) -> El {
         .border(1.0, g.rim_subtle)
         .child(header)
         .child(body)
-}
-
-fn nav_home_icon(size: f32, color: Color) -> El {
-    let shape = Shape::new().view_box(24.0, 24.0).stroke_svg(
-        "M3 10.5 L12 3.5 L21 10.5 M5.5 9.5 V20 H18.5 V9.5 M9.5 20 V14 H14.5 V20",
-        1.85,
-        LineCap::Round,
-        color,
-    );
-    el().size(size, size).shape(shape).inert()
-}
-
-fn nav_book_icon(size: f32, color: Color) -> El {
-    let shape = Shape::new().view_box(24.0, 24.0).stroke_svg(
-        "M4.5 5.5 C4.5 4.2 5.5 3.5 6.8 3.5 H19.5 V20.5 H6.8 C5.5 20.5 4.5 19.6 4.5 18.4 Z M4.5 18.2 C4.5 17.0 5.5 16.3 6.8 16.3 H19.5 M8.5 7.8 H15.5",
-        1.85,
-        LineCap::Round,
-        color,
-    );
-    el().size(size, size).shape(shape).inert()
 }
 
 fn win_icon_minimize(g: &GlassTheme) -> El {

@@ -5,7 +5,8 @@
 
 use crate::core::settings::app_root_dir;
 use crate::ui::glass::{
-    GlassTheme, glass_badge, glass_card, glass_modal_panel, glass_pill,
+    GlassTheme, glass_badge, glass_card, glass_modal_panel, glass_pill, icon_edit, icon_key,
+    icon_sparkle,
 };
 use crate::ui::scrollable_box;
 use crate::ui::state::{AppState, GuideDoc, NavPage};
@@ -164,8 +165,10 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
                 .w_full()
                 .h(32.0)
                 .on_press(|s: &mut AppState| s.start_onboarding())
+                .gap(6.0)
+                .child(icon_sparkle(13.5, g.accent_contrast))
                 .child(
-                    text("✦ 启动新手引导")
+                    text("启动新手引导")
                         .font(TextStyle::new(12.0, 600.0))
                         .color(g.accent_contrast),
                 ),
@@ -204,9 +207,11 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
                         .key("guide-open-login-config")
                         .h(28.0)
                         .px(12.0)
+                        .gap(6.0)
                         .on_press(|s: &mut AppState| s.open_login_config(None))
+                        .child(icon_key(13.5, g.accent_contrast))
                         .child(
-                            text("🔑 登录配置")
+                            text("登录配置")
                                 .font(TextStyle::new(11.5, 600.0))
                                 .color(g.accent_contrast),
                         ),
@@ -217,12 +222,14 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
                         .key("guide-open-md")
                         .h(28.0)
                         .px(10.0)
+                        .gap(5.0)
                         .on_press_tx(move |s: &mut AppState, tx: &mut Tx| {
                             let _ = tx.open_path(open_p.clone());
                             s.push_toast_now(format!("已打开文档：{}", doc.rel_path()));
                         })
+                        .child(icon_edit(13.0, g.text_primary))
                         .child(
-                            text("✎ 编辑 Markdown 文档")
+                            text("编辑 Markdown 文档")
                                 .font(TextStyle::new(11.5, 500.0))
                                 .color(g.text_primary),
                         )

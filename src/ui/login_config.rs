@@ -7,7 +7,9 @@
 //! - 起点听书 (Cookie -> `config/settings.json`)
 
 use crate::core::settings::{config_dir, lrts_auth_file, normalize_cookie};
-use crate::ui::glass::{GlassTheme, glass_badge, glass_card, glass_modal_panel, glass_pill};
+use crate::ui::glass::{
+    GlassTheme, glass_badge, glass_card, glass_modal_panel, glass_pill, icon_sparkle,
+};
 use crate::ui::scrollable_box;
 use crate::ui::state::{AppState, GuideDoc};
 use rune::tok::motion;
@@ -562,9 +564,11 @@ pub fn modal_overlay(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
                                 .key("login-cfg-smart-parse-btn")
                                 .h(28.0)
                                 .px(14.0)
+                                .gap(6.0)
                                 .on_press(|s: &mut AppState| s.run_login_config_smart_parse())
+                                .child(icon_sparkle(13.0, g.accent_contrast))
                                 .child(
-                                    text("✦ 智能解析")
+                                    text("智能解析")
                                         .font(TextStyle::new(12.0, 600.0))
                                         .color(g.accent_contrast),
                                 ),

@@ -477,6 +477,90 @@ pub fn arrow_ne_icon(size: f32, color: Color) -> El {
     el().size(size, size).shape(shape).inert()
 }
 
+/// 极简细线条矢量图标（统一 24×24 视口、1.65px 圆角空心描边，拒绝实体/彩色 Emoji）
+fn line_icon(size: f32, path: &str, color: Color) -> El {
+    let shape = Shape::new()
+        .view_box(24.0, 24.0)
+        .stroke_svg(path, 1.65, LineCap::Round, color);
+    el().size(size, size).shape(shape).inert()
+}
+
+pub fn icon_home(size: f32, color: Color) -> El {
+    line_icon(size, "M3.5 10.5 L12 3.5 L20.5 10.5 M5.5 9.5 V20 H18.5 V9.5 M9.5 20 V14.2 H14.5 V20", color)
+}
+
+pub fn icon_book(size: f32, color: Color) -> El {
+    line_icon(
+        size,
+        "M4.5 5.5 C4.5 4.2 5.5 3.5 6.8 3.5 H19.5 V20.5 H6.8 C5.5 20.5 4.5 19.6 4.5 18.4 Z M4.5 18.2 C4.5 17.0 5.5 16.3 6.8 16.3 H19.5 M8.5 7.8 H15.5",
+        color,
+    )
+}
+
+pub fn icon_guide(size: f32, color: Color) -> El {
+    line_icon(
+        size,
+        "M3.5 5.8 C3.5 4.8 4.4 4 5.6 4 H10.2 C11.3 4 12 4.8 12 6 V19.5 C12 18.6 11.2 18 10 18 H4.6 C4 18 3.5 17.5 3.5 16.9 Z M20.5 5.8 C20.5 4.8 19.6 4 18.4 4 H13.8 C12.7 4 12 4.8 12 6 V19.5 C12 18.6 12.8 18 14 18 H19.4 C20 18 20.5 17.5 20.5 16.9 Z",
+        color,
+    )
+}
+
+pub fn icon_headphones(size: f32, color: Color) -> El {
+    line_icon(
+        size,
+        "M4 13.5 V11.5 C4 7.1 7.6 3.8 12 3.8 C16.4 3.8 20 7.1 20 11.5 V13.5 M4 13.5 H6.5 C7.3 13.5 8 14.2 8 15 V18 C8 18.8 7.3 19.5 6.5 19.5 H5.5 C4.7 19.5 4 18.8 4 18 Z M20 13.5 H17.5 C16.7 13.5 16 14.2 16 15 V18 C16 18.8 16.7 19.5 17.5 19.5 H18.5 C19.3 19.5 20 18.8 20 18 Z",
+        color,
+    )
+}
+
+pub fn icon_zap(size: f32, color: Color) -> El {
+    line_icon(size, "M13 2.8 L4.8 13.5 H11.6 L10.6 21.2 L19.2 10.5 H12.4 Z", color)
+}
+
+pub fn icon_layers(size: f32, color: Color) -> El {
+    line_icon(
+        size,
+        "M12 3.5 L3.5 8 L12 12.5 L20.5 8 Z M3.5 12.5 L12 17 L20.5 12.5 M3.5 16.8 L12 21 L20.5 16.8",
+        color,
+    )
+}
+
+pub fn icon_key(size: f32, color: Color) -> El {
+    line_icon(
+        size,
+        "M8 15 C5.8 15 4 13.2 4 11 C4 8.8 5.8 7 8 7 C10.2 7 12 8.8 12 11 C12 13.2 10.2 15 8 15 Z M12 11 H20.5 M17.5 11 V14.5 M20 11 V13.5",
+        color,
+    )
+}
+
+pub fn icon_sparkle(size: f32, color: Color) -> El {
+    line_icon(
+        size,
+        "M12 3.5 C12 9 15 12 20.5 12 C15 12 12 15 12 20.5 C12 15 9 12 3.5 12 C9 12 12 9 12 3.5 Z",
+        color,
+    )
+}
+
+pub fn icon_edit(size: f32, color: Color) -> El {
+    line_icon(size, "M16.2 4.5 L19.5 7.8 L8.6 18.7 H5.3 V15.4 Z M13.8 6.9 L17.1 10.2", color)
+}
+
+pub fn icon_sun(size: f32, color: Color) -> El {
+    line_icon(
+        size,
+        "M12 8.2 C14.1 8.2 15.8 9.9 15.8 12 C15.8 14.1 14.1 15.8 12 15.8 C9.9 15.8 8.2 14.1 8.2 12 C8.2 9.9 9.9 8.2 12 8.2 Z M12 3 V5.2 M12 18.8 V21 M3 12 H5.2 M18.8 12 H21 M5.6 5.6 L7.2 7.2 M16.8 16.8 L18.4 18.4 M18.4 5.6 L16.8 7.2 M7.2 16.8 L5.6 18.4",
+        color,
+    )
+}
+
+pub fn icon_moon(size: f32, color: Color) -> El {
+    line_icon(
+        size,
+        "M19.5 14.2 C18.3 14.7 17 15 15.6 15 C10.8 15 7 11.2 7 6.4 C7 5.5 7.1 4.6 7.4 3.8 C4.8 5.2 3.2 7.9 3.2 11 C3.2 15.9 7.1 19.8 12 19.8 C15.5 19.8 18.4 17.5 19.5 14.2 Z",
+        color,
+    )
+}
+
 /// 精绘水平向右跳转箭头（用于列表行与平台直达圆形液态玻璃按钮）
 pub fn arrow_right_icon(size: f32, color: Color) -> El {
     let shape = Shape::new()
@@ -623,11 +707,16 @@ pub fn kpi_card(
                 .radius(10.0)
                 .fill(if g.dark { Color::WHITE.alpha(0.08) } else { g.accent_soft })
                 .border_gradient(1.0, g.rim_top, g.rim_bottom)
-                .child(
-                    text(icon_glyph)
-                        .font(TextStyle::new(14.5, 500.0))
-                        .color(if g.dark { Color::WHITE.alpha(0.92) } else { g.accent }),
-                ),
+                .child({
+                    let fg = if g.dark { Color::WHITE.alpha(0.92) } else { g.accent };
+                    match icon_glyph {
+                        "guide" => icon_guide(16.0, fg),
+                        "library" => icon_headphones(16.0, fg),
+                        "cache" => icon_zap(16.0, fg),
+                        "glass" => icon_layers(16.0, fg),
+                        _ => text(icon_glyph).font(TextStyle::new(14.5, 500.0)).color(fg),
+                    }
+                }),
         )
         .child(
             text(title)
