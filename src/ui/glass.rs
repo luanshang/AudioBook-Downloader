@@ -640,7 +640,6 @@ pub fn kpi_card(
         .w_full()
         .justify_between()
         .pt(8.0)
-        .border_sides([1.0, 0.0, 0.0, 0.0], g.divider)
         .child(
             col()
                 .gap(2.0)

@@ -2,7 +2,10 @@
 
 use crate::ui::glass::{GlassTheme, glass_badge, glass_card, glass_pill, glass_row};
 use crate::ui::state::{AppState, LrtsLoginMode, OpenSelect};
-use crate::ui::{album_cover_thumb, fmt_duration, player_bar, scrollable_box};
+use crate::ui::{
+    album_cover_thumb, fmt_duration, player_bar, scrollable_box, scrollable_box_xy,
+    track_table_header,
+};
 use rune::{Color, Cursor, El, TextStyle, Tx, col, el, row, text};
 use rune_kit::{
     Button, ButtonVariant, Checkbox, ControlSize, Dialog, Kit, RadioItem, Select,
@@ -214,6 +217,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
     let left_panel = glass_card(g)
         .key("lrts-results-panel")
         .grow(1.0)
+        .min_w(0.0)
         .h_full()
         .child(
             row()
@@ -239,13 +243,23 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
         )
         .child(scrollable_box("lrts-results-scroll", k, results_col));
 
-    // 右侧：曲目列表（每页 50 集）
+    // 右侧：曲目列表（每页 50 集，支持拖拽表头调整列宽 + Shift+滚轮/横向滚动条查看长标题）
     let page_range = s.lrts_page_range();
     let total_pages = s.lrts_total_pages();
-    let mut tracks_col = col().w_full().gap(5.0);
+    let title_w = s.track_title_col_w;
+    let dur_w = s.track_dur_col_w;
+    // 总表宽 = 内边距(20) + 复选框(18) + 序号(34) + 标题(title_w) + 时长(dur_w) + 状态(60) + 4*间距(32)
+    let table_w = 20.0 + 18.0 + 34.0 + title_w + dur_w + 60.0 + 32.0;
+
+    let mut tracks_col = col()
+        .w(table_w)
+        .gap(5.0)
+        .child(track_table_header(g, "lrts", "标题", title_w, dur_w, true, true, table_w));
+
     if s.lrts_tracks.is_empty() {
         tracks_col = tracks_col.child(
             glass_row(g, false)
+                .w(table_w)
                 .padding(12.0)
                 .child(
                     text("点击左侧专辑加载曲目列表")
@@ -265,6 +279,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
             };
             let track_row = glass_row(g, selected)
                 .key(format!("lrts-track-{idx}"))
+                .w(table_w)
                 .h(40.0)
                 .px(10.0)
                 .gap(8.0)
@@ -282,6 +297,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                 .child(
                     row()
                         .grow(1.0)
+                        .min_w(0.0)
                         .h_full()
                         .center_y()
                         .gap(8.0)
@@ -297,19 +313,25 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                             text(&t.title)
                                 .font(TextStyle::new(13.0, if selected { 600.0 } else { 400.0 }))
                                 .color(g.text_primary)
-                                .grow(1.0)
+                                .w(title_w)
                                 .truncate(),
                         )
                         .child(
                             text(fmt_duration(t.duration_sec))
                                 .font(TextStyle::new(11.5, 400.0).features("'tnum' 1"))
-                                .color(g.text_muted),
+                                .color(g.text_muted)
+                                .w(dur_w),
                         )
-                        .child(if t.status.is_empty() {
-                            el().w(54.0)
-                        } else {
-                            glass_badge(g, &t.status, status_color)
-                        }),
+                        .child(
+                            row()
+                                .w(60.0)
+                                .center_y()
+                                .child(if t.status.is_empty() {
+                                    el()
+                                } else {
+                                    glass_badge(g, &t.status, status_color)
+                                }),
+                        ),
                 );
             tracks_col = tracks_col.child(track_row);
         }
@@ -342,6 +364,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
     let right_panel = glass_card(g)
         .key("lrts-tracks-panel")
         .grow(2.0)
+        .min_w(0.0)
         .h_full()
         .child(
             row()
@@ -356,9 +379,10 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                     })
                     .font(TextStyle::new(14.0, 600.0))
                     .color(g.text_primary)
+                    .grow(1.0)
+                    .min_w(0.0)
                     .truncate(),
                 )
-                .child(el().grow(1.0))
                 .child(if s.lrts_loading_album {
                     Spinner::new().size(14.0).build(k)
                 } else {
@@ -420,12 +444,25 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                         .key("lrts-select-page-all"),
                 )
                 .child(
-                    text("每页 50 集 · 点击行即可试听")
+                    text("每页 50 集 · 拖动表头竖线可调列宽 · Shift+滚轮横向滚动")
                         .font(TextStyle::new(11.5, 400.0))
-                        .color(g.text_muted),
-                ),
+                        .color(g.text_muted)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .truncate(),
+                )
+                .child(if (s.track_title_col_w - 440.0).abs() > 1.0 || (s.track_dur_col_w - 72.0).abs() > 1.0 {
+                    glass_pill(g, false)
+                        .key("lrts-reset-cols")
+                        .h(22.0)
+                        .px(8.0)
+                        .on_press(|s: &mut AppState| s.reset_track_col_widths())
+                        .child(text("重置列宽").font(TextStyle::new(10.5, 500.0)).color(g.text_secondary))
+                } else {
+                    el()
+                }),
         )
-        .child(scrollable_box("lrts-tracks-scroll", k, tracks_col))
+        .child(scrollable_box_xy("lrts-tracks-scroll", k, tracks_col))
         .child(
             row()
                 .w_full()

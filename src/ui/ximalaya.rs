@@ -3,7 +3,9 @@
 use crate::core::settings::normalize_cookie;
 use crate::ui::glass::{GlassTheme, glass_badge, glass_card, glass_pill, glass_row};
 use crate::ui::state::{AppState, OpenSelect};
-use crate::ui::{album_cover_thumb, fmt_duration, player_bar, scrollable_box};
+use crate::ui::{
+    album_cover_thumb, fmt_duration, player_bar, scrollable_box_xy, track_table_header,
+};
 use rune::{Color, Cursor, El, TextStyle, Tx, col, el, row, text};
 use rune_kit::{
     Button, ButtonVariant, Checkbox, Dialog, Kit, Select, SelectAppearance, Spinner, TextArea,
@@ -125,6 +127,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
     let left_panel = glass_card(g)
         .key("xm-album-panel")
         .grow(1.0)
+        .min_w(0.0)
         .h_full()
         .child(
             text("专辑信息")
@@ -194,10 +197,19 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
     } else {
         s.xm_tracks.len().min(30)
     };
-    let mut tracks_col = col().w_full().gap(5.0);
+    let title_w = s.track_title_col_w;
+    let dur_w = s.track_dur_col_w;
+    let table_w = 20.0 + 18.0 + 34.0 + title_w + dur_w + 60.0 + 32.0;
+
+    let mut tracks_col = col()
+        .w(table_w)
+        .gap(5.0)
+        .child(track_table_header(g, "xm", "标题", title_w, dur_w, true, true, table_w));
+
     if s.xm_tracks.is_empty() {
         tracks_col = tracks_col.child(
             glass_row(g, false)
+                .w(table_w)
                 .padding(12.0)
                 .child(
                     text("暂无曲目，请先分析专辑")
@@ -218,6 +230,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
             tracks_col = tracks_col.child(
                 glass_row(g, selected)
                     .key(format!("xm-track-{idx}"))
+                    .w(table_w)
                     .h(40.0)
                     .px(10.0)
                     .gap(8.0)
@@ -234,6 +247,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                     .child(
                         row()
                             .grow(1.0)
+                            .min_w(0.0)
                             .h_full()
                             .center_y()
                             .gap(8.0)
@@ -249,19 +263,25 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                                 text(&t.title)
                                     .font(TextStyle::new(13.0, if selected { 600.0 } else { 400.0 }))
                                     .color(g.text_primary)
-                                    .grow(1.0)
+                                    .w(title_w)
                                     .truncate(),
                             )
                             .child(
                                 text(fmt_duration(t.duration_sec))
                                     .font(TextStyle::new(11.5, 400.0).features("'tnum' 1"))
-                                    .color(g.text_muted),
+                                    .color(g.text_muted)
+                                    .w(dur_w),
                             )
-                            .child(if t.status.is_empty() {
-                                el().w(54.0)
-                            } else {
-                                glass_badge(g, &t.status, status_color)
-                            }),
+                            .child(
+                                row()
+                                    .w(60.0)
+                                    .center_y()
+                                    .child(if t.status.is_empty() {
+                                        el()
+                                    } else {
+                                        glass_badge(g, &t.status, status_color)
+                                    }),
+                            ),
                     ),
             );
         }
@@ -270,6 +290,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
     let right_panel = glass_card(g)
         .key("xm-tracks-panel")
         .grow(2.0)
+        .min_w(0.0)
         .h_full()
         .child(
             row()
@@ -286,14 +307,21 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                 } else {
                     el()
                 })
-                .child(el().grow(1.0))
+                .child(
+                    text("拖动表头竖线可调列宽 · Shift+滚轮横移")
+                        .font(TextStyle::new(11.0, 400.0))
+                        .color(g.text_muted)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .truncate(),
+                )
                 .child(if s.xm_tracks.is_empty() {
                     el()
                 } else {
                     glass_badge(g, &format!("显示 {visible_len} / 共 {} 集", s.xm_tracks.len()), Some(g.accent))
                 }),
         )
-        .child(scrollable_box("xm-tracks-scroll", k, tracks_col));
+        .child(scrollable_box_xy("xm-tracks-scroll", k, tracks_col));
 
     let xm_dialog_body = col()
         .w_full()

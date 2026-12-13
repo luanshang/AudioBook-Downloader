@@ -681,7 +681,6 @@ pub fn onboarding_overlay(s: &AppState, g: &GlassTheme) -> Option<El> {
         .center_y()
         .justify_between()
         .pt(6.0)
-        .border_sides([1.0, 0.0, 0.0, 0.0], g.divider)
         .child(
             glass_pill(g, false)
                 .key("onboarding-skip")

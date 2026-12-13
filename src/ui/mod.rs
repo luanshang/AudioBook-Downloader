@@ -16,7 +16,7 @@ use crate::player::format_seconds;
 use crate::ui::glass::{GlassTheme, eq_bars, glass_pill, glass_squircle};
 use crate::ui::state::AppState;
 use rune::tok::motion;
-use rune::{El, Image, ScrollSpec, SurfaceFit, TextStyle, Tx, col, el, row, text};
+use rune::{Color, Cursor, Drag, El, Image, ScrollSpec, SurfaceFit, TextStyle, Tx, col, el, row, text};
 use rune_kit::{Kit, ScrollBar, Slider};
 
 pub const DISCLAIMER_SHORT: &str = "本软件仅提供网络资料检索、播放和下载工具。用户必须确保所有操作及下载内容合法合规，并自行承担因侵权、传播、商业使用、账号共享、第三方网站或网络服务引发的全部责任。下载内容仅限合法的学习交流用途，请尊重作者版权并支持原创。完整条款可在设置页面的“版权与免责声明”中查看。使用本软件即表示你已阅读并同意相关声明。";
@@ -101,10 +101,148 @@ pub fn scrollable_box(key: &str, k: &Kit, content: El) -> El {
         .key(key)
         .w_full()
         .grow(1.0)
+        .min_w(0.0)
         .min_h(0.0)
         .scroll(ScrollSpec { stick_bottom: false })
         .child(content)
         .scroll_bar(k)
+}
+
+/// 双向滚动容器（支持纵向滚动 + 横向滚动条 + Windows 原生 Shift+鼠标滚轮横向查看），
+/// 彻底防止长标题撑破父面板或超出窗口边缘。
+pub fn scrollable_box_xy(key: &str, k: &Kit, content: El) -> El {
+    col()
+        .key(key)
+        .w_full()
+        .grow(1.0)
+        .min_w(0.0)
+        .min_h(0.0)
+        .scroll_xy()
+        .child(content)
+        .scroll_bars_xy(k)
+}
+
+/// 可拖拽调整列宽的表头分隔手柄（悬停高亮，拖动实时改变对应列宽）。
+pub fn col_resize_handle(
+    g: &GlassTheme,
+    key: &'static str,
+    on_drag: fn(&mut AppState, &mut Drag, &mut Tx),
+) -> El {
+    row()
+        .key(key)
+        .w(10.0)
+        .h_full()
+        .center()
+        .cursor(Cursor::ResizeColumn)
+        .hover(g.accent_soft)
+        .radius(3.0)
+        .on_drag(on_drag)
+        .child(
+            el().w(1.5)
+                .h(14.0)
+                .radius(1.0)
+                .fill(g.rim_subtle),
+        )
+}
+
+/// 曲目/章节列表粘性可拉伸表头（含「序号」「标题」「时长」「状态」及拖拽分隔手柄，横向滚动时与下方行严格对齐）。
+pub fn track_table_header(
+    g: &GlassTheme,
+    key_prefix: &'static str,
+    title_label: &'static str,
+    title_w: f32,
+    dur_w: f32,
+    has_checkbox: bool,
+    has_dur_and_status: bool,
+    table_w: f32,
+) -> El {
+    let mut hdr = row()
+        .key(format!("{key_prefix}-table-header"))
+        .w(table_w)
+        .h(30.0)
+        .px(10.0)
+        .gap(8.0)
+        .center_y()
+        .radius(7.0)
+        .fill(g.surface_sunken)
+        .border(1.0, g.rim_subtle)
+        .sticky_top(0.0);
+
+    if has_checkbox {
+        hdr = hdr.child(el().w(18.0));
+    }
+
+    hdr = hdr
+        .child(
+            text("序号")
+                .font(TextStyle::new(11.0, 600.0))
+                .color(g.text_muted)
+                .w(34.0),
+        )
+        .child(
+            row()
+                .w(title_w)
+                .h_full()
+                .center_y()
+                .justify_between()
+                .child(
+                    text(title_label)
+                        .font(TextStyle::new(11.0, 600.0))
+                        .color(g.text_secondary),
+                )
+                .child(col_resize_handle(
+                    g,
+                    if key_prefix == "lrts" {
+                        "lrts-col-resize-title"
+                    } else if key_prefix == "xm" {
+                        "xm-col-resize-title"
+                    } else {
+                        "qd-col-resize-title"
+                    },
+                    |s, d, tx| s.handle_track_title_col_resize(d, tx),
+                )),
+        );
+
+    if has_dur_and_status {
+        hdr = hdr
+            .child(
+                row()
+                    .w(dur_w)
+                    .h_full()
+                    .center_y()
+                    .justify_between()
+                    .child(
+                        text("时长")
+                            .font(TextStyle::new(11.0, 600.0))
+                            .color(g.text_secondary),
+                    )
+                    .child(col_resize_handle(
+                        g,
+                        if key_prefix == "lrts" {
+                            "lrts-col-resize-dur"
+                        } else {
+                            "xm-col-resize-dur"
+                        },
+                        |s, d, tx| s.handle_track_dur_col_resize(d, tx),
+                    )),
+            )
+            .child(
+                text("状态")
+                    .font(TextStyle::new(11.0, 600.0))
+                    .color(g.text_secondary)
+                    .w(60.0),
+            );
+    } else {
+        hdr = hdr.child(
+            text("提示：拖动右侧竖线可拉宽，Shift+滚轮横移")
+                .font(TextStyle::new(10.5, 400.0))
+                .color(g.text_muted)
+                .truncate(),
+        );
+    }
+
+    let _ = Color::TRANSPARENT;
+    hdr
 }
 
 /// 底部无外壳融合播放控制栏（直接融于液态玻璃背景，无外框/阴影，保留律动波形与弹性交互）

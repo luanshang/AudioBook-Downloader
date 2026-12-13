@@ -8,7 +8,7 @@ use crate::ui::state::{
 };
 use crate::ui::{DISCLAIMER_FULL, scrollable_box, svg_icon, wallpaper_page};
 use rune::{Color, ColorScheme, Cursor, El, FileDialogOptions, TextEdit, TextStyle, Tx, col, el, row, text};
-use rune_kit::{Divider, Kit, Select, SelectAppearance, Spinner, TextInput};
+use rune_kit::{Kit, Select, SelectAppearance, Spinner, TextInput};
 
 const THEME_OPTIONS: [&str; 3] = ["跟随系统", "亮色", "暗色"];
 
@@ -494,7 +494,6 @@ fn general_view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> E
                         .color(g.text_secondary),
                 ),
         )
-        .child(Divider::horizontal().build(k))
         .child(
             text("音频格式转换（M4A / M4B / AAC → MP3）")
                 .font(TextStyle::new(15.0, 600.0))
@@ -637,7 +636,6 @@ fn about_view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
                 .font(TextStyle::new(13.0, 400.0))
                 .color(g.text_secondary),
         )
-        .child(Divider::horizontal().build(k))
         .child(text("支持平台与特性").font(TextStyle::new(14.0, 600.0)).color(g.text_primary))
         .child(
             text("懒人听书（Web / 微信 / App）、喜马拉雅（含密链解密与批量下载）、起点听书；支持无边框液态玻璃界面、自定义动态视频/静态图片壁纸与 FFmpeg 音频转码。")

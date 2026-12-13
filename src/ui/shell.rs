@@ -352,7 +352,6 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         .pr(6.0)
         .center_y()
         .gap(10.0)
-        .border_sides([0.0, 0.0, 1.0, 0.0], g.divider)
         .window_drag()
         .child(
             text(&page_title)
@@ -384,35 +383,22 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     }
     .transition(Transition::blur_replace());
 
-    let mut content_sheet = col()
+    // 右侧主内容区直接与透明背景融合（无独立外框颜色、无边框线、无顶部分割横线，仅保留左侧边栏作为独立玻璃色块）
+    let content_sheet = col()
         .key("prism-sheet")
         .grow(1.0)
         .min_w(0.0)
         .h_full()
         .min_h(0.0)
-        .radius(g.sheet_radius)
-        .backdrop_blur(g.sheet_blur)
-        .gradient(g.sheet_top, g.sheet_bot)
-        .border_gradient(g.rim_w, g.rim_top, g.rim_bottom)
-        .shadow(10.0, 32.0, g.shadow_card);
-
-    // iOS 液态玻璃专属顶边折射高光线（模拟光线打在曲面玻璃顶边的内高光）
-    if g.is_liquid {
-        content_sheet = content_sheet.child(
-            el().pin(Some(24.0), Some(0.0), Some(24.0), None)
-                .h(1.0)
-                .fill(Color::WHITE.alpha(if g.dark { 0.34 } else { 0.92 })),
-        );
-    }
-
-    let content_sheet = content_sheet
         .child(sheet_header)
         .child(
             col()
                 .grow(1.0)
                 .w_full()
                 .min_h(0.0)
-                .padding(12.0)
+                .px(12.0)
+                .pb(12.0)
+                .pt(4.0)
                 .child(page_el),
         );
 
@@ -427,7 +413,6 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             .px(20.0)
             .center_y()
             .justify_between()
-            .border_sides([0.0, 0.0, 1.0, 0.0], g.divider)
             .child(
                 row()
                     .center_y()

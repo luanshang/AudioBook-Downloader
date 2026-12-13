@@ -282,6 +282,11 @@ pub struct AppState {
     pub show_onboarding: bool,
     pub onboarding_step: usize,
     pub guide_tab: GuideTab,
+    // 曲目列表可拖拽表头列宽（标题列、时长列，支持横向拉伸 + Shift+滚轮查看）
+    pub track_title_col_w: f32,
+    track_title_col_drag_start: f32,
+    pub track_dur_col_w: f32,
+    track_dur_col_drag_start: f32,
     pub open_select: Option<OpenSelect>,
 
     // 左下角自动消失且可复制的消息弹窗
@@ -443,6 +448,10 @@ impl AppState {
             show_onboarding: false,
             onboarding_step: 0,
             guide_tab: GuideTab::QuickStart,
+            track_title_col_w: 440.0,
+            track_title_col_drag_start: 440.0,
+            track_dur_col_w: 72.0,
+            track_dur_col_drag_start: 72.0,
             open_select: None,
 
             toast: None,
@@ -941,6 +950,47 @@ impl AppState {
                 }
             }
         }
+    }
+
+    pub fn handle_track_title_col_resize(&mut self, d: &Drag, tx: &mut Tx) {
+        match d.phase {
+            Phase::Down => {
+                self.track_title_col_drag_start = self.track_title_col_w;
+            }
+            Phase::Move => {
+                self.track_title_col_w = (self.track_title_col_drag_start + d.dx).clamp(180.0, 1400.0);
+                tx.instant();
+            }
+            Phase::Up => {
+                if d.cancelled() {
+                    self.track_title_col_w = self.track_title_col_drag_start;
+                    tx.instant();
+                }
+            }
+        }
+    }
+
+    pub fn handle_track_dur_col_resize(&mut self, d: &Drag, tx: &mut Tx) {
+        match d.phase {
+            Phase::Down => {
+                self.track_dur_col_drag_start = self.track_dur_col_w;
+            }
+            Phase::Move => {
+                self.track_dur_col_w = (self.track_dur_col_drag_start + d.dx).clamp(56.0, 160.0);
+                tx.instant();
+            }
+            Phase::Up => {
+                if d.cancelled() {
+                    self.track_dur_col_w = self.track_dur_col_drag_start;
+                    tx.instant();
+                }
+            }
+        }
+    }
+
+    pub fn reset_track_col_widths(&mut self) {
+        self.track_title_col_w = 440.0;
+        self.track_dur_col_w = 72.0;
     }
 
     pub fn move_bookshelf_item(&mut self, from_idx: usize, to_idx: usize) {

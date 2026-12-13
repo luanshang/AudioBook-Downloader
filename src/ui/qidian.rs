@@ -2,7 +2,9 @@
 
 use crate::ui::glass::{GlassTheme, glass_badge, glass_card, glass_pill, glass_row};
 use crate::ui::state::{AppState, QidianLoginMode};
-use crate::ui::{album_cover_thumb, player_bar, scrollable_box};
+use crate::ui::{
+    album_cover_thumb, player_bar, scrollable_box, scrollable_box_xy, track_table_header,
+};
 use rune::{Color, Cursor, El, TextStyle, Tx, col, el, row, text};
 use rune_kit::{
     Button, ButtonVariant, Dialog, Kit, RadioItem, Spinner, TextArea, TextInput,
@@ -128,6 +130,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
     let left_panel = glass_card(g)
         .key("qd-results-panel")
         .grow(1.0)
+        .min_w(0.0)
         .h_full()
         .child(
             row()
@@ -158,10 +161,17 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
     } else {
         s.qd_chapters.len().min(60)
     };
-    let mut ch_col = col().w_full().gap(5.0);
+    let title_w = s.track_title_col_w;
+    let table_w = (20.0 + 34.0 + title_w + 180.0).max(580.0);
+    let mut ch_col = col()
+        .w(table_w)
+        .gap(5.0)
+        .child(track_table_header(g, "qd", "章节标题", title_w, s.track_dur_col_w, false, false, table_w));
+
     if s.qd_chapters.is_empty() {
         ch_col = ch_col.child(
             glass_row(g, false)
+                .w(table_w)
                 .padding(12.0)
                 .child(
                     text("点击左侧书籍加载章节")
@@ -176,6 +186,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
             ch_col = ch_col.child(
                 glass_row(g, selected)
                     .key(format!("qd-ch-{idx}"))
+                    .w(table_w)
                     .h(38.0)
                     .px(10.0)
                     .gap(8.0)
@@ -192,7 +203,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                         text(&ch.title)
                             .font(TextStyle::new(13.0, if selected { 600.0 } else { 400.0 }))
                             .color(g.text_primary)
-                            .grow(1.0)
+                            .w(title_w)
                             .truncate(),
                     ),
             );
@@ -202,6 +213,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
     let right_panel = glass_card(g)
         .key("qd-chapters-panel")
         .grow(2.0)
+        .min_w(0.0)
         .h_full()
         .child(
             row()
@@ -216,6 +228,8 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                     })
                     .font(TextStyle::new(14.0, 600.0))
                     .color(g.text_primary)
+                    .grow(1.0)
+                    .min_w(0.0)
                     .truncate(),
                 )
                 .child(if s.qd_loading_book {
@@ -223,7 +237,6 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                 } else {
                     el()
                 })
-                .child(el().grow(1.0))
                 .child(if s.qd_chapters.is_empty() {
                     el()
                 } else {
@@ -259,7 +272,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                         )
                 }),
         )
-        .child(scrollable_box("qd-chapters-scroll", k, ch_col));
+        .child(scrollable_box_xy("qd-chapters-scroll", k, ch_col));
 
     build_login_dialog(s, k, layer);
 

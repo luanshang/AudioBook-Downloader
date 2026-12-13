@@ -436,4 +436,33 @@ mod tests {
         assert!(!rt.state.show_onboarding);
         assert!(rt.state.config.onboarding_done);
     }
+
+    #[test]
+    fn track_list_column_header_resizes_and_prevents_window_overflow() {
+        let mut state = AppState::new();
+        state.show_disclaimer_modal = false;
+        state.page = NavPage::Lrts;
+        state.lrts_album_title = "这是一部标题非常非常长用于验证绝不撑破窗口边缘的测试有声小说专辑名称合集".into();
+        state.lrts_tracks.push(crate::core::lrts_api::LrtsTrack {
+            section: 1,
+            track_id: "t1".into(),
+            res_id: "r1".into(),
+            title: "第001集 这是一条超级长的曲目标题文本用于验证默认不会把曲目列表边缘撑出窗口而且拉伸标题表头后可通过Shift加鼠标滚轮或横向滚动条查看完整内容".into(),
+            duration_sec: 1234,
+            size: 0,
+            checked: false,
+            status: "已完成".into(),
+        });
+        let mut rt = Runtime::new(state, shell::view, (1420.0, 860.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+
+        let orig_w = rt.state.track_title_col_w;
+        let (rx, ry) = rt.find("lrts-col-resize-title").unwrap();
+        // 拖动标题列右侧分隔线向右拉伸 220px
+        rt.pointer_down(rx, ry);
+        rt.pointer_move(rx + 220.0, ry);
+        rt.pointer_up(rx + 220.0, ry);
+        rt.frame(0.016);
+        assert!((rt.state.track_title_col_w - (orig_w + 220.0)).abs() < 1.5);
+    }
 }

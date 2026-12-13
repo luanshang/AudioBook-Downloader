@@ -2584,7 +2584,6 @@ fn build_book_editor_dialog(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut V
         .center_y()
         .justify_between()
         .gap(8.0)
-        .border_sides([0.0, 0.0, 1.0, 0.0], g.divider)
         .child(drag_handle)
         .child(
             row()
