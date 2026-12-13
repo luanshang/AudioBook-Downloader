@@ -441,7 +441,7 @@ impl Worker {
             }
 
             let mode = cfg.lrts_mode.clone();
-            let delay_mode = cfg.download_delay.clone();
+            let delay_mode = cfg.lrts_download_delay.clone();
             let auto_downgrade = cfg.lrts_auto_downgrade;
             let target_fmt = normalize_download_format(&cfg.default_download_format);
             let folder_title = if album_title.trim().is_empty() {
@@ -1089,7 +1089,7 @@ impl Worker {
         let album_key = album_download_key(Platform::Ximalaya, &album_title);
         let ctrl = self.register_album_control(&album_key);
         self.spawn(move |tx, waker, _| {
-            let delay_mode = cfg.download_delay.clone();
+            let delay_mode = cfg.ximalaya_download_delay.clone();
             let auto_downgrade = cfg.ximalaya_auto_downgrade;
             let target_fmt = normalize_download_format(&cfg.default_download_format);
             let has_delay = !delay_mode.is_empty() && delay_mode != "0";

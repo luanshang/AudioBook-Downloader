@@ -361,7 +361,7 @@ fn general_view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> E
                         .center_y()
                         .gap(8.0)
                         .child(
-                            text("下载间隔")
+                            text("懒人听书间隔")
                                 .font(TextStyle::new(13.0, 500.0))
                                 .color(g.text_primary)
                                 .w(110.0),
@@ -376,18 +376,18 @@ fn general_view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> E
                             ]
                             .into_iter()
                             .map(|(val, label)| {
-                                let active = s.config.download_delay == val
-                                    || (s.config.download_delay.is_empty() && val == "0");
+                                let active = s.config.lrts_download_delay == val
+                                    || (s.config.lrts_download_delay.is_empty() && val == "random");
                                 let val_owned = val.to_string();
                                 let label_owned = label.to_string();
                                 glass_pill(g, active)
-                                    .key(format!("settings-dl-delay-{val}"))
+                                    .key(format!("settings-lrts-dl-delay-{val}"))
                                     .h(30.0)
                                     .px(12.0)
                                     .on_press(move |s: &mut AppState| {
-                                        s.config.download_delay = val_owned.clone();
+                                        s.config.lrts_download_delay = val_owned.clone();
                                         s.worker.save_config_async(s.config.clone());
-                                        s.settings_status = format!("下载间隔已设为：{label_owned}");
+                                        s.settings_status = format!("懒人听书下载间隔已设为：{label_owned}");
                                     })
                                     .child(
                                         text(label)
@@ -398,7 +398,91 @@ fn general_view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> E
                         ),
                 )
                 .child(
-                    text("大批量下载时建议设置 1~3 秒或随机间隔（按单集串行依次请求），可显著降低平台风控概率")
+                    row()
+                        .w_full()
+                        .center_y()
+                        .gap(8.0)
+                        .child(
+                            text("喜马拉雅间隔")
+                                .font(TextStyle::new(13.0, 500.0))
+                                .color(g.text_primary)
+                                .w(110.0),
+                        )
+                        .children(
+                            [
+                                ("0", "无间隔（默认）"),
+                                ("1", "1 秒"),
+                                ("2", "2 秒"),
+                                ("3", "3 秒"),
+                                ("random", "随机 1~3 秒"),
+                            ]
+                            .into_iter()
+                            .map(|(val, label)| {
+                                let active = s.config.ximalaya_download_delay == val
+                                    || (s.config.ximalaya_download_delay.is_empty() && val == "0");
+                                let val_owned = val.to_string();
+                                let label_owned = label.to_string();
+                                glass_pill(g, active)
+                                    .key(format!("settings-xm-dl-delay-{val}"))
+                                    .h(30.0)
+                                    .px(12.0)
+                                    .on_press(move |s: &mut AppState| {
+                                        s.config.ximalaya_download_delay = val_owned.clone();
+                                        s.worker.save_config_async(s.config.clone());
+                                        s.settings_status = format!("喜马拉雅下载间隔已设为：{label_owned}");
+                                    })
+                                    .child(
+                                        text(label)
+                                            .font(TextStyle::new(12.0, if active { 600.0 } else { 500.0 }))
+                                            .color(if active { g.accent_contrast } else { g.text_primary }),
+                                    )
+                            }),
+                        ),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .center_y()
+                        .gap(8.0)
+                        .child(
+                            text("起点听书间隔")
+                                .font(TextStyle::new(13.0, 500.0))
+                                .color(g.text_primary)
+                                .w(110.0),
+                        )
+                        .children(
+                            [
+                                ("0", "无间隔"),
+                                ("1", "1 秒"),
+                                ("2", "2 秒"),
+                                ("3", "3 秒"),
+                                ("random", "随机 1~3 秒"),
+                            ]
+                            .into_iter()
+                            .map(|(val, label)| {
+                                let active = s.config.qidian_download_delay == val
+                                    || (s.config.qidian_download_delay.is_empty() && val == "random");
+                                let val_owned = val.to_string();
+                                let label_owned = label.to_string();
+                                glass_pill(g, active)
+                                    .key(format!("settings-qd-dl-delay-{val}"))
+                                    .h(30.0)
+                                    .px(12.0)
+                                    .on_press(move |s: &mut AppState| {
+                                        s.config.qidian_download_delay = val_owned.clone();
+                                        s.worker.save_config_async(s.config.clone());
+                                        s.settings_status = format!("起点听书下载间隔已设为：{label_owned}");
+                                    })
+                                    .child(
+                                        text(label)
+                                            .font(TextStyle::new(12.0, if active { 600.0 } else { 500.0 }))
+                                            .color(if active { g.accent_contrast } else { g.text_primary }),
+                                    )
+                            }),
+                        ),
+                )
+                .child(
+                    text("各平台独立配置下载间隔：喜马拉雅凭据有效期较短默认「无间隔」；懒人听书与起点听书默认「随机 1~3 秒」降低风控概率")
                         .font(TextStyle::new(11.5, 400.0))
                         .color(g.text_muted)
                         .pl(118.0),

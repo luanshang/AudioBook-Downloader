@@ -172,8 +172,14 @@ pub struct AppConfig {
     pub playback_rate: f32,
     /// 记忆的各曲目播放进度（key -> 秒）
     pub playback_positions: HashMap<String, f64>,
-    /// 批量下载每集间隔："0" | "1" | "2" | "3" | "random"(1~3秒)
+    /// 兼容旧配置字段（已拆分为各平台独立下载间隔）
     pub download_delay: String,
+    /// 懒人听书批量下载每集间隔："0" | "1" | "2" | "3" | "random"(默认 1~3 秒)
+    pub lrts_download_delay: String,
+    /// 喜马拉雅批量下载每集间隔："0"(默认无间隔) | "1" | "2" | "3" | "random"
+    pub ximalaya_download_delay: String,
+    /// 起点听书批量下载每集间隔："0" | "1" | "2" | "3" | "random"(默认 1~3 秒)
+    pub qidian_download_delay: String,
     /// 默认下载音频格式："original"(原格式) | "mp3" | "m4a" | "flac" | "wav" | "wma" | "aac" | "ogg" | "opus"
     pub default_download_format: String,
     /// 兼容旧配置字段（已拆分为各平台独立开关）
@@ -237,6 +243,9 @@ impl Default for AppConfig {
             playback_rate: 1.0,
             playback_positions: HashMap::new(),
             download_delay: "0".to_string(),
+            lrts_download_delay: "random".to_string(),
+            ximalaya_download_delay: "0".to_string(),
+            qidian_download_delay: "random".to_string(),
             default_download_format: "original".to_string(),
             auto_downgrade_encrypted: true,
             lrts_auto_downgrade: true,
