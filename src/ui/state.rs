@@ -10,7 +10,7 @@ use crate::core::settings::{
     ensure_dir, local_cover_cache_path, local_spine_cache_path, normalize_cookie,
     resolve_download_dir, spine_cache_path, write_lrts_auth_file,
 };
-use crate::core::ximalaya_api::{XimalayaClient, XimalayaSearchItem, XimalayaTrack};
+use crate::core::ximalaya_api::{XimalayaClient, XimalayaQrStatus, XimalayaSearchItem, XimalayaTrack};
 use crate::player::AudioPlayer;
 use crate::ui::login_config::{LoginConfigPlatform, smart_parse_login_input};
 use crate::worker::{LrtsLoadMode, Platform, Worker, WorkerEvent};
@@ -20,6 +20,8 @@ use rune::{
 };
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -450,6 +452,12 @@ pub struct AppState {
     pub xm_status: String,
     pub xm_login_open: bool,
     pub xm_cookie_edit: TextEdit,
+    pub xm_qr_image: Option<Image>,
+    pub xm_qr_id: String,
+    pub xm_qr_status: String,
+    pub xm_qr_loading: bool,
+    pub xm_qr_cancel: Arc<AtomicBool>,
+    pub xm_user_name: String,
 
     // 起点状态
     pub qd_search_input: TextEdit,
@@ -631,6 +639,12 @@ impl AppState {
             xm_status: "就绪".into(),
             xm_login_open: false,
             xm_cookie_edit: TextEdit::new(&xm_cookie),
+            xm_qr_image: None,
+            xm_qr_id: String::new(),
+            xm_qr_status: String::new(),
+            xm_qr_loading: false,
+            xm_qr_cancel: Arc::new(AtomicBool::new(true)),
+            xm_user_name: String::new(),
 
             qd_search_input: TextEdit::new(""),
             qd_searching: false,
@@ -1580,7 +1594,7 @@ impl AppState {
             return;
         }
         if self.xm_login_open {
-            self.xm_login_open = false;
+            self.xm_close_login();
             return;
         }
         if self.qd_login_open {
@@ -2431,6 +2445,25 @@ impl AppState {
         }
     }
 
+    pub fn xm_open_login(&mut self) {
+        self.xm_login_open = true;
+        self.xm_refresh_qr();
+    }
+
+    pub fn xm_close_login(&mut self) {
+        self.xm_login_open = false;
+        self.xm_qr_cancel.store(true, Ordering::Relaxed);
+    }
+
+    pub fn xm_refresh_qr(&mut self) {
+        self.xm_qr_cancel.store(true, Ordering::Relaxed);
+        self.xm_qr_image = None;
+        self.xm_qr_id.clear();
+        self.xm_qr_loading = true;
+        self.xm_qr_status = "正在生成喜马拉雅扫码登录二维码...".into();
+        self.worker.ximalaya_qr_generate();
+    }
+
     pub fn xm_select_album(&mut self, idx: usize) {
         let Some(item) = self.xm_results.get(idx).cloned() else {
             return;
@@ -2986,6 +3019,52 @@ impl AppState {
                         Err(e) => self.xm_status = format!("喜马拉雅搜索失败：{e}"),
                     }
                 }
+                WorkerEvent::XimalayaQrReady(res) => {
+                    self.xm_qr_loading = false;
+                    match res {
+                        Ok(qr) => {
+                            if let Some(icons) = &self.icons {
+                                self.xm_qr_image = Some(icons.cache.load(qr.png_bytes));
+                            }
+                            self.xm_qr_id = qr.qr_id.clone();
+                            self.xm_qr_status = "请使用手机「喜马拉雅」App 扫码登录".into();
+                            if self.xm_login_open {
+                                let cancel = Arc::new(AtomicBool::new(false));
+                                self.xm_qr_cancel = Arc::clone(&cancel);
+                                self.worker.ximalaya_qr_poll(qr.qr_id, cancel);
+                            }
+                        }
+                        Err(e) => {
+                            self.xm_qr_status = format!("二维码获取失败：{e}");
+                        }
+                    }
+                }
+                WorkerEvent::XimalayaQrPolled(res) => match res {
+                    Ok(XimalayaQrStatus::Waiting) => {
+                        self.xm_qr_status = "请使用手机「喜马拉雅」App 扫码登录".into();
+                    }
+                    Ok(XimalayaQrStatus::Scanned) => {
+                        self.xm_qr_status = "已扫码，请在手机端点击「确认登录」...".into();
+                    }
+                    Ok(XimalayaQrStatus::Expired) => {
+                        self.xm_qr_status = "二维码已过期，请点击「刷新二维码」重试".into();
+                    }
+                    Ok(XimalayaQrStatus::Success { cookie, nickname }) => {
+                        self.xm_qr_cancel.store(true, Ordering::Relaxed);
+                        if !cookie.is_empty() {
+                            self.config.ximalaya_cookie = cookie.clone();
+                            self.xm_cookie_edit = TextEdit::new(&cookie);
+                            self.worker.save_config_async(self.config.clone());
+                        }
+                        self.xm_user_name = nickname.clone();
+                        self.xm_login_open = false;
+                        self.xm_status = format!("喜马拉雅扫码登录成功（{nickname}）");
+                        self.push_toast_now(format!("喜马拉雅扫码登录成功（{nickname}），窗口已自动关闭"));
+                    }
+                    Err(e) => {
+                        self.xm_qr_status = format!("轮询异常：{e}");
+                    }
+                },
                 WorkerEvent::XimalayaAlbumLoaded(res) => {
                     self.xm_loading = false;
                     match res {

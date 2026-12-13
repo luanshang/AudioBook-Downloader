@@ -1,17 +1,34 @@
 //! 喜马拉雅客户端：专辑解析、加密链接解密、单曲播放地址。
 
 use crate::core::decrypt::get_sound_crypt_link;
+use crate::core::settings::normalize_cookie;
+use base64::Engine as _;
 use regex::Regex;
 use reqwest::blocking::Client;
-use reqwest::header::{COOKIE, HeaderMap, HeaderValue, REFERER, USER_AGENT};
+use reqwest::header::{COOKIE, HeaderMap, HeaderValue, REFERER, SET_COOKIE, USER_AGENT};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const PC_BASE: &str = "https://pc.ximalaya.com";
 const WWW_BASE: &str = "https://www.ximalaya.com";
 const SEARCH_BASE: &str = "https://searchwsa.ximalaya.com";
-const PC_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0";
+const PASSPORT_BASE: &str = "https://passport.ximalaya.com";
+const PC_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+
+#[derive(Clone, Debug)]
+pub struct XimalayaQrGen {
+    pub qr_id: String,
+    pub png_bytes: Vec<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum XimalayaQrStatus {
+    Waiting,
+    Scanned,
+    Expired,
+    Success { cookie: String, nickname: String },
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct XimalayaSearchItem {
@@ -69,8 +86,14 @@ impl XimalayaClient {
         h.insert(USER_AGENT, HeaderValue::from_static(PC_UA));
         h.insert("Accept", HeaderValue::from_static("application/json"));
         h.insert(REFERER, HeaderValue::from_static("https://www.ximalaya.com/"));
-        if !self.cookie.trim().is_empty() {
-            if let Ok(v) = HeaderValue::from_str(self.cookie.trim()) {
+        let clean_cookie: String = self
+            .cookie
+            .trim()
+            .chars()
+            .filter(|&c| c.is_ascii() && !c.is_ascii_control())
+            .collect();
+        if !clean_cookie.is_empty() {
+            if let Ok(v) = HeaderValue::from_str(&clean_cookie) {
                 h.insert(COOKIE, v);
             }
         }
@@ -170,6 +193,115 @@ impl XimalayaClient {
             });
         }
         Ok(out)
+    }
+
+    /// 生成喜马拉雅官方网页扫码登录二维码（返回 `qrId` 与 PNG 图片字节）。
+    pub fn qr_generate(&self) -> Result<XimalayaQrGen, String> {
+        let url = format!("{PASSPORT_BASE}/web/qrCode/gen?level=L");
+        let resp = self
+            .client
+            .get(&url)
+            .header(USER_AGENT, PC_UA)
+            .header(REFERER, "https://www.ximalaya.com/")
+            .send()
+            .map_err(|e| format!("获取二维码失败：{e}"))?;
+        if !resp.status().is_success() {
+            return Err(format!("获取二维码 HTTP {}", resp.status()));
+        }
+        let data: Value = resp.json().map_err(|e| format!("解析二维码响应失败：{e}"))?;
+        if data.get("ret").and_then(Value::as_i64) != Some(0) {
+            let msg = data.get("msg").and_then(Value::as_str).unwrap_or("未知错误");
+            return Err(format!("生成二维码失败：{msg}"));
+        }
+        let qr_id = data
+            .get("qrId")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let img_b64 = data
+            .get("img")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim();
+        let raw_b64 = img_b64
+            .split_once("base64,")
+            .map(|(_, s)| s)
+            .unwrap_or(img_b64);
+        let png_bytes = base64::engine::general_purpose::STANDARD
+            .decode(raw_b64)
+            .map_err(|e| format!("解码二维码图片失败：{e}"))?;
+        if qr_id.is_empty() || png_bytes.is_empty() {
+            return Err("服务器返回的二维码数据为空".into());
+        }
+        Ok(XimalayaQrGen { qr_id, png_bytes })
+    }
+
+    /// 轮询喜马拉雅扫码状态；登录成功时自动提取 `Set-Cookie` 与昵称。
+    pub fn qr_check(&self, qr_id: &str) -> Result<XimalayaQrStatus, String> {
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let url = format!("{PASSPORT_BASE}/web/qrCode/check/{qr_id}/{ts}");
+        let resp = self
+            .client
+            .get(&url)
+            .header(USER_AGENT, PC_UA)
+            .header(REFERER, "https://www.ximalaya.com/")
+            .send()
+            .map_err(|e| format!("轮询扫码状态失败：{e}"))?;
+
+        let mut cookie_parts: Vec<String> = Vec::new();
+        for val in resp.headers().get_all(SET_COOKIE) {
+            if let Ok(s) = val.to_str() {
+                if let Some(pair) = s.split(';').next() {
+                    let p = pair.trim();
+                    if p.contains('=') {
+                        cookie_parts.push(p.to_string());
+                    }
+                }
+            }
+        }
+
+        let data: Value = resp.json().map_err(|e| format!("解析扫码状态失败：{e}"))?;
+        let ret = data.get("ret").and_then(Value::as_i64).unwrap_or(-1);
+        match ret {
+            32000 => Ok(XimalayaQrStatus::Waiting),
+            32002 => Ok(XimalayaQrStatus::Scanned),
+            32001 => Ok(XimalayaQrStatus::Expired),
+            0 => {
+                let mut cookie = normalize_cookie(&cookie_parts.join("; "));
+                if cookie.is_empty() {
+                    let uid = data
+                        .get("uid")
+                        .map(|v| match v {
+                            Value::Number(n) => n.to_string(),
+                            Value::String(s) => s.clone(),
+                            _ => String::new(),
+                        })
+                        .unwrap_or_default();
+                    let tok = data
+                        .get("token")
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    if !uid.is_empty() && !tok.is_empty() {
+                        cookie = format!("1&_token={uid}&{tok}");
+                    }
+                }
+                let nickname = data
+                    .get("nickname")
+                    .or_else(|| data.get("mobileMask"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("喜马拉雅用户")
+                    .to_string();
+                Ok(XimalayaQrStatus::Success { cookie, nickname })
+            }
+            other => {
+                let msg = data.get("msg").and_then(Value::as_str).unwrap_or("未知状态");
+                Err(format!("扫码状态异常（ret={other}）：{msg}"))
+            }
+        }
     }
 
     pub fn parse_album(&self, url_or_id: &str) -> Result<XimalayaAlbumResult, String> {

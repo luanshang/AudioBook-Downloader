@@ -9,11 +9,14 @@ use crate::core::qidian_api::{QidianBook, QidianBookResult, QidianClient};
 use crate::core::settings::{
     self, AppConfig, load_search_cache, resolve_download_dir, sanitize_name, save_search_cache,
 };
-use crate::core::ximalaya_api::{XimalayaAlbumResult, XimalayaClient, XimalayaSearchItem};
+use crate::core::ximalaya_api::{
+    XimalayaAlbumResult, XimalayaClient, XimalayaQrGen, XimalayaQrStatus, XimalayaSearchItem,
+};
 use rune::Waker;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -44,6 +47,8 @@ pub enum WorkerEvent {
     LrtsDownloadFinished(String),
 
     XimalayaSearchDone(Result<(Vec<XimalayaSearchItem>, bool), String>),
+    XimalayaQrReady(Result<XimalayaQrGen, String>),
+    XimalayaQrPolled(Result<XimalayaQrStatus, String>),
     XimalayaAlbumLoaded(Result<(XimalayaAlbumResult, bool), String>),
     XimalayaTrackStatus { track_id: String, status: String },
     XimalayaDownloadFinished(String),
@@ -559,6 +564,56 @@ impl Worker {
     // ------------------------------------------------------------------ //
     // 喜马拉雅
     // ------------------------------------------------------------------ //
+    pub fn ximalaya_qr_generate(&self) {
+        self.spawn(move |tx, waker, _| {
+            let client = XimalayaClient::new(String::new());
+            let res = client.qr_generate();
+            Self::emit(&tx, &waker, WorkerEvent::XimalayaQrReady(res));
+        });
+    }
+
+    pub fn ximalaya_qr_poll(&self, qr_id: String, cancel: Arc<AtomicBool>) {
+        self.spawn(move |tx, waker, _| {
+            let client = XimalayaClient::new(String::new());
+            let mut last_status: Option<XimalayaQrStatus> = None;
+            for _ in 0..120 {
+                if cancel.load(Ordering::Relaxed) {
+                    return;
+                }
+                thread::sleep(std::time::Duration::from_millis(1500));
+                if cancel.load(Ordering::Relaxed) {
+                    return;
+                }
+                match client.qr_check(&qr_id) {
+                    Ok(st) => {
+                        let done = matches!(
+                            st,
+                            XimalayaQrStatus::Success { .. } | XimalayaQrStatus::Expired
+                        );
+                        if last_status.as_ref() != Some(&st) || done {
+                            last_status = Some(st.clone());
+                            Self::emit(&tx, &waker, WorkerEvent::XimalayaQrPolled(Ok(st)));
+                        }
+                        if done {
+                            return;
+                        }
+                    }
+                    Err(e) => {
+                        Self::emit(&tx, &waker, WorkerEvent::XimalayaQrPolled(Err(e)));
+                        return;
+                    }
+                }
+            }
+            if !cancel.load(Ordering::Relaxed) {
+                Self::emit(
+                    &tx,
+                    &waker,
+                    WorkerEvent::XimalayaQrPolled(Ok(XimalayaQrStatus::Expired)),
+                );
+            }
+        });
+    }
+
     pub fn search_ximalaya(&self, cfg: AppConfig, keyword: String, force_refresh: bool) {
         let cache_key = format!("ximalaya_search\x1f{}", keyword.trim().to_lowercase());
         self.spawn(move |tx, waker, cache| {
