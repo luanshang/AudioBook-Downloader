@@ -46,6 +46,8 @@ pub struct LrtsSectionReq {
     pub res_id: String,
     pub track_id: String,
     pub name: String,
+    #[serde(default)]
+    pub duration_sec: u64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

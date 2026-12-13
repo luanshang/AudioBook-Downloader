@@ -60,6 +60,7 @@ pub struct DownloadTaskRecord {
     pub track_id: String,
     pub res_id: String,
     pub section: i64,
+    pub duration_sec: u64,
     pub quality: i32,
     pub track_title: String,
     pub quality_label: String,
@@ -402,6 +403,7 @@ impl Worker {
                     res_id,
                     track_id,
                     name: title.clone(),
+                    duration_sec: 0,
                 };
                 match client.app_batch_listen_path(&album_id, &[req], quality, 1, auto_downgrade) {
                     Ok(paths) if !paths.is_empty() && !paths[0].path.is_empty() => {
@@ -713,6 +715,7 @@ impl Worker {
                                         track_id: s.track_id.clone(),
                                         res_id: s.res_id.clone(),
                                         section: p.section,
+                                        duration_sec: s.duration_sec,
                                         quality,
                                         track_title: lrts_track_title.clone(),
                                         quality_label: lrts_q_label.into(),
@@ -732,6 +735,7 @@ impl Worker {
                                 let tid_p = s.track_id.clone();
                                 let rid_p = s.res_id.clone();
                                 let sec_p = p.section;
+                                let dur_p = s.duration_sec;
                                 let title_p = lrts_track_title.clone();
                                 let mut progress = |dl: u64, tot: u64| {
                                     if dl.saturating_sub(last_reported) >= 128 * 1024
@@ -750,6 +754,7 @@ impl Worker {
                                                 track_id: tid_p.clone(),
                                                 res_id: rid_p.clone(),
                                                 section: sec_p,
+                                                duration_sec: dur_p,
                                                 quality,
                                                 track_title: title_p.clone(),
                                                 quality_label: lrts_q_label.into(),
@@ -761,13 +766,68 @@ impl Worker {
                                         );
                                     }
                                 };
-                                match download_file(
+                                let mut dl_res = download_file(
                                     &p.path,
                                     &dest,
                                     &[],
                                     Some(&ctrl.cancelled),
                                     Some(&mut progress),
-                                ) {
+                                );
+                                for retry_idx in 1..=3usize {
+                                    match &dl_res {
+                                        Ok(_) => break,
+                                        Err(e) if e == "已取消" || ctrl.cancelled.load(Ordering::Relaxed) => break,
+                                        Err(e) => {
+                                            logger::warn(
+                                                "worker",
+                                                &format!("懒人听书第 {} 集下载失败，准备第 {retry_idx}/3 次自动重试：{e}", p.section),
+                                            );
+                                            let retry_status = format!("重试 {retry_idx}/3");
+                                            Self::emit(
+                                                &tx,
+                                                &waker,
+                                                WorkerEvent::LrtsTrackStatus {
+                                                    section: p.section,
+                                                    status: retry_status.clone(),
+                                                },
+                                            );
+                                            Self::emit(
+                                                &tx,
+                                                &waker,
+                                                WorkerEvent::DownloadTaskUpdate(DownloadTaskRecord {
+                                                    key: lrts_task_key.clone(),
+                                                    album_key: album_key.clone(),
+                                                    platform: Platform::Lrts,
+                                                    album_id: album_id.clone(),
+                                                    album_title: folder_title.clone(),
+                                                    track_id: s.track_id.clone(),
+                                                    res_id: s.res_id.clone(),
+                                                    section: p.section,
+                                                    duration_sec: s.duration_sec,
+                                                    quality,
+                                                    track_title: lrts_track_title.clone(),
+                                                    quality_label: lrts_q_label.into(),
+                                                    status: retry_status,
+                                                    downloaded_bytes: 0,
+                                                    total_bytes: 0,
+                                                    error_msg: String::new(),
+                                                }),
+                                            );
+                                            sleep_retry_backoff(retry_idx, &ctrl);
+                                            if ctrl.cancelled.load(Ordering::Relaxed) {
+                                                break;
+                                            }
+                                            dl_res = download_file(
+                                                &p.path,
+                                                &dest,
+                                                &[],
+                                                Some(&ctrl.cancelled),
+                                                Some(&mut progress),
+                                            );
+                                        }
+                                    }
+                                }
+                                match dl_res {
                                     Ok(bytes) => {
                                         let mut final_status = "已完成".to_string();
                                         let mut warn_msg = String::new();
@@ -832,6 +892,7 @@ impl Worker {
                                                 track_id: s.track_id.clone(),
                                                 res_id: s.res_id.clone(),
                                                 section: p.section,
+                                                duration_sec: s.duration_sec,
                                                 quality,
                                                 track_title: lrts_track_title,
                                                 quality_label: lrts_q_label.into(),
@@ -885,6 +946,7 @@ impl Worker {
                                                 track_id: s.track_id.clone(),
                                                 res_id: s.res_id.clone(),
                                                 section: p.section,
+                                                duration_sec: s.duration_sec,
                                                 quality,
                                                 track_title: lrts_track_title,
                                                 quality_label: lrts_q_label.into(),
@@ -1252,7 +1314,7 @@ impl Worker {
         &self,
         cfg: AppConfig,
         album_title: String,
-        tracks: Vec<(usize, String, String)>, // (index_1based, track_id, title)
+        tracks: Vec<(usize, String, String, u64)>, // (index_1based, track_id, title, duration_sec)
         quality: i32,
     ) {
         let album_key = album_download_key(Platform::Ximalaya, &album_title);
@@ -1320,7 +1382,7 @@ impl Worker {
                                 consecutive_failures.store(0, Ordering::Relaxed);
                             }
                             let next_item = queue.lock().ok().and_then(|mut q| q.pop_front());
-                            let Some((idx, track_id, title)) = next_item else {
+                            let Some((idx, track_id, title, duration_sec)) = next_item else {
                                 break;
                             };
                             let prefix = format!("{idx:04}");
@@ -1365,6 +1427,7 @@ impl Worker {
                                     track_id: track_id.clone(),
                                     res_id: String::new(),
                                     section: idx as i64,
+                                    duration_sec,
                                     quality,
                                     track_title: title.clone(),
                                     quality_label: q_label.into(),
@@ -1374,7 +1437,56 @@ impl Worker {
                                     error_msg: String::new(),
                                 }),
                             );
-                            let url = match client.get_track_url(&track_id, quality, auto_downgrade) {
+                            let mut url_res = client.get_track_url(&track_id, quality, auto_downgrade);
+                            for retry_idx in 1..=3usize {
+                                match &url_res {
+                                    Ok(_) => break,
+                                    Err(_) if ctrl.cancelled.load(Ordering::Relaxed) => break,
+                                    Err(e) => {
+                                        logger::warn(
+                                            "worker",
+                                            &format!("喜马拉雅获取链接失败 {track_id}，准备第 {retry_idx}/3 次自动重试：{e}"),
+                                        );
+                                        let retry_status = format!("重试 {retry_idx}/3");
+                                        Self::emit(
+                                            &tx,
+                                            &waker,
+                                            WorkerEvent::XimalayaTrackStatus {
+                                                track_id: track_id.clone(),
+                                                status: retry_status.clone(),
+                                            },
+                                        );
+                                        Self::emit(
+                                            &tx,
+                                            &waker,
+                                            WorkerEvent::DownloadTaskUpdate(DownloadTaskRecord {
+                                                key: task_key.clone(),
+                                                album_key: album_key.clone(),
+                                                platform: Platform::Ximalaya,
+                                                album_id: String::new(),
+                                                album_title: album_title.clone(),
+                                                track_id: track_id.clone(),
+                                                res_id: String::new(),
+                                                section: idx as i64,
+                                                duration_sec,
+                                                quality,
+                                                track_title: title.clone(),
+                                                quality_label: q_label.into(),
+                                                status: retry_status,
+                                                downloaded_bytes: 0,
+                                                total_bytes: 0,
+                                                error_msg: String::new(),
+                                            }),
+                                        );
+                                        sleep_retry_backoff(retry_idx, &ctrl);
+                                        if ctrl.cancelled.load(Ordering::Relaxed) {
+                                            break;
+                                        }
+                                        url_res = client.get_track_url(&track_id, quality, auto_downgrade);
+                                    }
+                                }
+                            }
+                            let url = match url_res {
                                 Ok(u) => u,
                                 Err(e) => {
                                     logger::warn(
@@ -1413,6 +1525,7 @@ impl Worker {
                                             track_id,
                                             res_id: String::new(),
                                             section: idx as i64,
+                                            duration_sec,
                                             quality,
                                             track_title: title,
                                             quality_label: q_label.into(),
@@ -1472,6 +1585,7 @@ impl Worker {
                                         track_id,
                                         res_id: String::new(),
                                         section: idx as i64,
+                                        duration_sec,
                                         quality,
                                         track_title: title,
                                         quality_label: q_label.into(),
@@ -1508,6 +1622,7 @@ impl Worker {
                                             track_id: tid_p.clone(),
                                             res_id: String::new(),
                                             section: idx as i64,
+                                            duration_sec,
                                             quality,
                                             track_title: title_p.clone(),
                                             quality_label: q_label.into(),
@@ -1519,13 +1634,68 @@ impl Worker {
                                     );
                                 }
                             };
-                            match download_file(
+                            let mut xm_dl_res = download_file(
                                 &url,
                                 &dest,
                                 &dl_headers,
                                 Some(&ctrl.cancelled),
                                 Some(&mut progress),
-                            ) {
+                            );
+                            for retry_idx in 1..=3usize {
+                                match &xm_dl_res {
+                                    Ok(_) => break,
+                                    Err(e) if e == "已取消" || ctrl.cancelled.load(Ordering::Relaxed) => break,
+                                    Err(e) => {
+                                        logger::warn(
+                                            "worker",
+                                            &format!("喜马拉雅下载失败 {track_id}，准备第 {retry_idx}/3 次自动重试：{e}"),
+                                        );
+                                        let retry_status = format!("重试 {retry_idx}/3");
+                                        Self::emit(
+                                            &tx,
+                                            &waker,
+                                            WorkerEvent::XimalayaTrackStatus {
+                                                track_id: track_id.clone(),
+                                                status: retry_status.clone(),
+                                            },
+                                        );
+                                        Self::emit(
+                                            &tx,
+                                            &waker,
+                                            WorkerEvent::DownloadTaskUpdate(DownloadTaskRecord {
+                                                key: task_key.clone(),
+                                                album_key: album_key.clone(),
+                                                platform: Platform::Ximalaya,
+                                                album_id: String::new(),
+                                                album_title: album_title.clone(),
+                                                track_id: track_id.clone(),
+                                                res_id: String::new(),
+                                                section: idx as i64,
+                                                duration_sec,
+                                                quality,
+                                                track_title: title.clone(),
+                                                quality_label: q_label.into(),
+                                                status: retry_status,
+                                                downloaded_bytes: 0,
+                                                total_bytes: 0,
+                                                error_msg: String::new(),
+                                            }),
+                                        );
+                                        sleep_retry_backoff(retry_idx, &ctrl);
+                                        if ctrl.cancelled.load(Ordering::Relaxed) {
+                                            break;
+                                        }
+                                        xm_dl_res = download_file(
+                                            &url,
+                                            &dest,
+                                            &dl_headers,
+                                            Some(&ctrl.cancelled),
+                                            Some(&mut progress),
+                                        );
+                                    }
+                                }
+                            }
+                            match xm_dl_res {
                                 Ok(bytes) => {
                                     let mut final_status = "已完成".to_string();
                                     let mut warn_msg = String::new();
@@ -1556,6 +1726,7 @@ impl Worker {
                                                     track_id: track_id.clone(),
                                                     res_id: String::new(),
                                                     section: idx as i64,
+                                                    duration_sec,
                                                     quality,
                                                     track_title: title.clone(),
                                                     quality_label: q_label.into(),
@@ -1607,6 +1778,7 @@ impl Worker {
                                             track_id,
                                             res_id: String::new(),
                                             section: idx as i64,
+                                            duration_sec,
                                             quality,
                                             track_title: title,
                                             quality_label: q_label.into(),
@@ -1662,6 +1834,7 @@ impl Worker {
                                             track_id,
                                             res_id: String::new(),
                                             section: idx as i64,
+                                            duration_sec,
                                             quality,
                                             track_title: title,
                                             quality_label: q_label.into(),
@@ -2179,6 +2352,33 @@ fn record_consecutive_failure(
                 },
             );
         }
+    }
+}
+
+fn sleep_retry_backoff(attempt: usize, ctrl: &DownloadControl) {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.subsec_nanos() as u64)
+        .unwrap_or(0);
+    let mixed = nanos
+        .wrapping_mul(6364136223846793005)
+        .wrapping_add((attempt as u64).wrapping_mul(1442695040888963407));
+    // 随机等待 2~5 秒，支持中途暂停或停止即时响应
+    let ms = 2000 + (mixed % 3001);
+    let mut elapsed = 0u64;
+    while elapsed < ms {
+        if ctrl.cancelled.load(Ordering::Relaxed) {
+            return;
+        }
+        while ctrl.paused.load(Ordering::Relaxed) && !ctrl.cancelled.load(Ordering::Relaxed) {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }
+        if ctrl.cancelled.load(Ordering::Relaxed) {
+            return;
+        }
+        let step = (ms - elapsed).min(100);
+        std::thread::sleep(std::time::Duration::from_millis(step));
+        elapsed += step;
     }
 }
 

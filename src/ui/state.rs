@@ -45,6 +45,23 @@ pub enum NavPage {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DownloadSortKey {
+    Order,
+    Id,
+    Duration,
+    Size,
+    Status,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DownloadFilter {
+    All,
+    Active,
+    Done,
+    Failed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GuideDoc {
     QuickStart,
     SoftwareUsage,
@@ -428,6 +445,9 @@ pub struct AppState {
     pub download_tasks: Vec<DownloadTaskRecord>,
     /// 按专辑分组时已收起的专辑 key 集合
     pub collapsed_download_albums: std::collections::HashSet<String>,
+    pub download_sort_key: DownloadSortKey,
+    pub download_sort_asc: bool,
+    pub download_filter: DownloadFilter,
 
     // 概览统计（后台扫描）
     pub local_audio_count: usize,
@@ -650,6 +670,9 @@ impl AppState {
 
             download_tasks: Vec::new(),
             collapsed_download_albums: std::collections::HashSet::new(),
+            download_sort_key: DownloadSortKey::Order,
+            download_sort_asc: true,
+            download_filter: DownloadFilter::All,
 
             local_audio_count: 0,
             local_audio_bytes: 0,
@@ -2349,6 +2372,7 @@ impl AppState {
                 res_id: t.res_id.clone(),
                 track_id: t.track_id.clone(),
                 name: t.title.clone(),
+                duration_sec: t.duration_sec,
             })
             .collect();
         if sections.is_empty() {
@@ -2407,6 +2431,7 @@ impl AppState {
                 res_id: t.res_id.clone(),
                 track_id: t.track_id.clone(),
                 name: t.title.clone(),
+                duration_sec: t.duration_sec,
             })
             .collect();
         self.lrts_status = format!("已拉取全集共 {} 集，开始全部下载...", sections.len());
@@ -2441,6 +2466,7 @@ impl AppState {
                 res_id: t.res_id.clone(),
                 track_id: t.track_id.clone(),
                 name: t.title.clone(),
+                duration_sec: t.duration_sec,
             })
             .collect();
         if sections.is_empty() {
@@ -2563,6 +2589,15 @@ impl AppState {
         self.push_toast_now("已停止该专辑下载任务");
     }
 
+    pub fn toggle_download_sort(&mut self, key: DownloadSortKey) {
+        if self.download_sort_key == key {
+            self.download_sort_asc = !self.download_sort_asc;
+        } else {
+            self.download_sort_key = key;
+            self.download_sort_asc = true;
+        }
+    }
+
     pub fn retry_download_task(&mut self, task_key: &str) {
         let Some(rec) = self
             .download_tasks
@@ -2623,10 +2658,10 @@ impl AppState {
                 Platform::Ximalaya => {
                     let album_title = first.album_title.clone();
                     let quality = first.quality.clamp(1, 4);
-                    let items: Vec<(usize, String, String)> = group
+                    let items: Vec<(usize, String, String, u64)> = group
                         .into_iter()
                         .filter(|t| !t.track_id.is_empty())
-                        .map(|t| (t.section.max(1) as usize, t.track_id, t.track_title))
+                        .map(|t| (t.section.max(1) as usize, t.track_id, t.track_title, t.duration_sec))
                         .collect();
                     if !items.is_empty() {
                         self.worker
@@ -2644,6 +2679,7 @@ impl AppState {
                             res_id: t.res_id,
                             track_id: t.track_id,
                             name: t.track_title,
+                            duration_sec: t.duration_sec,
                         })
                         .collect();
                     if !sections.is_empty() {
@@ -2881,7 +2917,7 @@ impl AppState {
             self.xm_status = "起始集须大于 0 且不能大于结束集".into();
             return;
         }
-        let selected: Vec<(usize, String, String)> = self
+        let selected: Vec<(usize, String, String, u64)> = self
             .xm_tracks
             .iter()
             .enumerate()
@@ -2889,7 +2925,7 @@ impl AppState {
                 let ep = i + 1;
                 ep >= start && ep <= end
             })
-            .map(|(i, t)| (i + 1, t.id.clone(), t.title.clone()))
+            .map(|(i, t)| (i + 1, t.id.clone(), t.title.clone(), t.duration_sec))
             .collect();
         if selected.is_empty() {
             self.xm_status = "指定范围内没有节目".into();
@@ -2939,11 +2975,11 @@ impl AppState {
             self.xm_status = "当前没有可下载的节目".into();
             return;
         }
-        let selected: Vec<(usize, String, String)> = self
+        let selected: Vec<(usize, String, String, u64)> = self
             .xm_tracks
             .iter()
             .enumerate()
-            .map(|(i, t)| (i + 1, t.id.clone(), t.title.clone()))
+            .map(|(i, t)| (i + 1, t.id.clone(), t.title.clone(), t.duration_sec))
             .collect();
         let title = if self.xm_album_title.is_empty() {
             self.xm_album_id.clone()
@@ -2977,12 +3013,12 @@ impl AppState {
     }
 
     pub fn xm_download_selected(&mut self) {
-        let selected: Vec<(usize, String, String)> = self
+        let selected: Vec<(usize, String, String, u64)> = self
             .xm_tracks
             .iter()
             .enumerate()
             .filter(|(_, t)| t.checked)
-            .map(|(i, t)| (i + 1, t.id.clone(), t.title.clone()))
+            .map(|(i, t)| (i + 1, t.id.clone(), t.title.clone(), t.duration_sec))
             .collect();
         if selected.is_empty() {
             self.xm_status = "请先勾选要下载的喜马拉雅曲目".into();
