@@ -439,6 +439,7 @@ pub struct AppState {
     pub xm_url_input: TextEdit,
     pub xm_quality: i32, // 1=标准 2=高清
     pub xm_searching: bool,
+    pub xm_last_search_guest: bool,
     pub xm_results: Vec<XimalayaSearchItem>,
     pub xm_selected_result: Option<usize>,
     pub xm_loading: bool,
@@ -626,6 +627,7 @@ impl AppState {
             xm_url_input: TextEdit::new(""),
             xm_quality: 1,
             xm_searching: false,
+            xm_last_search_guest: false,
             xm_results: Vec::new(),
             xm_selected_result: None,
             xm_loading: false,
@@ -2419,8 +2421,21 @@ impl AppState {
     }
 
     // ------------------------------------------------------------------ //
-    // 喜马拉雅操作（支持免登录关键词搜索 + 专辑网址/ID 直解析）
+    // 喜马拉雅操作（支持免登录搜索 + 账号登录搜索 + 专辑网址/ID 直解析）
     // ------------------------------------------------------------------ //
+    pub fn xm_do_guest_search(&mut self) {
+        let input = self.xm_url_input.text.trim().to_string();
+        if input.is_empty() {
+            self.xm_status = "请输入要免登录搜索的喜马拉雅关键词".into();
+            return;
+        }
+        self.xm_searching = true;
+        self.xm_last_search_guest = true;
+        self.xm_status = "正在免登录搜索喜马拉雅专辑...".into();
+        self.worker
+            .search_ximalaya(self.config.clone(), input, false, true);
+    }
+
     pub fn xm_do_parse(&mut self, force_refresh: bool) {
         let input = self.xm_url_input.text.trim().to_string();
         if input.is_empty() {
@@ -2433,15 +2448,18 @@ impl AppState {
             self.worker
                 .parse_ximalaya_album(self.config.clone(), input, force_refresh);
         } else {
+            let has_cookie = !self.config.ximalaya_cookie.trim().is_empty();
             self.xm_searching = true;
-            self.xm_status = if force_refresh {
-                "正在重新搜索喜马拉雅专辑..."
-            } else {
-                "正在免登录搜索喜马拉雅专辑..."
+            self.xm_last_search_guest = !has_cookie;
+            self.xm_status = match (has_cookie, force_refresh) {
+                (true, true) => "正在使用登录态重新搜索喜马拉雅专辑...",
+                (true, false) => "正在使用登录态搜索喜马拉雅专辑...",
+                (false, true) => "正在重新搜索喜马拉雅专辑（未登录）...",
+                (false, false) => "正在搜索喜马拉雅专辑（未登录）...",
             }
             .into();
             self.worker
-                .search_ximalaya(self.config.clone(), input, force_refresh);
+                .search_ximalaya(self.config.clone(), input, force_refresh, false);
         }
     }
 
@@ -3013,7 +3031,13 @@ impl AppState {
                             self.ensure_search_covers("ximalaya", &cover_pairs, !cached);
                             self.xm_status = format!(
                                 "搜索完成：{n} 条{}",
-                                if cached { "（缓存）" } else { "（免登录公开搜索）" }
+                                if cached {
+                                    "（缓存）"
+                                } else if self.xm_last_search_guest {
+                                    "（免登录搜索）"
+                                } else {
+                                    "（已登录）"
+                                }
                             );
                         }
                         Err(e) => self.xm_status = format!("喜马拉雅搜索失败：{e}"),

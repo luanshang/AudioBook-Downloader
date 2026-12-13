@@ -119,6 +119,14 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                         .key("xm-url-input"),
                 )
                 .child(
+                    glass_pill(g, false)
+                        .key("xm-guest-search-btn")
+                        .h(32.0)
+                        .px(14.0)
+                        .on_press(|s: &mut AppState| s.xm_do_guest_search())
+                        .child(text("免登录搜索").font(TextStyle::new(12.5, 500.0)).color(g.text_primary)),
+                )
+                .child(
                     glass_pill(g, true)
                         .key("xm-parse-btn")
                         .h(32.0)

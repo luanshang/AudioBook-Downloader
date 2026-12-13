@@ -614,8 +614,19 @@ impl Worker {
         });
     }
 
-    pub fn search_ximalaya(&self, cfg: AppConfig, keyword: String, force_refresh: bool) {
-        let cache_key = format!("ximalaya_search\x1f{}", keyword.trim().to_lowercase());
+    pub fn search_ximalaya(
+        &self,
+        cfg: AppConfig,
+        keyword: String,
+        force_refresh: bool,
+        guest_only: bool,
+    ) {
+        let mode_tag = if guest_only || cfg.ximalaya_cookie.trim().is_empty() {
+            "guest"
+        } else {
+            "auth"
+        };
+        let cache_key = format!("ximalaya_search\x1f{mode_tag}\x1f{}", keyword.trim().to_lowercase());
         self.spawn(move |tx, waker, cache| {
             if !force_refresh {
                 if let Ok(guard) = cache.lock() {
@@ -627,7 +638,12 @@ impl Worker {
                     }
                 }
             }
-            let client = XimalayaClient::new(cfg.ximalaya_cookie);
+            let cookie = if guest_only {
+                String::new()
+            } else {
+                cfg.ximalaya_cookie
+            };
+            let client = XimalayaClient::new(cookie);
             let res = client.search_albums(&keyword, 1, 20).map(|items| {
                 if let Ok(val) = serde_json::to_value(&items) {
                     if let Ok(mut guard) = cache.lock() {
