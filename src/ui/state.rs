@@ -3536,6 +3536,19 @@ impl AppState {
                         }
                     }
                 }
+                WorkerEvent::AlbumDownloadAutoPaused { album_key, reason } => {
+                    for t in &mut self.download_tasks {
+                        if t.album_key == album_key && t.status == "下载中" {
+                            t.status = "已暂停".into();
+                        }
+                    }
+                    if album_key.starts_with("xm:") {
+                        self.xm_status = reason.clone();
+                    } else if album_key.starts_with("lrts:") {
+                        self.lrts_status = reason.clone();
+                    }
+                    self.push_toast_now(&reason);
+                }
                 WorkerEvent::LrtsSearchDone(res) => {
                     self.lrts_searching = false;
                     match res {

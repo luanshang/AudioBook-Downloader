@@ -97,6 +97,7 @@ pub fn album_download_key(platform: Platform, album_title: &str) -> String {
 #[derive(Debug)]
 pub enum WorkerEvent {
     DownloadTaskUpdate(DownloadTaskRecord),
+    AlbumDownloadAutoPaused { album_key: String, reason: String },
     LrtsSearchDone(Result<(Vec<LrtsSearchItem>, bool), String>),
     LrtsAlbumLoaded(Result<(LrtsAlbumResult, String), String>),
     LrtsTrackStatus { section: i64, status: String },
@@ -480,10 +481,11 @@ impl Worker {
             let download_dir = resolve_download_dir(&cfg.save_dir, &folder_title);
             let _ = std::fs::create_dir_all(&download_dir);
 
-            let client = LrtsClient::new(cfg.lrts_cookie, cfg.lrts_mode, cfg.lrts_auth);
+            let mut client = LrtsClient::new(cfg.lrts_cookie, cfg.lrts_mode, cfg.lrts_auth);
             let total = sections.len();
             let ok_count = AtomicUsize::new(0);
             let attempted = AtomicUsize::new(0);
+            let consecutive_failures = AtomicUsize::new(0);
             let failed_sections: Mutex<Vec<i64>> = Mutex::new(Vec::new());
             let has_delay = !delay_mode.is_empty() && delay_mode != "0";
             let concurrency = cfg.lrts_download_concurrency.clamp(1, 8);
@@ -497,11 +499,18 @@ impl Worker {
                 if ctrl.cancelled.load(Ordering::Relaxed) {
                     break;
                 }
+                let mut outer_paused = false;
                 while ctrl.paused.load(Ordering::Relaxed) && !ctrl.cancelled.load(Ordering::Relaxed) {
+                    outer_paused = true;
                     thread::sleep(std::time::Duration::from_millis(200));
                 }
                 if ctrl.cancelled.load(Ordering::Relaxed) {
                     break;
+                }
+                if outer_paused {
+                    let fresh = settings::load_config();
+                    client = LrtsClient::new(fresh.lrts_cookie, fresh.lrts_mode, fresh.lrts_auth);
+                    consecutive_failures.store(0, Ordering::Relaxed);
                 }
                 let mut pending = Vec::new();
                 for s in chunk {
@@ -554,6 +563,13 @@ impl Worker {
                                 if let Ok(mut fs) = failed_sections.lock() {
                                     fs.push(s.section);
                                 }
+                                record_consecutive_failure(
+                                    &consecutive_failures,
+                                    &ctrl,
+                                    &album_key,
+                                    &tx,
+                                    &waker,
+                                );
                             }
                             continue;
                         }
@@ -598,6 +614,13 @@ impl Worker {
                             fs.push(s.section);
                         }
                         attempted.fetch_add(1, Ordering::Relaxed);
+                        record_consecutive_failure(
+                            &consecutive_failures,
+                            &ctrl,
+                            &album_key,
+                            &tx,
+                            &waker,
+                        );
                         continue;
                     };
                     jobs.push_back((idx_in_chunk, s.clone(), p.clone()));
@@ -769,6 +792,7 @@ impl Worker {
                                             }
                                         }
                                         ok_count.fetch_add(1, Ordering::Relaxed);
+                                        consecutive_failures.store(0, Ordering::Relaxed);
                                         Self::emit(
                                             &tx,
                                             &waker,
@@ -805,6 +829,13 @@ impl Worker {
                                             if let Ok(mut fs) = failed_sections.lock() {
                                                 fs.push(p.section);
                                             }
+                                            record_consecutive_failure(
+                                                &consecutive_failures,
+                                                &ctrl,
+                                                &album_key,
+                                                &tx,
+                                                &waker,
+                                            );
                                         }
                                         Self::emit(
                                             &tx,
@@ -1225,6 +1256,7 @@ impl Worker {
                 .min(total.max(1));
             let ok = AtomicUsize::new(0);
             let attempted = AtomicUsize::new(0);
+            let consecutive_failures = AtomicUsize::new(0);
             let fail_reasons: Mutex<Vec<String>> = Mutex::new(Vec::new());
             let queue = Mutex::new(VecDeque::from(tracks));
             let xm_cookie = cfg.ximalaya_cookie.clone();
@@ -1234,18 +1266,29 @@ impl Worker {
             thread::scope(|scope| {
                 for _ in 0..concurrency {
                     scope.spawn(|| {
-                        let client = XimalayaClient::from_config(&xm_cookie, &xm_mode, &xm_auth);
+                        let mut client = XimalayaClient::from_config(&xm_cookie, &xm_mode, &xm_auth);
                         loop {
                             if ctrl.cancelled.load(Ordering::Relaxed) {
                                 break;
                             }
+                            let mut was_paused = false;
                             while ctrl.paused.load(Ordering::Relaxed)
                                 && !ctrl.cancelled.load(Ordering::Relaxed)
                             {
+                                was_paused = true;
                                 thread::sleep(std::time::Duration::from_millis(200));
                             }
                             if ctrl.cancelled.load(Ordering::Relaxed) {
                                 break;
+                            }
+                            if was_paused {
+                                let fresh = settings::load_config();
+                                client = XimalayaClient::from_config(
+                                    &fresh.ximalaya_cookie,
+                                    &fresh.ximalaya_mode,
+                                    &fresh.ximalaya_auth,
+                                );
+                                consecutive_failures.store(0, Ordering::Relaxed);
                             }
                             let next_item = queue.lock().ok().and_then(|mut q| q.pop_front());
                             let Some((idx, track_id, title)) = next_item else {
@@ -1295,6 +1338,13 @@ impl Worker {
                                             fr.push(format!("{title}（{e}）"));
                                         }
                                     }
+                                    record_consecutive_failure(
+                                        &consecutive_failures,
+                                        &ctrl,
+                                        &album_key,
+                                        &tx,
+                                        &waker,
+                                    );
                                     Self::emit(
                                         &tx,
                                         &waker,
@@ -1348,6 +1398,7 @@ impl Worker {
                                     .map(|m| m.len())
                                     .unwrap_or(0);
                                 ok.fetch_add(1, Ordering::Relaxed);
+                                consecutive_failures.store(0, Ordering::Relaxed);
                                 Self::emit(
                                     &tx,
                                     &waker,
@@ -1466,6 +1517,7 @@ impl Worker {
                                         }
                                     }
                                     ok.fetch_add(1, Ordering::Relaxed);
+                                    consecutive_failures.store(0, Ordering::Relaxed);
                                     Self::emit(
                                         &tx,
                                         &waker,
@@ -1504,6 +1556,13 @@ impl Worker {
                                                 fr.push(format!("{title}（{e}）"));
                                             }
                                         }
+                                        record_consecutive_failure(
+                                            &consecutive_failures,
+                                            &ctrl,
+                                            &album_key,
+                                            &tx,
+                                            &waker,
+                                        );
                                     }
                                     Self::emit(
                                         &tx,
@@ -2012,6 +2071,29 @@ fn find_existing_with_prefix(dir: &PathBuf, prefix: &str, name: &str) -> bool {
         }
     }
     false
+}
+
+fn record_consecutive_failure(
+    consecutive_failures: &AtomicUsize,
+    ctrl: &DownloadControl,
+    album_key: &str,
+    tx: &Sender<WorkerEvent>,
+    waker: &Arc<Mutex<Option<Waker>>>,
+) {
+    let n = consecutive_failures.fetch_add(1, Ordering::Relaxed) + 1;
+    if n >= 3 && !ctrl.cancelled.load(Ordering::Relaxed) {
+        if !ctrl.paused.swap(true, Ordering::Relaxed) {
+            consecutive_failures.store(0, Ordering::Relaxed);
+            Worker::emit(
+                tx,
+                waker,
+                WorkerEvent::AlbumDownloadAutoPaused {
+                    album_key: album_key.to_string(),
+                    reason: "连续失败 3 集，已自动暂停下载（更新登录凭据后点击「继续」可恢复）".into(),
+                },
+            );
+        }
+    }
 }
 
 fn sleep_download_delay(mode: &str, step_index: usize, ctrl: &DownloadControl) {
