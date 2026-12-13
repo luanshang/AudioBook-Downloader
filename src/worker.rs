@@ -1294,6 +1294,20 @@ impl Worker {
                             let Some((idx, track_id, title)) = next_item else {
                                 break;
                             };
+                            let prefix = format!("{idx:04}");
+                            if find_existing_with_prefix(&download_dir, &prefix, &title) {
+                                ok.fetch_add(1, Ordering::Relaxed);
+                                consecutive_failures.store(0, Ordering::Relaxed);
+                                Self::emit(
+                                    &tx,
+                                    &waker,
+                                    WorkerEvent::XimalayaTrackStatus {
+                                        track_id,
+                                        status: "已完成".into(),
+                                    },
+                                );
+                                continue;
+                            }
                             let task_key = format!("xm:{track_id}");
                             let step = attempted.fetch_add(1, Ordering::Relaxed);
                             if step > 0 && has_delay {
@@ -2060,13 +2074,20 @@ fn find_existing_with_prefix(dir: &PathBuf, prefix: &str, name: &str) -> bool {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return false;
     };
+    let clean = sanitize_name(name, "");
     for entry in entries.flatten() {
         let path = entry.path();
         if !file_exists_non_empty(&path) {
             continue;
         }
         let fname = entry.file_name().to_string_lossy().to_string();
-        if fname.starts_with(prefix) && (name.is_empty() || fname.contains(name)) {
+        let lower = fname.to_ascii_lowercase();
+        if lower.ends_with(".part") || lower.ends_with(".tmp") {
+            continue;
+        }
+        if fname.starts_with(prefix)
+            && (clean.is_empty() || fname.contains(&clean) || fname.contains(name))
+        {
             return true;
         }
     }
