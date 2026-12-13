@@ -7,7 +7,7 @@
 
 use crate::ui::glass::{
     GlassTheme, equalizer_bars, glass_badge, glass_modal_panel, glass_squircle, icon_book,
-    icon_guide, icon_home, icon_moon, icon_sun,
+    icon_guide, icon_home, icon_key, icon_moon, icon_sun,
 };
 use crate::ui::state::{AppState, NavPage};
 use crate::ui::{
@@ -148,6 +148,49 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     // Prism 侧栏底部实时状态卡（.speedcard 风格）
     let status_card = build_sidebar_status_card(s, &g);
 
+    // 侧栏左下角（「使用说明」正上方）：「登录配置」快捷入口（智能解析 + 手动 JSON 键值对）
+    let login_cfg_active = s.login_cfg_open;
+    let side_login_cfg = row()
+        .w_full()
+        .px(8.0)
+        .pb(6.0)
+        .child(
+            row()
+                .key("nav-login-config")
+                .role("button")
+                .label("登录配置")
+                .w_full()
+                .h(32.0)
+                .px(10.0)
+                .gap(8.0)
+                .center_y()
+                .radius(if g.is_liquid { 10.0 } else { 8.0 })
+                .fill(if login_cfg_active { g.accent_soft } else { g.surface_pill })
+                .hover(g.surface_row_hover)
+                .border(1.0, if login_cfg_active { g.accent_border } else { g.rim_subtle })
+                .cursor(Cursor::Pointer)
+                .motion(motion::SNAPPY)
+                .on_press(|s: &mut AppState| {
+                    s.settings_open = false;
+                    s.open_login_config(None);
+                })
+                .child(icon_key(
+                    15.0,
+                    if login_cfg_active { g.accent } else { g.text_secondary },
+                ))
+                .child(
+                    text("登录配置")
+                        .font(TextStyle::new(12.5, if login_cfg_active { 600.0 } else { 500.0 }))
+                        .color(g.text_primary)
+                        .grow(1.0),
+                )
+                .child(
+                    text("智能解析")
+                        .font(TextStyle::new(10.0, 500.0))
+                        .color(g.text_muted),
+                ),
+        );
+
     // 侧栏左下角（设置上方）：「使用说明」快捷入口（含手动抓包、AI 玩法与新手引导）
     let guide_active = s.page == NavPage::Guide;
     let side_guide = row()
@@ -257,6 +300,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let sidebar = sidebar
         .child(brand)
         .child(nav_col)
+        .child(side_login_cfg)
         .child(side_guide)
         .child(status_card)
         .child(side_foot);
