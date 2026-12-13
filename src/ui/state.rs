@@ -2563,6 +2563,105 @@ impl AppState {
         self.push_toast_now("已停止该专辑下载任务");
     }
 
+    pub fn retry_download_task(&mut self, task_key: &str) {
+        let Some(rec) = self
+            .download_tasks
+            .iter()
+            .find(|t| t.key == task_key)
+            .cloned()
+        else {
+            return;
+        };
+        self.dispatch_retry_tasks(vec![rec]);
+    }
+
+    pub fn retry_album_failed_downloads(&mut self, album_key: &str) {
+        let tasks: Vec<DownloadTaskRecord> = self
+            .download_tasks
+            .iter()
+            .filter(|t| t.album_key == album_key && (t.status == "失败" || t.status == "已停止"))
+            .cloned()
+            .collect();
+        self.dispatch_retry_tasks(tasks);
+    }
+
+    pub fn retry_all_failed_downloads(&mut self) {
+        let tasks: Vec<DownloadTaskRecord> = self
+            .download_tasks
+            .iter()
+            .filter(|t| t.status == "失败" || t.status == "已停止")
+            .cloned()
+            .collect();
+        self.dispatch_retry_tasks(tasks);
+    }
+
+    fn dispatch_retry_tasks(&mut self, tasks: Vec<DownloadTaskRecord>) {
+        if tasks.is_empty() {
+            self.push_toast_now("没有可重试的失败任务");
+            return;
+        }
+        let total = tasks.len();
+        let retry_keys: HashSet<String> = tasks.iter().map(|t| t.key.clone()).collect();
+        for t in &mut self.download_tasks {
+            if retry_keys.contains(&t.key) {
+                t.status = "重试中".into();
+                t.error_msg.clear();
+            }
+        }
+
+        // 按专辑分组重新派发，使用当前最新配置与凭据
+        let mut by_album: HashMap<String, Vec<DownloadTaskRecord>> = HashMap::new();
+        for t in tasks {
+            by_album.entry(t.album_key.clone()).or_default().push(t);
+        }
+
+        let cfg = self.config.clone();
+        for (_akey, mut group) in by_album {
+            group.sort_by_key(|t| t.section);
+            let Some(first) = group.first() else { continue };
+            match first.platform {
+                Platform::Ximalaya => {
+                    let album_title = first.album_title.clone();
+                    let quality = first.quality.clamp(1, 4);
+                    let items: Vec<(usize, String, String)> = group
+                        .into_iter()
+                        .filter(|t| !t.track_id.is_empty())
+                        .map(|t| (t.section.max(1) as usize, t.track_id, t.track_title))
+                        .collect();
+                    if !items.is_empty() {
+                        self.worker
+                            .download_ximalaya_tracks(cfg.clone(), album_title, items, quality);
+                    }
+                }
+                Platform::Lrts => {
+                    let album_id = first.album_id.clone();
+                    let album_title = first.album_title.clone();
+                    let quality = first.quality.clamp(1, 3);
+                    let sections: Vec<LrtsSectionReq> = group
+                        .into_iter()
+                        .map(|t| LrtsSectionReq {
+                            section: t.section,
+                            res_id: t.res_id,
+                            track_id: t.track_id,
+                            name: t.track_title,
+                        })
+                        .collect();
+                    if !sections.is_empty() {
+                        self.worker.download_batch_lrts(
+                            cfg.clone(),
+                            album_id,
+                            album_title,
+                            sections,
+                            quality,
+                        );
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.push_toast_now(format!("已重新开始下载 {total} 个失败任务"));
+    }
+
     // ------------------------------------------------------------------ //
     // 喜马拉雅操作（支持免登录搜索 + 账号登录搜索 + 专辑网址/ID 直解析）
     // ------------------------------------------------------------------ //

@@ -55,7 +55,12 @@ pub struct DownloadTaskRecord {
     pub key: String,
     pub album_key: String,
     pub platform: Platform,
+    pub album_id: String,
     pub album_title: String,
+    pub track_id: String,
+    pub res_id: String,
+    pub section: i64,
+    pub quality: i32,
     pub track_title: String,
     pub quality_label: String,
     pub status: String,
@@ -703,7 +708,12 @@ impl Worker {
                                         key: lrts_task_key.clone(),
                                         album_key: album_key.clone(),
                                         platform: Platform::Lrts,
+                                        album_id: album_id.clone(),
                                         album_title: folder_title.clone(),
+                                        track_id: s.track_id.clone(),
+                                        res_id: s.res_id.clone(),
+                                        section: p.section,
+                                        quality,
                                         track_title: lrts_track_title.clone(),
                                         quality_label: lrts_q_label.into(),
                                         status: "下载中".into(),
@@ -717,7 +727,11 @@ impl Worker {
                                 let waker_p = Arc::clone(&waker);
                                 let key_p = lrts_task_key.clone();
                                 let akey_p = album_key.clone();
+                                let aid_p = album_id.clone();
                                 let album_p = folder_title.clone();
+                                let tid_p = s.track_id.clone();
+                                let rid_p = s.res_id.clone();
+                                let sec_p = p.section;
                                 let title_p = lrts_track_title.clone();
                                 let mut progress = |dl: u64, tot: u64| {
                                     if dl.saturating_sub(last_reported) >= 128 * 1024
@@ -731,7 +745,12 @@ impl Worker {
                                                 key: key_p.clone(),
                                                 album_key: akey_p.clone(),
                                                 platform: Platform::Lrts,
+                                                album_id: aid_p.clone(),
                                                 album_title: album_p.clone(),
+                                                track_id: tid_p.clone(),
+                                                res_id: rid_p.clone(),
+                                                section: sec_p,
+                                                quality,
                                                 track_title: title_p.clone(),
                                                 quality_label: lrts_q_label.into(),
                                                 status: "下载中".into(),
@@ -808,7 +827,12 @@ impl Worker {
                                                 key: lrts_task_key,
                                                 album_key: album_key.clone(),
                                                 platform: Platform::Lrts,
+                                                album_id: album_id.clone(),
                                                 album_title: folder_title.clone(),
+                                                track_id: s.track_id.clone(),
+                                                res_id: s.res_id.clone(),
+                                                section: p.section,
+                                                quality,
                                                 track_title: lrts_track_title,
                                                 quality_label: lrts_q_label.into(),
                                                 status: final_status,
@@ -856,7 +880,12 @@ impl Worker {
                                                 key: lrts_task_key,
                                                 album_key: album_key.clone(),
                                                 platform: Platform::Lrts,
+                                                album_id: album_id.clone(),
                                                 album_title: folder_title.clone(),
+                                                track_id: s.track_id.clone(),
+                                                res_id: s.res_id.clone(),
+                                                section: p.section,
+                                                quality,
                                                 track_title: lrts_track_title,
                                                 quality_label: lrts_q_label.into(),
                                                 status: if is_stopped {
@@ -1331,7 +1360,12 @@ impl Worker {
                                     key: task_key.clone(),
                                     album_key: album_key.clone(),
                                     platform: Platform::Ximalaya,
+                                    album_id: String::new(),
                                     album_title: album_title.clone(),
+                                    track_id: track_id.clone(),
+                                    res_id: String::new(),
+                                    section: idx as i64,
+                                    quality,
                                     track_title: title.clone(),
                                     quality_label: q_label.into(),
                                     status: "下载中".into(),
@@ -1363,7 +1397,7 @@ impl Worker {
                                         &tx,
                                         &waker,
                                         WorkerEvent::XimalayaTrackStatus {
-                                            track_id,
+                                            track_id: track_id.clone(),
                                             status: "失败".into(),
                                         },
                                     );
@@ -1374,7 +1408,12 @@ impl Worker {
                                             key: task_key,
                                             album_key: album_key.clone(),
                                             platform: Platform::Ximalaya,
+                                            album_id: String::new(),
                                             album_title: album_title.clone(),
+                                            track_id,
+                                            res_id: String::new(),
+                                            section: idx as i64,
+                                            quality,
                                             track_title: title,
                                             quality_label: q_label.into(),
                                             status: "失败".into(),
@@ -1417,7 +1456,7 @@ impl Worker {
                                     &tx,
                                     &waker,
                                     WorkerEvent::XimalayaTrackStatus {
-                                        track_id,
+                                        track_id: track_id.clone(),
                                         status: "已完成".into(),
                                     },
                                 );
@@ -1428,7 +1467,12 @@ impl Worker {
                                         key: task_key,
                                         album_key: album_key.clone(),
                                         platform: Platform::Ximalaya,
+                                        album_id: String::new(),
                                         album_title: album_title.clone(),
+                                        track_id,
+                                        res_id: String::new(),
+                                        section: idx as i64,
+                                        quality,
                                         track_title: title,
                                         quality_label: q_label.into(),
                                         status: "已完成（已存在）".into(),
@@ -1445,6 +1489,7 @@ impl Worker {
                             let key_p = task_key.clone();
                             let akey_p = album_key.clone();
                             let album_p = album_title.clone();
+                            let tid_p = track_id.clone();
                             let title_p = title.clone();
                             let mut progress = |dl: u64, tot: u64| {
                                 if dl.saturating_sub(last_reported) >= 128 * 1024
@@ -1458,7 +1503,12 @@ impl Worker {
                                             key: key_p.clone(),
                                             album_key: akey_p.clone(),
                                             platform: Platform::Ximalaya,
+                                            album_id: String::new(),
                                             album_title: album_p.clone(),
+                                            track_id: tid_p.clone(),
+                                            res_id: String::new(),
+                                            section: idx as i64,
+                                            quality,
                                             track_title: title_p.clone(),
                                             quality_label: q_label.into(),
                                             status: "下载中".into(),
@@ -1501,7 +1551,12 @@ impl Worker {
                                                     key: task_key.clone(),
                                                     album_key: album_key.clone(),
                                                     platform: Platform::Ximalaya,
+                                                    album_id: String::new(),
                                                     album_title: album_title.clone(),
+                                                    track_id: track_id.clone(),
+                                                    res_id: String::new(),
+                                                    section: idx as i64,
+                                                    quality,
                                                     track_title: title.clone(),
                                                     quality_label: q_label.into(),
                                                     status: format!("转码 .{target_fmt}"),
@@ -1536,7 +1591,7 @@ impl Worker {
                                         &tx,
                                         &waker,
                                         WorkerEvent::XimalayaTrackStatus {
-                                            track_id,
+                                            track_id: track_id.clone(),
                                             status: final_status.clone(),
                                         },
                                     );
@@ -1547,7 +1602,12 @@ impl Worker {
                                             key: task_key,
                                             album_key: album_key.clone(),
                                             platform: Platform::Ximalaya,
+                                            album_id: String::new(),
                                             album_title: album_title.clone(),
+                                            track_id,
+                                            res_id: String::new(),
+                                            section: idx as i64,
+                                            quality,
                                             track_title: title,
                                             quality_label: q_label.into(),
                                             status: final_status,
@@ -1582,7 +1642,7 @@ impl Worker {
                                         &tx,
                                         &waker,
                                         WorkerEvent::XimalayaTrackStatus {
-                                            track_id,
+                                            track_id: track_id.clone(),
                                             status: if is_stopped {
                                                 "已停止".into()
                                             } else {
@@ -1597,7 +1657,12 @@ impl Worker {
                                             key: task_key,
                                             album_key: album_key.clone(),
                                             platform: Platform::Ximalaya,
+                                            album_id: String::new(),
                                             album_title: album_title.clone(),
+                                            track_id,
+                                            res_id: String::new(),
+                                            section: idx as i64,
+                                            quality,
                                             track_title: title,
                                             quality_label: q_label.into(),
                                             status: if is_stopped {

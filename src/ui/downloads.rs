@@ -96,6 +96,24 @@ fn render_task_row(g: &GlassTheme, key: String, task: &DownloadTaskRecord, show_
         })
         .child(glass_badge(g, &task.status, status_color));
 
+    if task.status == "失败" || task.status == "已停止" {
+        let retry_key = task.key.clone();
+        head = head.child(
+            glass_pill(g, false)
+                .key(format!("dl-task-retry-{}", task.key))
+                .h(24.0)
+                .px(10.0)
+                .on_press(move |s: &mut AppState| {
+                    s.retry_download_task(&retry_key);
+                })
+                .child(
+                    text("重试")
+                        .font(TextStyle::new(11.0, 600.0))
+                        .color(g.accent),
+                ),
+        );
+    }
+
     let mut item_col = col().w_full().gap(6.0).child(head);
     if show_album {
         item_col = item_col.child(
@@ -212,6 +230,22 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
                     if failed_cnt > 0 { Some(g.danger) } else { None },
                 ))
                 .child(el().grow(1.0))
+                .child(if failed_cnt > 0 {
+                    glass_pill(g, false)
+                        .key("downloads-retry-all-failed")
+                        .h(30.0)
+                        .px(12.0)
+                        .on_press(|s: &mut AppState| {
+                            s.retry_all_failed_downloads();
+                        })
+                        .child(
+                            text(format!("重试全部失败 ({failed_cnt})"))
+                                .font(TextStyle::new(12.0, 600.0))
+                                .color(g.accent),
+                        )
+                } else {
+                    el()
+                })
                 .child(if grouped && !unique_albums.is_empty() {
                     let next_collapse = !all_collapsed;
                     glass_pill(g, false)
@@ -380,11 +414,27 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
             }
 
             if g_failed > 0 {
-                header_row = header_row.child(glass_badge(
-                    g,
-                    &format!("{g_failed} 失败"),
-                    Some(g.danger),
-                ));
+                let akey_retry = akey.clone();
+                header_row = header_row
+                    .child(glass_badge(
+                        g,
+                        &format!("{g_failed} 失败"),
+                        Some(g.danger),
+                    ))
+                    .child(
+                        glass_pill(g, false)
+                            .key(format!("dl-album-retry-{akey}"))
+                            .h(26.0)
+                            .px(10.0)
+                            .on_press(move |s: &mut AppState| {
+                                s.retry_album_failed_downloads(&akey_retry);
+                            })
+                            .child(
+                                text("重试失败")
+                                    .font(TextStyle::new(11.5, 600.0))
+                                    .color(g.accent),
+                            ),
+                    );
             }
 
             if g_active {
