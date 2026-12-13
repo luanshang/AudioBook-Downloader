@@ -557,46 +557,12 @@ pub fn smart_parse_login_input(
     out
 }
 
-/// 渲染「平台登录配置」悬浮液态玻璃模态弹窗（在 `shell.rs` 顶层浮层挂载）。
-pub fn modal_overlay(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
+/// 渲染「平台登录配置」独立页面（与侧栏「登录配置」导航对应）。
+pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
     let platform = s.login_cfg_platform;
     let specs = platform.fields();
 
-    // 顶部标题栏
-    let header = row()
-        .w_full()
-        .h(50.0)
-        .px(18.0)
-        .center_y()
-        .justify_between()
-        .gap(12.0)
-        .child(
-            row()
-                .center_y()
-                .gap(10.0)
-                .child(
-                    text("平台登录配置")
-                        .font(TextStyle::new(15.5, 650.0))
-                        .color(g.text_primary),
-                )
-                .child(glass_badge(g, platform.target_file_label(), Some(g.accent))),
-        )
-        .child(
-            row()
-                .key("login-cfg-close")
-                .role("button")
-                .label("关闭登录配置")
-                .size(28.0, 28.0)
-                .center()
-                .radius(8.0)
-                .fill(g.surface_pill)
-                .hover(g.surface_row_hover)
-                .cursor(Cursor::Pointer)
-                .on_press(|s: &mut AppState| s.login_cfg_open = false)
-                .child(text("✕").font(TextStyle::new(12.0, 600.0)).color(g.text_secondary)),
-        );
-
-    // 平台切换标签栏
+    // 平台切换标签栏 + 目标 JSON 文件标识
     let mut tabs_row = row().w_full().gap(8.0).center_y();
     for p in LoginConfigPlatform::ALL {
         let active = p == platform;
@@ -613,6 +579,16 @@ pub fn modal_overlay(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
                 ),
         );
     }
+    tabs_row = tabs_row
+        .child(el().grow(1.0))
+        .child(glass_badge(g, platform.target_file_label(), Some(g.accent)));
+
+    let tabs_card = glass_card(g)
+        .key("login-cfg-tabs-card")
+        .w_full()
+        .py(10.0)
+        .px(14.0)
+        .child(tabs_row);
 
     // 上方：智能解析区
     let smart_card = glass_card(g)
@@ -803,18 +779,6 @@ pub fn modal_overlay(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
                         ),
                 )
                 .child(
-                    glass_pill(g, false)
-                        .key("login-cfg-cancel")
-                        .h(32.0)
-                        .px(14.0)
-                        .on_press(|s: &mut AppState| s.login_cfg_open = false)
-                        .child(
-                            text("取消")
-                                .font(TextStyle::new(12.0, 500.0))
-                                .color(g.text_secondary),
-                        ),
-                )
-                .child(
                     glass_pill(g, true)
                         .key("login-cfg-save-btn")
                         .h(32.0)
@@ -828,31 +792,21 @@ pub fn modal_overlay(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
                 ),
         );
 
-    let panel = glass_modal_panel(g)
-        .key("login-cfg-modal")
-        .w(980.0)
-        .h(660.0)
-        .child(header)
-        .child(
-            col()
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .px(18.0)
-                .pb(16.0)
-                .gap(12.0)
-                .child(tabs_row)
-                .child(smart_card)
-                .child(kv_card)
-                .child(footer),
-        );
+    let footer_card = glass_card(g)
+        .key("login-cfg-footer")
+        .w_full()
+        .py(10.0)
+        .px(14.0)
+        .child(footer);
 
-    row()
-        .key("login-cfg-backdrop")
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .center()
-        .fill(Color::BLACK.alpha(if g.dark { 0.36 } else { 0.18 }))
-        .motion(motion::SNAPPY)
-        .on_press(|s: &mut AppState| s.login_cfg_open = false)
-        .child(el().on_press(|_: &mut AppState| {}).child(panel))
+    col()
+        .key("page-login-config")
+        .w_full()
+        .h_full()
+        .min_h(0.0)
+        .gap(12.0)
+        .child(tabs_card)
+        .child(smart_card)
+        .child(kv_card)
+        .child(footer_card)
 }

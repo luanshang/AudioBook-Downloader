@@ -140,12 +140,18 @@ impl Converter {
             .and_then(|e| e.to_str())
             .map(|s| s.to_ascii_lowercase())
             .unwrap_or_default();
-        if src_ext == self.target_format && self.speed == "1.0" {
+        let same_dir = out_dir
+            .map(|d| src.parent().map(|p| p == d).unwrap_or(false))
+            .unwrap_or(true);
+        if src_ext == self.target_format && self.speed == "1.0" && same_dir {
             return Ok(src.to_path_buf());
         }
 
         let stem = src.file_stem().and_then(|s| s.to_str()).unwrap_or("output");
         let dir = out_dir.or_else(|| src.parent()).unwrap_or_else(|| Path::new("."));
+        if let Some(d) = out_dir {
+            let _ = std::fs::create_dir_all(d);
+        }
         let target = dir.join(format!("{stem}.{}", self.target_format));
 
         if target != src && std::fs::metadata(&target).map(|m| m.len() > 0).unwrap_or(false) {
@@ -207,20 +213,32 @@ impl Converter {
     pub fn convert_folder<F: FnMut(&str)>(
         &self,
         folder: &Path,
+        out_dir: Option<&Path>,
         mut progress_cb: Option<&mut F>,
     ) -> (usize, usize, usize) {
-        let files = Self::find_audio_files(folder, &self.target_format);
+        let resolved_out = out_dir.filter(|d| !d.as_os_str().is_empty() && *d != folder);
+        if let Some(d) = resolved_out {
+            let _ = std::fs::create_dir_all(d);
+        }
+        let exclude = if resolved_out.is_some() || self.speed != "1.0" {
+            ""
+        } else {
+            &self.target_format
+        };
+        let files = Self::find_audio_files(folder, exclude);
         let (mut ok, mut skipped, mut failed) = (0, 0, 0);
         for f in files {
-            let target = f.with_extension(&self.target_format);
-            if std::fs::metadata(&target).map(|m| m.len() > 0).unwrap_or(false) {
+            let stem = f.file_stem().and_then(|s| s.to_str()).unwrap_or("output");
+            let dest_dir = resolved_out.unwrap_or(folder);
+            let target = dest_dir.join(format!("{stem}.{}", self.target_format));
+            if target != f && std::fs::metadata(&target).map(|m| m.len() > 0).unwrap_or(false) {
                 skipped += 1;
                 if let Some(cb) = progress_cb.as_deref_mut() {
                     cb(&format!("跳过 {}", f.file_name().unwrap_or_default().to_string_lossy()));
                 }
                 continue;
             }
-            match self.convert_file_with_options(&f, None, false, progress_cb.as_deref_mut()) {
+            match self.convert_file_with_options(&f, resolved_out, false, progress_cb.as_deref_mut()) {
                 Ok(_) => ok += 1,
                 Err(e) => {
                     failed += 1;

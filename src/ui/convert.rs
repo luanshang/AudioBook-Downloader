@@ -106,15 +106,17 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                         .h(30.0)
                         .px(12.0)
                         .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
-                            let dir = s.convert_dir_edit.text.trim().to_string();
-                            if !dir.is_empty() {
-                                let _ = tx.open_path(std::path::Path::new(&dir));
+                            let out_dir = s.convert_out_dir_edit.text.trim().to_string();
+                            let src_dir = s.convert_dir_edit.text.trim().to_string();
+                            let target = if !out_dir.is_empty() { out_dir } else { src_dir };
+                            if !target.is_empty() {
+                                let _ = tx.open_path(std::path::Path::new(&target));
                             } else {
                                 s.open_download_dir("", tx);
                             }
                         })
                         .child(
-                            text("打开目标目录")
+                            text("打开输出目录")
                                 .font(TextStyle::new(12.0, 500.0))
                                 .color(g.text_primary),
                         ),
@@ -180,6 +182,67 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                                 .color(g.text_primary),
                         ),
                 ),
+        )
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(10.0)
+                .child(
+                    text("输出目录")
+                        .font(TextStyle::new(13.0, 500.0))
+                        .color(g.text_primary)
+                        .w(110.0),
+                )
+                .child(
+                    TextInput::new(&s.convert_out_dir_edit)
+                        .label("输出目录")
+                        .placeholder("留空默认与输入目录相同，可手动输入或点击右侧选择")
+                        .width(None)
+                        .on_edit(|s: &mut AppState| &mut s.convert_out_dir_edit)
+                        .build(k)
+                        .grow(1.0)
+                        .key("convert-out-dir-input"),
+                )
+                .child(
+                    glass_pill(g, false)
+                        .key("convert-pick-out-dir")
+                        .h(32.0)
+                        .px(14.0)
+                        .on_press_tx(|_: &mut AppState, tx: &mut Tx| {
+                            let opts = FileDialogOptions {
+                                title: "选择输出目录".into(),
+                                ..Default::default()
+                            };
+                            tx.open_folder(opts, |s: &mut AppState, res, _| {
+                                if let Ok(Some(path)) = res {
+                                    let p = path.to_string_lossy().to_string();
+                                    s.convert_out_dir_edit = TextEdit::new(&p);
+                                }
+                            });
+                        })
+                        .child(
+                            text("选择目录")
+                                .font(TextStyle::new(12.0, 500.0))
+                                .color(g.text_primary),
+                        ),
+                )
+                .child(if !s.convert_out_dir_edit.text.trim().is_empty() {
+                    glass_pill(g, false)
+                        .key("convert-reset-out-dir")
+                        .h(32.0)
+                        .px(10.0)
+                        .on_press(|s: &mut AppState| {
+                            s.convert_out_dir_edit = TextEdit::new("");
+                        })
+                        .child(
+                            text("同输入目录")
+                                .font(TextStyle::new(11.5, 500.0))
+                                .color(g.text_secondary),
+                        )
+                } else {
+                    el()
+                }),
         )
         .child(
             row()

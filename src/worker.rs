@@ -66,6 +66,7 @@ pub struct DownloadTaskRecord {
 
 #[derive(Clone)]
 pub struct DownloadControl {
+    pub active: Arc<AtomicBool>,
     pub paused: Arc<AtomicBool>,
     pub cancelled: Arc<AtomicBool>,
 }
@@ -73,9 +74,19 @@ pub struct DownloadControl {
 impl DownloadControl {
     pub fn new() -> Self {
         Self {
+            active: Arc::new(AtomicBool::new(true)),
             paused: Arc::new(AtomicBool::new(false)),
             cancelled: Arc::new(AtomicBool::new(false)),
         }
+    }
+}
+
+struct AlbumControlGuard(DownloadControl);
+
+impl Drop for AlbumControlGuard {
+    fn drop(&mut self) {
+        self.0.active.store(false, Ordering::Relaxed);
+        self.0.paused.store(false, Ordering::Relaxed);
     }
 }
 
@@ -166,15 +177,18 @@ impl Worker {
         ctrl
     }
 
-    pub fn toggle_album_download_pause(&self, album_key: &str) -> bool {
+    pub fn toggle_album_download_pause(&self, album_key: &str) -> Option<bool> {
         if let Ok(map) = self.download_controls.lock() {
             if let Some(ctrl) = map.get(album_key) {
+                if !ctrl.active.load(Ordering::Relaxed) || ctrl.cancelled.load(Ordering::Relaxed) {
+                    return None;
+                }
                 let next = !ctrl.paused.load(Ordering::Relaxed);
                 ctrl.paused.store(next, Ordering::Relaxed);
-                return next;
+                return Some(next);
             }
         }
-        false
+        None
     }
 
     pub fn stop_album_download(&self, album_key: &str) {
@@ -186,10 +200,21 @@ impl Worker {
         }
     }
 
+    pub fn is_album_download_active(&self, album_key: &str) -> bool {
+        if let Ok(map) = self.download_controls.lock() {
+            if let Some(ctrl) = map.get(album_key) {
+                return ctrl.active.load(Ordering::Relaxed) && !ctrl.cancelled.load(Ordering::Relaxed);
+            }
+        }
+        false
+    }
+
     pub fn is_album_download_paused(&self, album_key: &str) -> bool {
         if let Ok(map) = self.download_controls.lock() {
             if let Some(ctrl) = map.get(album_key) {
-                return ctrl.paused.load(Ordering::Relaxed);
+                return ctrl.active.load(Ordering::Relaxed)
+                    && !ctrl.cancelled.load(Ordering::Relaxed)
+                    && ctrl.paused.load(Ordering::Relaxed);
             }
         }
         false
@@ -435,6 +460,7 @@ impl Worker {
         let pre_album_key = album_download_key(Platform::Lrts, &pre_folder);
         let self_ctrl = self.register_album_control(&pre_album_key);
         self.spawn(move |tx, waker, _| {
+            let _guard = AlbumControlGuard(self_ctrl.clone());
             if sections.is_empty() {
                 Self::emit(&tx, &waker, WorkerEvent::LrtsDownloadFinished("章节列表为空".into()));
                 return;
@@ -502,7 +528,7 @@ impl Worker {
                     continue;
                 }
                 if attempted > 0 && has_delay {
-                    sleep_download_delay(&delay_mode, attempted);
+                    sleep_download_delay(&delay_mode, attempted, &ctrl);
                 }
 
                 let paths = if mode == "app" {
@@ -600,7 +626,7 @@ impl Worker {
                         break;
                     }
                     if idx_in_chunk > 0 && mode == "app" && has_delay {
-                        sleep_download_delay(&delay_mode, attempted);
+                        sleep_download_delay(&delay_mode, attempted, &ctrl);
                     }
                     attempted += 1;
                     let lrts_q_label = match quality {
@@ -1089,6 +1115,7 @@ impl Worker {
         let album_key = album_download_key(Platform::Ximalaya, &album_title);
         let ctrl = self.register_album_control(&album_key);
         self.spawn(move |tx, waker, _| {
+            let _guard = AlbumControlGuard(ctrl.clone());
             let delay_mode = cfg.ximalaya_download_delay.clone();
             let auto_downgrade = cfg.ximalaya_auto_downgrade;
             let target_fmt = normalize_download_format(&cfg.default_download_format);
@@ -1130,7 +1157,7 @@ impl Worker {
                 }
                 let task_key = format!("xm:{track_id}");
                 if attempted > 0 && has_delay {
-                    sleep_download_delay(&delay_mode, attempted);
+                    sleep_download_delay(&delay_mode, attempted, &ctrl);
                 }
                 Self::emit(
                     &tx,
@@ -1475,13 +1502,20 @@ impl Worker {
     // ------------------------------------------------------------------ //
     // FFmpeg 音频格式转换
     // ------------------------------------------------------------------ //
-    pub fn convert_folder(&self, folder: PathBuf, target_format: String, bitrate: String, speed: String) {
+    pub fn convert_folder(
+        &self,
+        folder: PathBuf,
+        out_dir: Option<PathBuf>,
+        target_format: String,
+        bitrate: String,
+        speed: String,
+    ) {
         self.spawn(move |tx, waker, _| {
             let conv = Converter::with_format(&bitrate, &speed, &target_format);
             let mut cb = |msg: &str| {
                 Self::emit(&tx, &waker, WorkerEvent::ConvertProgress(msg.to_string()));
             };
-            let (ok, skipped, failed) = conv.convert_folder(&folder, Some(&mut cb));
+            let (ok, skipped, failed) = conv.convert_folder(&folder, out_dir.as_deref(), Some(&mut cb));
             Self::emit(
                 &tx,
                 &waker,
@@ -1831,7 +1865,7 @@ fn find_existing_with_prefix(dir: &PathBuf, prefix: &str, name: &str) -> bool {
     false
 }
 
-fn sleep_download_delay(mode: &str, step_index: usize) {
+fn sleep_download_delay(mode: &str, step_index: usize, ctrl: &DownloadControl) {
     let ms: u64 = match mode {
         "1" => 1000,
         "2" => 2000,
@@ -1846,5 +1880,13 @@ fn sleep_download_delay(mode: &str, step_index: usize) {
         }
         _ => return,
     };
-    std::thread::sleep(std::time::Duration::from_millis(ms));
+    let mut elapsed = 0u64;
+    while elapsed < ms {
+        if ctrl.cancelled.load(Ordering::Relaxed) {
+            return;
+        }
+        let step = (ms - elapsed).min(100);
+        std::thread::sleep(std::time::Duration::from_millis(step));
+        elapsed += step;
+    }
 }

@@ -142,51 +142,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     // Prism 侧栏底部实时状态卡（.speedcard 风格）
     let status_card = build_sidebar_status_card(s, &g);
 
-    // 侧栏左下角（「下载进度」正上方）：「音频转码」独立页面入口
-    let convert_active = s.page == NavPage::Convert;
-    let side_convert = row()
-        .w_full()
-        .px(8.0)
-        .pb(6.0)
-        .child(
-            row()
-                .key("nav-convert")
-                .role("tab")
-                .label("音频转码")
-                .w_full()
-                .h(32.0)
-                .px(10.0)
-                .gap(8.0)
-                .center_y()
-                .radius(if g.is_liquid { 10.0 } else { 8.0 })
-                .fill(if convert_active { g.accent_soft } else { g.surface_pill })
-                .hover(g.surface_row_hover)
-                .border(1.0, if convert_active { g.accent_border } else { g.rim_subtle })
-                .cursor(Cursor::Pointer)
-                .motion(motion::SNAPPY)
-                .on_press(|s: &mut AppState| {
-                    s.settings_open = false;
-                    s.navigate_to(NavPage::Convert);
-                })
-                .child(icon_convert(
-                    15.0,
-                    if convert_active { g.accent } else { g.text_secondary },
-                ))
-                .child(
-                    text("音频转码")
-                        .font(TextStyle::new(12.5, if convert_active { 600.0 } else { 500.0 }))
-                        .color(g.text_primary)
-                        .grow(1.0),
-                )
-                .child(
-                    text(if s.convert_running { "转换中" } else { "多格式" })
-                        .font(TextStyle::new(10.0, 500.0))
-                        .color(if s.convert_running { g.warning } else { g.text_muted }),
-                ),
-        );
-
-    // 侧栏左下角（「登录配置」正上方）：「下载进度」独立页面入口
-    let downloads_active = s.page == NavPage::Downloads;
+    // 侧栏下半区工具导航（与上方「音频库 / 在线平台」完全一致的无边框透明样式，仅悬停或选中时浮现胶囊高光）
     let active_dl_cnt = s
         .download_tasks
         .iter()
@@ -197,149 +153,71 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         .iter()
         .filter(|t| t.status == "失败")
         .count();
-    let dl_hint = if active_dl_cnt > 0 {
-        format!("{active_dl_cnt} 进行中")
+    let dl_badge: Option<(String, Color)> = if active_dl_cnt > 0 {
+        Some((format!("{active_dl_cnt}"), g.warning))
     } else if failed_dl_cnt > 0 {
-        format!("{failed_dl_cnt} 失败")
+        Some((format!("{failed_dl_cnt}"), g.danger))
     } else if !s.download_tasks.is_empty() {
-        format!("{} 条", s.download_tasks.len())
+        Some((s.download_tasks.len().to_string(), g.text_muted))
     } else {
-        "队列 · 报错".to_string()
+        None
     };
-    let side_downloads = row()
+
+    let side_tools = col()
         .w_full()
         .px(8.0)
         .pb(6.0)
-        .child(
-            row()
-                .key("nav-downloads")
-                .role("tab")
-                .label("下载进度")
-                .w_full()
-                .h(32.0)
-                .px(10.0)
-                .gap(8.0)
-                .center_y()
-                .radius(if g.is_liquid { 10.0 } else { 8.0 })
-                .fill(if downloads_active { g.accent_soft } else { g.surface_pill })
-                .hover(g.surface_row_hover)
-                .border(1.0, if downloads_active { g.accent_border } else { g.rim_subtle })
-                .cursor(Cursor::Pointer)
-                .motion(motion::SNAPPY)
-                .on_press(|s: &mut AppState| {
-                    s.settings_open = false;
-                    s.navigate_to(NavPage::Downloads);
-                })
-                .child(icon_import(
-                    15.0,
-                    if downloads_active { g.accent } else { g.text_secondary },
-                ))
-                .child(
-                    text("下载进度")
-                        .font(TextStyle::new(12.5, if downloads_active { 600.0 } else { 500.0 }))
-                        .color(g.text_primary)
-                        .grow(1.0),
-                )
-                .child(
-                    text(dl_hint)
-                        .font(TextStyle::new(10.0, 500.0))
-                        .color(if failed_dl_cnt > 0 {
-                            g.danger
-                        } else if active_dl_cnt > 0 {
-                            g.warning
-                        } else {
-                            g.text_muted
-                        }),
-                ),
-        );
+        .gap(2.0)
+        .child(side_nav_tool_item(
+            s,
+            &g,
+            NavPage::Convert,
+            "音频转码",
+            "nav-convert",
+            icon_convert(
+                15.5,
+                if s.page == NavPage::Convert { g.accent } else { g.text_secondary },
+            ),
+            s.convert_running.then(|| ("转换中".to_string(), g.warning)),
+        ))
+        .child(side_nav_tool_item(
+            s,
+            &g,
+            NavPage::Downloads,
+            "下载进度",
+            "nav-downloads",
+            icon_import(
+                15.5,
+                if s.page == NavPage::Downloads { g.accent } else { g.text_secondary },
+            ),
+            dl_badge,
+        ))
+        .child(side_nav_tool_item(
+            s,
+            &g,
+            NavPage::LoginConfig,
+            "登录配置",
+            "nav-login-config",
+            icon_key(
+                15.5,
+                if s.page == NavPage::LoginConfig { g.accent } else { g.text_secondary },
+            ),
+            None,
+        ))
+        .child(side_nav_tool_item(
+            s,
+            &g,
+            NavPage::Guide,
+            "使用说明",
+            "nav-guide",
+            icon_guide(
+                15.5,
+                if s.page == NavPage::Guide { g.accent } else { g.text_secondary },
+            ),
+            None,
+        ));
 
-    // 侧栏左下角（「使用说明」正上方）：「登录配置」快捷入口（智能解析 + 手动 JSON 键值对）
-    let login_cfg_active = s.login_cfg_open;
-    let side_login_cfg = row()
-        .w_full()
-        .px(8.0)
-        .pb(6.0)
-        .child(
-            row()
-                .key("nav-login-config")
-                .role("button")
-                .label("登录配置")
-                .w_full()
-                .h(32.0)
-                .px(10.0)
-                .gap(8.0)
-                .center_y()
-                .radius(if g.is_liquid { 10.0 } else { 8.0 })
-                .fill(if login_cfg_active { g.accent_soft } else { g.surface_pill })
-                .hover(g.surface_row_hover)
-                .border(1.0, if login_cfg_active { g.accent_border } else { g.rim_subtle })
-                .cursor(Cursor::Pointer)
-                .motion(motion::SNAPPY)
-                .on_press(|s: &mut AppState| {
-                    s.settings_open = false;
-                    s.open_login_config(None);
-                })
-                .child(icon_key(
-                    15.0,
-                    if login_cfg_active { g.accent } else { g.text_secondary },
-                ))
-                .child(
-                    text("登录配置")
-                        .font(TextStyle::new(12.5, if login_cfg_active { 600.0 } else { 500.0 }))
-                        .color(g.text_primary)
-                        .grow(1.0),
-                )
-                .child(
-                    text("智能解析")
-                        .font(TextStyle::new(10.0, 500.0))
-                        .color(g.text_muted),
-                ),
-        );
-
-    // 侧栏左下角（设置上方）：「使用说明」快捷入口（含手动抓包、AI 玩法与新手引导）
-    let guide_active = s.page == NavPage::Guide;
-    let side_guide = row()
-        .w_full()
-        .px(8.0)
-        .pb(6.0)
-        .child(
-            row()
-                .key("nav-guide")
-                .role("tab")
-                .label("使用说明")
-                .w_full()
-                .h(32.0)
-                .px(10.0)
-                .gap(8.0)
-                .center_y()
-                .radius(if g.is_liquid { 10.0 } else { 8.0 })
-                .fill(if guide_active { g.accent_soft } else { g.surface_pill })
-                .hover(g.surface_row_hover)
-                .border(1.0, if guide_active { g.accent_border } else { g.rim_subtle })
-                .cursor(Cursor::Pointer)
-                .motion(motion::SNAPPY)
-                .on_press(|s: &mut AppState| {
-                    s.settings_open = false;
-                    s.navigate_to(NavPage::Guide);
-                })
-                .child(icon_guide(
-                    15.0,
-                    if guide_active { g.accent } else { g.text_secondary },
-                ))
-                .child(
-                    text("使用说明")
-                        .font(TextStyle::new(12.5, if guide_active { 600.0 } else { 500.0 }))
-                        .color(g.text_primary)
-                        .grow(1.0),
-                )
-                .child(
-                    text("抓包 · AI")
-                        .font(TextStyle::new(10.0, 500.0))
-                        .color(g.text_muted),
-                ),
-        );
-
-    // 侧栏左下角：弹出式设置按钮 + 快捷主题切换
+    // 侧栏左下角：弹出式设置按钮 + 快捷主题切换（同样默认透明，悬停/打开时呈现交互）
     let side_foot = row()
         .w_full()
         .px(8.0)
@@ -351,25 +229,25 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                 .key("nav-settings")
                 .role("button")
                 .label("设置")
-                .h(30.0)
+                .h(32.0)
                 .px(10.0)
-                .gap(6.0)
+                .gap(8.0)
                 .center_y()
-                .radius(8.0)
-                .fill(if s.settings_open { g.accent_soft } else { g.surface_pill })
+                .radius(if g.is_liquid { 11.0 } else { 8.0 })
+                .fill(if s.settings_open { g.accent_soft } else { Color::TRANSPARENT })
                 .hover(g.surface_row_hover)
-                .border(1.0, if s.settings_open { g.accent_border } else { g.rim_subtle })
+                .border(1.0, if s.settings_open { g.accent_border } else { Color::TRANSPARENT })
                 .cursor(Cursor::Pointer)
                 .motion(motion::SNAPPY)
                 .on_press(|s: &mut AppState| {
                     s.settings_open = true;
                     s.open_select = None;
                 })
-                .child(svg_icon(icons.map(|i| &i.settings), 14.0, "⚙", &k))
+                .child(svg_icon(icons.map(|i| &i.settings), 14.5, "⚙", &k))
                 .child(
                     text("设置")
-                        .font(TextStyle::new(12.0, 500.0))
-                        .color(g.text_primary),
+                        .font(TextStyle::new(13.0, if s.settings_open { 600.0 } else { 500.0 }))
+                        .color(if s.settings_open { g.text_primary } else { g.text_secondary }),
                 ),
         )
         .child(el().grow(1.0))
@@ -405,10 +283,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let sidebar = sidebar
         .child(brand)
         .child(nav_col)
-        .child(side_convert)
-        .child(side_downloads)
-        .child(side_login_cfg)
-        .child(side_guide)
+        .child(side_tools)
         .child(status_card)
         .child(side_foot);
 
@@ -462,6 +337,10 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         NavPage::Downloads => (
             "下载进度".to_string(),
             format!("实时队列与错误详情 · 共 {} 条记录", s.download_tasks.len()),
+        ),
+        NavPage::LoginConfig => (
+            "登录配置".to_string(),
+            "智能解析抓包请求与手动 JSON 键值对配置".to_string(),
         ),
         NavPage::Guide => (
             "使用说明".to_string(),
@@ -539,6 +418,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         NavPage::Qidian => qidian::view(s, &k, &g, &mut layer),
         NavPage::Convert => convert::view(s, &k, &g, &mut layer),
         NavPage::Downloads => downloads::view(s, &k, &g),
+        NavPage::LoginConfig => login_config::view(s, &k, &g),
         NavPage::Guide => guide::view(s, &k, &g),
         NavPage::Settings => overview::view(s, &k, &g),
     }
@@ -640,11 +520,6 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
 
         // 下拉菜单浮层置于设置弹窗之上，避免被模态框遮挡
         layer.extend(settings_dropdowns);
-    }
-
-    // 平台登录配置弹窗（从「使用说明」或侧栏点击「登录配置」打开）
-    if s.login_cfg_open {
-        layer.push(login_config::modal_overlay(s, &k, &g));
     }
 
     // 底部播放控件「播放列表」悬浮抽屉
@@ -885,6 +760,73 @@ fn side_nav_item(
             text(n.to_string())
                 .font(TextStyle::new(11.0, 500.0).features("'tnum' 1"))
                 .color(if active { g.accent } else { g.text_muted }),
+        );
+    }
+
+    item
+}
+
+fn side_nav_tool_item(
+    s: &AppState,
+    g: &GlassTheme,
+    page: NavPage,
+    label: &str,
+    key: &str,
+    icon_el: El,
+    badge: Option<(String, Color)>,
+) -> El {
+    let active = s.page == page;
+    let mut item = row()
+        .key(key)
+        .role("tab")
+        .label(label)
+        .w_full()
+        .h(34.0)
+        .px(10.0)
+        .gap(9.0)
+        .center_y()
+        .radius(if g.is_liquid { 11.0 } else { 8.0 })
+        .cursor(Cursor::Pointer)
+        .motion(motion::SNAPPY)
+        .on_press(move |s: &mut AppState| {
+            s.settings_open = false;
+            s.navigate_to(page);
+        });
+
+    if active && g.is_liquid {
+        let (pill_a, pill_b, pill_rim) = if g.dark {
+            (Color::WHITE.alpha(0.18), Color::WHITE.alpha(0.06), Color::WHITE.alpha(0.32))
+        } else {
+            (Color::WHITE.alpha(0.76), Color::WHITE.alpha(0.42), Color::WHITE.alpha(0.95))
+        };
+        item = item
+            .gradient(pill_a, pill_b)
+            .hover(if g.dark { Color::WHITE.alpha(0.22) } else { Color::WHITE.alpha(0.84) })
+            .border(1.0, pill_rim);
+    } else {
+        let bg = if active { g.accent_soft } else { Color::TRANSPARENT };
+        let border = if active { g.accent_border } else { Color::TRANSPARENT };
+        item = item
+            .fill(bg)
+            .hover(if active { g.accent_solid.alpha(0.22) } else { g.surface_row_hover })
+            .border(1.0, border);
+    }
+
+    item = item
+        .child(row().size(16.0, 16.0).center().child(icon_el))
+        .child(
+            text(label)
+                .font(TextStyle::new(13.0, if active { 600.0 } else { 500.0 }))
+                .color(if active { g.text_primary } else { g.text_secondary })
+                .grow(1.0)
+                .truncate(),
+        );
+
+    if let Some((b_text, b_color)) = badge {
+        item = item.child(
+            text(b_text)
+                .font(TextStyle::new(11.0, 500.0).features("'tnum' 1"))
+                .color(if active { g.accent } else { b_color }),
         );
     }
 

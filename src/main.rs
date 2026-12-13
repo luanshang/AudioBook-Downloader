@@ -577,8 +577,8 @@ mod tests {
         rt.pointer_down(bx, by);
         rt.pointer_up(bx, by);
         rt.frame(0.016);
-        assert!(rt.state.login_cfg_open);
-        assert!(rt.find("login-cfg-modal").is_some());
+        assert_eq!(rt.state.page, crate::ui::state::NavPage::LoginConfig);
+        assert!(rt.find("page-login-config").is_some());
 
         // 填入智能解析文本框并点击「智能解析」按钮
         rt.state.login_cfg_smart_input = rune::TextEdit::new(curl);

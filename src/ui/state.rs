@@ -39,6 +39,7 @@ pub enum NavPage {
     Qidian,
     Convert,
     Downloads,
+    LoginConfig,
     Guide,
     Settings,
 }
@@ -425,6 +426,8 @@ pub struct AppState {
 
     // 下载进度任务队列（跨平台实时进度与错误详情）
     pub download_tasks: Vec<DownloadTaskRecord>,
+    /// 按专辑分组时已收起的专辑 key 集合
+    pub collapsed_download_albums: std::collections::HashSet<String>,
 
     // 概览统计（后台扫描）
     pub local_audio_count: usize,
@@ -519,6 +522,7 @@ pub struct AppState {
     pub settings_status: String,
     // 音频转码工具
     pub convert_dir_edit: TextEdit,
+    pub convert_out_dir_edit: TextEdit,
     pub convert_format_idx: usize,
     pub convert_quality_idx: usize,
     pub convert_speed_idx: usize,
@@ -643,6 +647,7 @@ impl AppState {
             wallpaper_status: String::new(),
 
             download_tasks: Vec::new(),
+            collapsed_download_albums: std::collections::HashSet::new(),
 
             local_audio_count: 0,
             local_audio_bytes: 0,
@@ -729,8 +734,9 @@ impl AppState {
             save_dir_edit: TextEdit::new(&save_dir),
             settings_status: String::new(),
             convert_dir_edit: TextEdit::new(&save_dir),
-            convert_format_idx: 0, // MP3
-            convert_quality_idx: 2, // 高音质 192k
+            convert_out_dir_edit: TextEdit::new(""),
+            convert_format_idx: 1, // M4A (.m4a)
+            convert_quality_idx: 3, // 超高音质 (320k)
             convert_speed_idx: 2,   // 1.0倍
             convert_running: false,
             convert_status: String::new(),
@@ -1616,6 +1622,8 @@ impl AppState {
             self.ensure_bookshelf_covers();
         } else if page == NavPage::Guide {
             self.ensure_guide_images(self.guide_doc);
+        } else if page == NavPage::LoginConfig && self.login_cfg_fields.is_empty() {
+            self.reload_login_config_fields();
         }
     }
 
@@ -2479,8 +2487,32 @@ impl AppState {
         let _ = tx.open_path(&dir);
     }
 
+    pub fn toggle_download_album_collapsed(&mut self, album_key: &str) {
+        if !self.collapsed_download_albums.remove(album_key) {
+            self.collapsed_download_albums.insert(album_key.to_string());
+        }
+    }
+
+    pub fn set_all_download_albums_collapsed(&mut self, collapsed: bool) {
+        if collapsed {
+            let keys: Vec<String> = self
+                .download_tasks
+                .iter()
+                .map(|t| t.album_key.clone())
+                .collect();
+            for k in keys {
+                self.collapsed_download_albums.insert(k);
+            }
+        } else {
+            self.collapsed_download_albums.clear();
+        }
+    }
+
     pub fn toggle_album_download_pause(&mut self, album_key: &str) {
-        let paused = self.worker.toggle_album_download_pause(album_key);
+        let Some(paused) = self.worker.toggle_album_download_pause(album_key) else {
+            self.push_toast_now("该专辑下载已结束");
+            return;
+        };
         for t in &mut self.download_tasks {
             if t.album_key == album_key {
                 if paused && t.status == "下载中" {
@@ -2491,7 +2523,7 @@ impl AppState {
             }
         }
         self.push_toast_now(if paused {
-            "已暂停该专辑下载（当前分片完成后生效）"
+            "已暂停该专辑下载（当前集完成后生效，点击「继续」可恢复）"
         } else {
             "已继续该专辑下载"
         });
@@ -2979,7 +3011,9 @@ impl AppState {
         self.login_cfg_smart_input = TextEdit::new("");
         self.login_cfg_status.clear();
         self.reload_login_config_fields();
-        self.login_cfg_open = true;
+        self.settings_open = false;
+        self.login_cfg_open = false;
+        self.navigate_to(NavPage::LoginConfig);
     }
 
     pub fn switch_login_config_platform(&mut self, platform: LoginConfigPlatform) {
@@ -3285,14 +3319,20 @@ impl AppState {
             self.convert_status = "请先选择要转换的音频目录".into();
             return;
         }
+        let out_dir_str = self.convert_out_dir_edit.text.trim().to_string();
+        let out_dir = if out_dir_str.is_empty() {
+            None
+        } else {
+            Some(std::path::PathBuf::from(out_dir_str))
+        };
         let target_format = CONVERT_FORMAT_OPTIONS
             .get(self.convert_format_idx)
             .map(|(_, f)| (*f).to_string())
-            .unwrap_or_else(|| "mp3".into());
+            .unwrap_or_else(|| "m4a".into());
         let bitrate = QUALITY_OPTIONS
             .get(self.convert_quality_idx)
             .map(|(_, b)| (*b).to_string())
-            .unwrap_or_else(|| "192k".into());
+            .unwrap_or_else(|| "320k".into());
         let speed = SPEED_OPTIONS
             .get(self.convert_speed_idx)
             .map(|(_, s)| (*s).to_string())
@@ -3300,7 +3340,7 @@ impl AppState {
         self.convert_running = true;
         self.convert_status = format!("正在调用 ffmpeg 批量转换为 .{target_format} ...");
         self.worker
-            .convert_folder(folder.into(), target_format, bitrate, speed);
+            .convert_folder(folder.into(), out_dir, target_format, bitrate, speed);
     }
 
     // ------------------------------------------------------------------ //

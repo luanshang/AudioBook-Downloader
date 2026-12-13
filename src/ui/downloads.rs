@@ -170,6 +170,15 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
         .filter(|t| t.status == "失败")
         .count();
     let grouped = s.config.downloads_group_by_album;
+    let unique_albums: std::collections::HashSet<&str> = s
+        .download_tasks
+        .iter()
+        .map(|t| t.album_key.as_str())
+        .collect();
+    let all_collapsed = !unique_albums.is_empty()
+        && unique_albums
+            .iter()
+            .all(|k| s.collapsed_download_albums.contains(*k));
 
     let toolbar = glass_card(g)
         .key("downloads-toolbar")
@@ -203,6 +212,23 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
                     if failed_cnt > 0 { Some(g.danger) } else { None },
                 ))
                 .child(el().grow(1.0))
+                .child(if grouped && !unique_albums.is_empty() {
+                    let next_collapse = !all_collapsed;
+                    glass_pill(g, false)
+                        .key("downloads-toggle-collapse-all")
+                        .h(30.0)
+                        .px(12.0)
+                        .on_press(move |s: &mut AppState| {
+                            s.set_all_download_albums_collapsed(next_collapse);
+                        })
+                        .child(
+                            text(if all_collapsed { "全部展开" } else { "全部收起" })
+                                .font(TextStyle::new(12.0, 500.0))
+                                .color(g.text_primary),
+                        )
+                } else {
+                    el()
+                })
                 .child(
                     glass_pill(g, grouped)
                         .key("downloads-toggle-group")
@@ -297,7 +323,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
             groups.entry(task.album_key.clone()).or_default().push(task);
         }
 
-        for (g_idx, akey) in order.into_iter().enumerate() {
+        for (_g_idx, akey) in order.into_iter().enumerate() {
             let Some(tasks) = groups.get(&akey) else { continue };
             let first = tasks[0];
             let g_total = tasks.len();
@@ -306,12 +332,12 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
                 .filter(|t| t.status.starts_with("已完成"))
                 .count();
             let g_failed = tasks.iter().filter(|t| t.status == "失败").count();
-            let g_active = tasks
-                .iter()
-                .any(|t| t.status == "下载中" || t.status.starts_with("转码") || t.status == "已暂停");
-            let g_paused = s.worker.is_album_download_paused(&akey)
-                || tasks.iter().any(|t| t.status == "已暂停");
+            let g_running = s.worker.is_album_download_active(&akey);
+            let g_paused = s.worker.is_album_download_paused(&akey);
+            let g_active = g_running || g_paused;
+            let is_collapsed = s.collapsed_download_albums.contains(&akey);
 
+            let akey_collapse = akey.clone();
             let akey_pause = akey.clone();
             let akey_stop = akey.clone();
             let album_dir_title = first.album_title.clone();
@@ -320,6 +346,20 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
                 .w_full()
                 .center_y()
                 .gap(8.0)
+                .child(
+                    glass_pill(g, false)
+                        .key(format!("dl-album-collapse-{akey}"))
+                        .h(26.0)
+                        .px(9.0)
+                        .on_press(move |s: &mut AppState| {
+                            s.toggle_download_album_collapsed(&akey_collapse);
+                        })
+                        .child(
+                            text(if is_collapsed { "▸ 展开" } else { "▾ 收起" })
+                                .font(TextStyle::new(11.5, 500.0))
+                                .color(g.text_secondary),
+                        ),
+                )
                 .child(glass_badge(g, platform_label(first.platform), Some(g.accent)))
                 .child(
                     text(&first.album_title)
@@ -332,8 +372,12 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
                 .child(glass_badge(
                     g,
                     &format!("{g_done} / {g_total} 集"),
-                    if g_done == g_total { Some(g.success) } else { None },
+                    if !g_active && g_done == g_total { Some(g.success) } else { None },
                 ));
+
+            if g_paused {
+                header_row = header_row.child(glass_badge(g, "已暂停", Some(g.warning)));
+            }
 
             if g_failed > 0 {
                 header_row = header_row.child(glass_badge(
@@ -347,7 +391,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
                 header_row = header_row
                     .child(
                         glass_pill(g, g_paused)
-                            .key(format!("dl-album-pause-{g_idx}"))
+                            .key(format!("dl-album-pause-{akey}"))
                             .h(26.0)
                             .px(11.0)
                             .on_press(move |s: &mut AppState| {
@@ -361,7 +405,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
                     )
                     .child(
                         glass_pill(g, false)
-                            .key(format!("dl-album-stop-{g_idx}"))
+                            .key(format!("dl-album-stop-{akey}"))
                             .h(26.0)
                             .px(11.0)
                             .on_press(move |s: &mut AppState| {
@@ -373,22 +417,22 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
                                     .color(g.danger),
                             ),
                     );
-            } else {
-                header_row = header_row.child(
-                    glass_pill(g, false)
-                        .key(format!("dl-album-open-{g_idx}"))
-                        .h(26.0)
-                        .px(10.0)
-                        .on_press_tx(move |s: &mut AppState, tx: &mut Tx| {
-                            s.open_download_dir(&album_dir_title, tx);
-                        })
-                        .child(
-                            text("打开目录")
-                                .font(TextStyle::new(11.5, 500.0))
-                                .color(g.text_secondary),
-                        ),
-                );
             }
+
+            header_row = header_row.child(
+                glass_pill(g, false)
+                    .key(format!("dl-album-open-{akey}"))
+                    .h(26.0)
+                    .px(10.0)
+                    .on_press_tx(move |s: &mut AppState, tx: &mut Tx| {
+                        s.open_download_dir(&album_dir_title, tx);
+                    })
+                    .child(
+                        text("打开目录")
+                            .font(TextStyle::new(11.5, 500.0))
+                            .color(g.text_secondary),
+                    ),
+            );
 
             let group_pct = if g_total > 0 {
                 ((g_done as f32 / g_total as f32) * 100.0).clamp(0.0, 100.0)
@@ -397,7 +441,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
             };
 
             let mut group_card = glass_card(g)
-                .key(format!("dl-album-group-{g_idx}"))
+                .key(format!("dl-album-group-{akey}"))
                 .w_full()
                 .padding(12.0)
                 .gap(8.0)
@@ -417,13 +461,15 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
                         .child(el().h_full().grow((100.0 - group_pct.max(2.0)).max(0.0))),
                 );
 
-            for (t_idx, task) in tasks.iter().enumerate() {
-                group_card = group_card.child(render_task_row(
-                    g,
-                    format!("dl-g-{g_idx}-t-{t_idx}"),
-                    task,
-                    false,
-                ));
+            if !is_collapsed {
+                for (t_idx, task) in tasks.iter().enumerate() {
+                    group_card = group_card.child(render_task_row(
+                        g,
+                        format!("dl-g-{akey}-t-{t_idx}"),
+                        task,
+                        false,
+                    ));
+                }
             }
             list_col = list_col.child(group_card);
         }
