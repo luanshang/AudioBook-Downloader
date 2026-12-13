@@ -1,5 +1,6 @@
 pub mod bookshelf;
 pub mod glass;
+pub mod guide;
 pub mod lrts;
 pub mod overview;
 pub mod qidian;
@@ -10,11 +11,12 @@ pub mod wallpaper;
 pub mod wallpaper_page;
 pub mod ximalaya;
 
+use crate::core::settings::cover_cache_key;
 use crate::player::format_seconds;
 use crate::ui::glass::{GlassTheme, eq_bars, glass_pill, glass_squircle};
 use crate::ui::state::AppState;
 use rune::tok::motion;
-use rune::{El, Image, ScrollSpec, TextStyle, Tx, col, el, row, text};
+use rune::{El, Image, ScrollSpec, SurfaceFit, TextStyle, Tx, col, el, row, text};
 use rune_kit::{Kit, ScrollBar, Slider};
 
 pub const DISCLAIMER_SHORT: &str = "本软件仅提供网络资料检索、播放和下载工具。用户必须确保所有操作及下载内容合法合规，并自行承担因侵权、传播、商业使用、账号共享、第三方网站或网络服务引发的全部责任。下载内容仅限合法的学习交流用途，请尊重作者版权并支持原创。完整条款可在设置页面的“版权与免责声明”中查看。使用本软件即表示你已阅读并同意相关声明。";
@@ -49,6 +51,39 @@ pub fn fmt_duration(sec: u64) -> String {
     let m = sec / 60;
     let s = sec % 60;
     format!("{m:02}:{s:02}")
+}
+
+pub fn album_cover_thumb(
+    s: &AppState,
+    g: &GlassTheme,
+    platform: &str,
+    album_id: &str,
+    w: f32,
+    h: f32,
+) -> El {
+    let key = cover_cache_key(platform, album_id);
+    if let Some(img) = s.book_covers.get(&key) {
+        el().size(w, h)
+            .radius(6.0)
+            .border(1.0, g.rim_subtle)
+            .child(
+                el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                    .radius(6.0)
+                    .pixels_fit(img.pixels(), SurfaceFit::Fill),
+            )
+    } else {
+        row()
+            .size(w, h)
+            .center()
+            .radius(6.0)
+            .fill(g.surface_sunken)
+            .border(1.0, g.rim_subtle)
+            .child(
+                text("♫")
+                    .font(TextStyle::new((w * 0.38).clamp(12.0, 18.0), 500.0))
+                    .color(g.text_muted),
+            )
+    }
 }
 
 pub fn svg_icon(img: Option<&Image>, size: f32, fallback_label: &str, k: &Kit) -> El {

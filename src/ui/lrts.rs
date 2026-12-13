@@ -2,7 +2,7 @@
 
 use crate::ui::glass::{GlassTheme, glass_badge, glass_card, glass_pill, glass_row};
 use crate::ui::state::{AppState, LrtsLoginMode, OpenSelect};
-use crate::ui::{fmt_duration, player_bar, scrollable_box};
+use crate::ui::{album_cover_thumb, fmt_duration, player_bar, scrollable_box};
 use rune::{Color, Cursor, El, TextStyle, Tx, col, el, row, text};
 use rune_kit::{
     Button, ButtonVariant, Checkbox, ControlSize, Dialog, Kit, RadioItem, Select,
@@ -173,22 +173,31 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
             let row_el = glass_row(g, selected)
                 .key(format!("lrts-res-{idx}"))
                 .px(10.0)
-                .py(8.0)
-                .gap(8.0)
+                .py(7.0)
+                .gap(10.0)
                 .center_y()
                 .cursor(Cursor::Pointer)
                 .on_press(move |s: &mut AppState| s.lrts_select_book(idx))
-                .child(glass_badge(g, tag, if selected { Some(g.accent) } else { None }))
+                .child(album_cover_thumb(s, g, "lrts", &item.book_id, 36.0, 48.0))
                 .child(
                     col()
                         .grow(1.0)
-                        .gap(2.0)
+                        .min_w(0.0)
+                        .gap(3.0)
                         .child(
-                            text(&item.title)
-                                .font(TextStyle::new(13.0, 500.0))
-                                .color(g.text_primary)
+                            row()
                                 .w_full()
-                                .truncate(),
+                                .center_y()
+                                .gap(6.0)
+                                .child(
+                                    text(&item.title)
+                                        .font(TextStyle::new(13.0, 500.0))
+                                        .color(g.text_primary)
+                                        .grow(1.0)
+                                        .min_w(0.0)
+                                        .truncate(),
+                                )
+                                .child(glass_badge(g, tag, if selected { Some(g.accent) } else { None })),
                         )
                         .child(
                             text(&item.subtitle)

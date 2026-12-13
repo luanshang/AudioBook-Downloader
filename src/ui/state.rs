@@ -27,7 +27,16 @@ pub enum NavPage {
     Lrts,
     Ximalaya,
     Qidian,
+    Guide,
     Settings,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GuideTab {
+    QuickStart,
+    Manual,
+    AiUsage,
+    Faq,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -270,6 +279,9 @@ pub struct AppState {
     pub window_focused: bool,
     pub appearance: ColorScheme,
     pub show_disclaimer_modal: bool,
+    pub show_onboarding: bool,
+    pub onboarding_step: usize,
+    pub guide_tab: GuideTab,
     pub open_select: Option<OpenSelect>,
 
     // 左下角自动消失且可复制的消息弹窗
@@ -428,6 +440,9 @@ impl AppState {
             window_focused: true,
             appearance,
             show_disclaimer_modal,
+            show_onboarding: false,
+            onboarding_step: 0,
+            guide_tab: GuideTab::QuickStart,
             open_select: None,
 
             toast: None,
@@ -634,6 +649,46 @@ impl AppState {
                     self.worker
                         .fetch_book_spine_image(platform, album_id, spine_url, false);
                 }
+            }
+        }
+    }
+
+    /// 为搜索结果或专辑页加载/缓存专辑封面（缓存命中直接读取，重新搜索时 force_refresh 刷新覆盖，与书架共享缓存）
+    pub fn ensure_search_covers(
+        &mut self,
+        platform: &str,
+        items: &[(String, String)],
+        force_refresh: bool,
+    ) {
+        for (album_id, cover_url) in items.iter().take(40) {
+            if album_id.trim().is_empty() {
+                continue;
+            }
+            let key = cover_cache_key(platform, album_id);
+            if !force_refresh {
+                if self.book_covers.contains_key(&key) {
+                    continue;
+                }
+                let local_path = cover_cache_path(platform, album_id);
+                if local_path.is_file()
+                    && std::fs::metadata(&local_path)
+                        .map(|m| m.len() > 128)
+                        .unwrap_or(false)
+                {
+                    if let (Some(icons), Ok(bytes)) = (&self.icons, std::fs::read(&local_path)) {
+                        self.book_covers.insert(key, icons.cache.load(bytes));
+                        continue;
+                    }
+                }
+            }
+            if !cover_url.trim().is_empty() && self.book_cover_inflight.insert(key) {
+                self.worker.fetch_book_cover(
+                    self.config.clone(),
+                    platform.to_string(),
+                    album_id.clone(),
+                    cover_url.clone(),
+                    force_refresh,
+                );
             }
         }
     }
@@ -1038,6 +1093,51 @@ impl AppState {
         self.show_disclaimer_modal = false;
         self.config.disclaimer_acked = true;
         self.worker.save_config_async(self.config.clone());
+        if !self.config.onboarding_done {
+            self.start_onboarding();
+        }
+    }
+
+    pub fn start_onboarding(&mut self) {
+        self.settings_open = false;
+        self.bookshelf_settings_open = false;
+        self.book_edit_index = None;
+        self.show_onboarding = true;
+        self.set_onboarding_step(0);
+    }
+
+    pub fn set_onboarding_step(&mut self, step: usize) {
+        let clamped = step.min(crate::ui::guide::ONBOARDING_TOTAL_STEPS - 1);
+        self.onboarding_step = clamped;
+        let target = crate::ui::guide::page_for_onboarding_step(clamped);
+        if self.page != target {
+            self.page = target;
+            if target == NavPage::Bookshelf {
+                self.ensure_bookshelf_covers();
+            }
+        }
+    }
+
+    pub fn next_onboarding_step(&mut self) {
+        if self.onboarding_step + 1 >= crate::ui::guide::ONBOARDING_TOTAL_STEPS {
+            self.finish_onboarding();
+        } else {
+            self.set_onboarding_step(self.onboarding_step + 1);
+        }
+    }
+
+    pub fn prev_onboarding_step(&mut self) {
+        if self.onboarding_step > 0 {
+            self.set_onboarding_step(self.onboarding_step - 1);
+        }
+    }
+
+    pub fn finish_onboarding(&mut self) {
+        self.show_onboarding = false;
+        if !self.config.onboarding_done {
+            self.config.onboarding_done = true;
+            self.worker.save_config_async(self.config.clone());
+        }
     }
 
     pub fn push_toast(&mut self, message: impl Into<String>, now: f64) {
@@ -1164,6 +1264,10 @@ impl AppState {
 
     pub fn navigate_back(&mut self) {
         self.open_select = None;
+        if self.show_onboarding {
+            self.finish_onboarding();
+            return;
+        }
         if self.book_edit_index.is_some() {
             self.book_edit_index = None;
             return;
@@ -2040,8 +2144,13 @@ impl AppState {
                     match res {
                         Ok((items, cached)) => {
                             let n = items.len();
+                            let cover_pairs: Vec<(String, String)> = items
+                                .iter()
+                                .map(|it| (it.book_id.clone(), it.cover.clone()))
+                                .collect();
                             self.lrts_results = items;
                             self.lrts_selected_result = None;
+                            self.ensure_search_covers("lrts", &cover_pairs, !cached);
                             self.lrts_status = format!(
                                 "搜索完成：{n} 条{}",
                                 if cached { "（缓存）" } else { "" }
@@ -2096,6 +2205,7 @@ impl AppState {
                     self.xm_loading = false;
                     match res {
                         Ok((album, cached)) => {
+                            let cover_pair = [(album.album_id.clone(), album.cover.clone())];
                             self.xm_album_id = album.album_id;
                             self.xm_album_title = album.title;
                             self.xm_album_cover = album.cover;
@@ -2103,6 +2213,7 @@ impl AppState {
                             let count = album.tracks.len();
                             self.xm_tracks = album.tracks;
                             self.xm_show_all = false;
+                            self.ensure_search_covers("ximalaya", &cover_pair, !cached);
                             self.xm_status = format!(
                                 "分析完成：{} 共 {count} 集{}",
                                 self.xm_album_title,
@@ -2125,8 +2236,13 @@ impl AppState {
                     match res {
                         Ok((books, cached)) => {
                             let n = books.len();
+                            let cover_pairs: Vec<(String, String)> = books
+                                .iter()
+                                .map(|b| (b.adid.clone(), b.cover.clone()))
+                                .collect();
                             self.qd_books = books;
                             self.qd_selected_book = None;
+                            self.ensure_search_covers("qidian", &cover_pairs, !cached);
                             self.qd_status = format!(
                                 "搜索完成：{n} 本{}",
                                 if cached { "（缓存）" } else { "" }

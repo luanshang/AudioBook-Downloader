@@ -10,7 +10,7 @@ use crate::ui::glass::{
 };
 use crate::ui::state::{AppState, NavPage};
 use crate::ui::{
-    DISCLAIMER_SHORT, bookshelf, fmt_duration, lrts, overview, qidian, settings, svg_icon,
+    DISCLAIMER_SHORT, bookshelf, fmt_duration, guide, lrts, overview, qidian, settings, svg_icon,
     wallpaper, ximalaya,
 };
 use rune::tok::motion;
@@ -147,7 +147,51 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     // Prism 侧栏底部实时状态卡（.speedcard 风格）
     let status_card = build_sidebar_status_card(s, &g);
 
-    // 侧栏左下角：弹出式设置按钮 + 快捷主题/目录工具
+    // 侧栏左下角（设置上方）：「使用说明」快捷入口（含手动抓包、AI 玩法与新手引导）
+    let guide_active = s.page == NavPage::Guide;
+    let side_guide = row()
+        .w_full()
+        .px(8.0)
+        .pb(6.0)
+        .child(
+            row()
+                .key("nav-guide")
+                .role("tab")
+                .label("使用说明")
+                .w_full()
+                .h(32.0)
+                .px(10.0)
+                .gap(8.0)
+                .center_y()
+                .radius(if g.is_liquid { 10.0 } else { 8.0 })
+                .fill(if guide_active { g.accent_soft } else { g.surface_pill })
+                .hover(g.surface_row_hover)
+                .border(1.0, if guide_active { g.accent_border } else { g.rim_subtle })
+                .cursor(Cursor::Pointer)
+                .motion(motion::SNAPPY)
+                .on_press(|s: &mut AppState| {
+                    s.settings_open = false;
+                    s.navigate_to(NavPage::Guide);
+                })
+                .child(
+                    text("📖")
+                        .font(TextStyle::new(13.0, 500.0))
+                        .color(if guide_active { g.accent } else { g.text_secondary }),
+                )
+                .child(
+                    text("使用说明")
+                        .font(TextStyle::new(12.5, if guide_active { 600.0 } else { 500.0 }))
+                        .color(g.text_primary)
+                        .grow(1.0),
+                )
+                .child(
+                    text("抓包 · AI")
+                        .font(TextStyle::new(10.0, 500.0))
+                        .color(g.text_muted),
+                ),
+        );
+
+    // 侧栏左下角：弹出式设置按钮 + 快捷主题切换
     let side_foot = row()
         .w_full()
         .px(8.0)
@@ -214,6 +258,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         .child(brand)
         .child(nav_col)
         .child(status_card)
+        .child(side_guide)
         .child(side_foot);
 
     // ===================================================================== //
@@ -258,6 +303,10 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             } else {
                 format!("已加载 {} 章", s.qd_chapters.len())
             },
+        ),
+        NavPage::Guide => (
+            "使用说明".to_string(),
+            "快速上手 · 手动抓包步骤 · AI 协作提示词 · 新手引导".to_string(),
         ),
         NavPage::Settings => (
             "概览仪表盘".to_string(),
@@ -330,6 +379,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         NavPage::Lrts => lrts::view(s, &k, &g, &mut layer),
         NavPage::Ximalaya => ximalaya::view(s, &k, &g, &mut layer),
         NavPage::Qidian => qidian::view(s, &k, &g, &mut layer),
+        NavPage::Guide => guide::view(s, &k, &g),
         NavPage::Settings => overview::view(s, &k, &g),
     }
     .transition(Transition::blur_replace());
@@ -491,6 +541,8 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             .close_button(false)
             .child(body)
             .build(&k, &mut layer);
+    } else if let Some(onboarding_el) = guide::onboarding_overlay(s, &g) {
+        layer.push(onboarding_el);
     }
 
     // ===================================================================== //

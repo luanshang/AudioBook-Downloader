@@ -138,6 +138,8 @@ pub struct AppConfig {
     pub dark_mode: i32,
     pub save_dir: String,
     pub disclaimer_acked: bool,
+    /// 是否已完成首次新手引导
+    pub onboarding_done: bool,
     /// "wechat" | "app"
     pub lrts_mode: String,
     pub lrts_cookie: String,
@@ -192,6 +194,7 @@ impl Default for AppConfig {
             dark_mode: 2, // 默认深色背景突出液态玻璃质感，用户可随时切换浅色/跟随系统
             save_dir: String::new(),
             disclaimer_acked: false,
+            onboarding_done: false,
             lrts_mode: "wechat".to_string(),
             lrts_cookie: String::new(),
             lrts_auth: Map::new(),

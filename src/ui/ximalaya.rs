@@ -3,7 +3,7 @@
 use crate::core::settings::normalize_cookie;
 use crate::ui::glass::{GlassTheme, glass_badge, glass_card, glass_pill, glass_row};
 use crate::ui::state::{AppState, OpenSelect};
-use crate::ui::{fmt_duration, player_bar, scrollable_box};
+use crate::ui::{album_cover_thumb, fmt_duration, player_bar, scrollable_box};
 use rune::{Color, Cursor, El, TextStyle, Tx, col, el, row, text};
 use rune_kit::{
     Button, ButtonVariant, Checkbox, Dialog, Kit, Select, SelectAppearance, Spinner, TextArea,
@@ -134,9 +134,16 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
         .child(
             glass_row(g, false)
                 .padding(12.0)
+                .gap(12.0)
+                .child(if s.xm_album_id.is_empty() {
+                    el()
+                } else {
+                    album_cover_thumb(s, g, "ximalaya", &s.xm_album_id, 52.0, 68.0)
+                })
                 .child(
                     col()
-                        .w_full()
+                        .grow(1.0)
+                        .min_w(0.0)
                         .gap(6.0)
                         .child(
                             text(if s.xm_album_title.is_empty() {

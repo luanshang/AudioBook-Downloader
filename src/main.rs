@@ -133,6 +133,17 @@ fn main() {
             s.settings_open = true;
             s.settings_cat = SettingsCategory::General;
         }),
+        ("guide", |s| {
+            s.show_disclaimer_modal = false;
+            s.page = NavPage::Guide;
+            s.guide_tab = crate::ui::state::GuideTab::Manual;
+            s.appearance = ColorScheme::Dark;
+        }),
+        ("onboarding", |s| {
+            s.show_disclaimer_modal = false;
+            s.appearance = ColorScheme::Dark;
+            s.start_onboarding();
+        }),
     ];
 
     // 无边框透明 GPU 窗口 + Windows 11 原生 DWM Acrylic 实时背景模糊：
@@ -152,6 +163,9 @@ fn main() {
             apply_chinese_fonts(tx);
             tx.set_color_scheme(s.appearance);
             tx.set_window_backdrop(WindowBackdrop::Acrylic);
+            if s.config.disclaimer_acked && !s.config.onboarding_done {
+                s.start_onboarding();
+            }
             tx.instant();
         });
     })
@@ -366,5 +380,60 @@ mod tests {
         rt.frame(0.080);
         assert!((rt.state.book_editor_pos[0] - (orig_pos[0] - 140.0)).abs() < 1.5);
         assert!((rt.state.book_editor_pos[1] - (orig_pos[1] + 45.0)).abs() < 1.5);
+    }
+
+    #[test]
+    fn guide_page_and_onboarding_flow_work() {
+        let mut state = AppState::new();
+        state.show_disclaimer_modal = false;
+        state.config.onboarding_done = false;
+        let mut rt = Runtime::new(state, shell::view, (1420.0, 860.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+
+        // 点击侧栏「使用说明」（设置上方）
+        let (gx, gy) = rt.find("nav-guide").unwrap();
+        rt.pointer_down(gx, gy);
+        rt.pointer_up(gx, gy);
+        rt.frame(0.016);
+        assert_eq!(rt.state.page, NavPage::Guide);
+        assert!(rt.find("page-guide").is_some());
+
+        // 切换到「手动用法（含 App 抓包）」与「使用 AI 的用法」
+        let (mx, my) = rt.find("guide-tab-manual").unwrap();
+        rt.pointer_down(mx, my);
+        rt.pointer_up(mx, my);
+        rt.frame(0.032);
+        assert_eq!(rt.state.guide_tab, crate::ui::state::GuideTab::Manual);
+
+        let (ax, ay) = rt.find("guide-tab-ai").unwrap();
+        rt.pointer_down(ax, ay);
+        rt.pointer_up(ax, ay);
+        rt.frame(0.048);
+        assert_eq!(rt.state.guide_tab, crate::ui::state::GuideTab::AiUsage);
+        assert!(rt.find("copy-ai-sniff").is_some());
+
+        // 点击「启动新手引导」并逐步走完 7 步
+        let (rx, ry) = rt.find("guide-replay-onboarding").unwrap();
+        rt.pointer_down(rx, ry);
+        rt.pointer_up(rx, ry);
+        rt.frame(0.064);
+        assert!(rt.state.show_onboarding);
+        assert_eq!(rt.state.onboarding_step, 0);
+        assert_eq!(rt.state.page, NavPage::Overview);
+
+        for step in 1..crate::ui::guide::ONBOARDING_TOTAL_STEPS {
+            let (nx, ny) = rt.find("onboarding-next").unwrap();
+            rt.pointer_down(nx, ny);
+            rt.pointer_up(nx, ny);
+            rt.frame(0.064 + step as f64 * 0.016);
+            assert_eq!(rt.state.onboarding_step, step);
+        }
+        // 最后一步点击「完成引导，开始使用」
+        let (nx, ny) = rt.find("onboarding-next").unwrap();
+        rt.pointer_down(nx, ny);
+        rt.pointer_up(nx, ny);
+        rt.frame(0.200);
+        assert!(!rt.state.show_onboarding);
+        assert!(rt.state.config.onboarding_done);
     }
 }

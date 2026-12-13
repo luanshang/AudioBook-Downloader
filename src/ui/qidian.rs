@@ -2,7 +2,7 @@
 
 use crate::ui::glass::{GlassTheme, glass_badge, glass_card, glass_pill, glass_row};
 use crate::ui::state::{AppState, QidianLoginMode};
-use crate::ui::{player_bar, scrollable_box};
+use crate::ui::{album_cover_thumb, player_bar, scrollable_box};
 use rune::{Color, Cursor, El, TextStyle, Tx, col, el, row, text};
 use rune_kit::{
     Button, ButtonVariant, Dialog, Kit, RadioItem, Spinner, TextArea, TextInput,
@@ -94,14 +94,18 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
             books_col = books_col.child(
                 glass_row(g, selected)
                     .key(format!("qd-book-{idx}"))
-                    .px(12.0)
-                    .py(8.0)
+                    .px(10.0)
+                    .py(7.0)
+                    .gap(10.0)
+                    .center_y()
                     .cursor(Cursor::Pointer)
                     .on_press(move |s: &mut AppState| s.qd_select_book(idx))
+                    .child(album_cover_thumb(s, g, "qidian", &b.adid, 36.0, 48.0))
                     .child(
                         col()
-                            .w_full()
-                            .gap(2.0)
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .gap(3.0)
                             .child(
                                 text(&b.title)
                                     .font(TextStyle::new(13.0, 500.0))
