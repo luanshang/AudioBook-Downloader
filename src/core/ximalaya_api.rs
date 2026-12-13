@@ -1,6 +1,8 @@
 //! 喜马拉雅客户端：专辑解析、加密链接解密、单曲播放地址。
 
-use crate::core::decrypt::{build_mpay_audio_url, get_sound_crypt_link};
+use crate::core::decrypt::{
+    build_mpay_audio_url, decrypt_ximalaya_download_url, get_sound_crypt_link,
+};
 use crate::core::settings::{normalize_cookie, parse_cookie_parts};
 use base64::Engine as _;
 use regex::Regex;
@@ -111,6 +113,7 @@ pub struct XimalayaClient {
     cookie: String,
     user_agent: String,
     pc_client: bool,
+    xm_sign: String,
 }
 
 impl XimalayaClient {
@@ -130,6 +133,7 @@ impl XimalayaClient {
                 PC_UA.to_string()
             },
             pc_client,
+            xm_sign: String::new(),
         }
     }
 
@@ -144,6 +148,13 @@ impl XimalayaClient {
             .map(str::trim)
             .filter(|s| !s.is_empty() && s.is_ascii())
             .map(str::to_string);
+        let xm_sign = auth
+            .get("xm-sign")
+            .or_else(|| auth.get("xm_sign"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("")
+            .to_string();
         let user_agent = custom_ua.unwrap_or_else(|| {
             if pc_client {
                 PC_CLIENT_UA.to_string()
@@ -161,6 +172,7 @@ impl XimalayaClient {
             cookie: merged_cookie,
             user_agent,
             pc_client,
+            xm_sign,
         }
     }
 
@@ -1105,7 +1117,77 @@ impl XimalayaClient {
     }
 
     pub fn get_track_url(&self, track_id: &str, quality: i32, auto_downgrade: bool) -> Result<String, String> {
-        // 1. 优先尝试 PC 客户端免费音频接口（直接返回清晰直链）
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+
+        // 0. 官方 PC 客户端下载接口：mobile.ximalaya.com/mobile/download/v2/track/{trackId}/ts-{ts}
+        // 支持已登录 VIP 全四档音质（0=标准 24k, 1=高清 64k, 2=超高 128k, 3=无损 256k），需要抓包请求头中的 xm-sign
+        let mut dl_v2_err: Option<String> = None;
+        if !self.xm_sign.is_empty() {
+            let target_q = (quality.clamp(1, 4) - 1) as usize;
+            let levels: Vec<usize> = if auto_downgrade {
+                (0..=target_q).rev().collect()
+            } else {
+                vec![target_q]
+            };
+            for ql in levels {
+                let ql_str = ql.to_string();
+                let dl_url = format!(
+                    "https://mobile.ximalaya.com/mobile/download/v2/track/{track_id}/ts-{ts}"
+                );
+                let mut h = self.headers();
+                h.insert(ORIGIN, HeaderValue::from_static("https://mobile.ximalaya.com"));
+                h.insert(REFERER, HeaderValue::from_static("https://mobile.ximalaya.com"));
+                if let Ok(v) = HeaderValue::from_str(&self.xm_sign) {
+                    h.insert("xm-sign", v);
+                }
+                match self
+                    .client
+                    .get(&dl_url)
+                    .query(&[
+                        ("trackId", track_id),
+                        ("device", "win32"),
+                        ("trackQualityLevel", ql_str.as_str()),
+                    ])
+                    .headers(h)
+                    .send()
+                {
+                    Ok(resp) if resp.status().is_success() => {
+                        if let Ok(data) = resp.json::<Value>() {
+                            if data.get("ret").and_then(Value::as_i64) == Some(0) {
+                                let raw = data
+                                    .pointer("/data/downloadAacUrl")
+                                    .or_else(|| data.pointer("/data/downloadUrl"))
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("");
+                                let decoded = decrypt_ximalaya_download_url(raw);
+                                if decoded.starts_with("http://") || decoded.starts_with("https://") {
+                                    if !auto_downgrade || !is_encrypted_audio_url(&decoded) {
+                                        return Ok(decoded);
+                                    }
+                                    dl_v2_err = Some("当前档位返回加密音频，正在尝试降级".into());
+                                    continue;
+                                }
+                            } else {
+                                let ret = data.get("ret").and_then(Value::as_i64).unwrap_or(-1);
+                                let msg = data.get("msg").and_then(Value::as_str).unwrap_or("未知错误");
+                                dl_v2_err = Some(format!("download/v2 返回 ret={ret}：{msg}"));
+                            }
+                        }
+                    }
+                    Ok(resp) => {
+                        dl_v2_err = Some(format!("download/v2 HTTP {}", resp.status()));
+                    }
+                    Err(e) => {
+                        dl_v2_err = Some(format!("请求 download/v2 失败：{e}"));
+                    }
+                }
+            }
+        }
+
+        // 1. 尝试 PC 客户端免费音频接口（直接返回清晰直链）
         let pc_audio_url = format!("{PC_BASE}/simple-revision-for-pc/play/v1/audio");
         if let Ok(resp) = self
             .client
@@ -1126,11 +1208,7 @@ impl XimalayaClient {
             }
         }
 
-        // 2. 官方 PC 客户端 mpay 接口（支持已登录 VIP / 已购音频与免费试听）
-        let ts = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_millis())
-            .unwrap_or(0);
+        // 2. 官方 PC 客户端 mpay 接口（支持免费试听与部分授权音频）
         let ts_str = ts.to_string();
         let mpay_err: Option<String>;
         let mpay_url = format!("https://mpay.ximalaya.com/mobile/track/pay/{track_id}/{ts}");
@@ -1234,11 +1312,18 @@ impl XimalayaClient {
                     .get("msg")
                     .and_then(Value::as_str)
                     .unwrap_or("未找到播放路径");
-                if let Some(me) = mpay_err {
-                    format!("{me}；备用接口：{base_msg}")
-                } else {
-                    format!("{base_msg}（该节目可能需要登录或开通 VIP）")
+                let mut parts = Vec::new();
+                if let Some(de) = dl_v2_err {
+                    parts.push(de);
                 }
+                if let Some(me) = mpay_err {
+                    parts.push(me);
+                }
+                parts.push(format!("备用接口：{base_msg}"));
+                if self.xm_sign.is_empty() {
+                    parts.push("提示：下载/播放 VIP 音频请在「登录配置 → 喜马拉雅 (PC 客户端)」粘贴含 xm-sign 请求头的 cURL".into());
+                }
+                parts.join("；")
             })?;
         if play_paths.is_empty() {
             return Err("未找到播放路径".into());
@@ -1395,18 +1480,31 @@ pub fn parse_ximalaya_capture(raw: &str) -> (String, Map<String, Value>) {
         return (eff, auth);
     }
 
-    // 2. 原始 HTTP 请求 / cURL 提取 Cookie 与 User-Agent
+    // 2. 原始 HTTP 请求 / cURL 提取 Cookie、User-Agent 与 xm-sign
     let mut cookie_line = String::new();
     let mut ua_line = String::new();
+    let mut xm_sign_line = String::new();
     for line in text.lines() {
         let l = line.trim();
-        if let Some((name, val)) = l.split_once(':') {
+        // 兼容 cURL `-H 'Key: Val'` 行
+        let stripped = l
+            .trim_start_matches("-H")
+            .trim_start_matches("--header")
+            .trim()
+            .trim_end_matches('^')
+            .trim_end_matches('\\')
+            .trim()
+            .trim_matches('\'')
+            .trim_matches('"');
+        if let Some((name, val)) = stripped.split_once(':') {
             let k = name.trim();
             let v = val.trim().trim_matches('"').trim_matches('\'');
             if k.eq_ignore_ascii_case("cookie") && !v.is_empty() {
                 cookie_line = v.to_string();
             } else if k.eq_ignore_ascii_case("user-agent") && !v.is_empty() {
                 ua_line = v.to_string();
+            } else if k.eq_ignore_ascii_case("xm-sign") && !v.is_empty() {
+                xm_sign_line = v.to_string();
             }
         }
     }
@@ -1415,6 +1513,13 @@ pub fn parse_ximalaya_capture(raw: &str) -> (String, Map<String, Value>) {
         if let Ok(re) = Regex::new(r#"(?i)(?:-b|--cookie|-H\s+['"]cookie:\s*)([^'"]+)"#) {
             if let Some(cap) = re.captures(text).and_then(|c| c.get(1)) {
                 cookie_line = cap.as_str().trim().to_string();
+            }
+        }
+    }
+    if xm_sign_line.is_empty() {
+        if let Ok(re) = Regex::new(r#"(?i)-H\s+['"]xm-sign:\s*([^'"]+)"#) {
+            if let Some(cap) = re.captures(text).and_then(|c| c.get(1)) {
+                xm_sign_line = cap.as_str().trim().to_string();
             }
         }
     }
@@ -1459,6 +1564,9 @@ pub fn parse_ximalaya_capture(raw: &str) -> (String, Map<String, Value>) {
     }
     if !ua_line.is_empty() && ua_line.is_ascii() {
         auth.insert("User-Agent".into(), Value::String(ua_line));
+    }
+    if !xm_sign_line.is_empty() && xm_sign_line.is_ascii() {
+        auth.insert("xm-sign".into(), Value::String(xm_sign_line));
     }
     if !clean_cookie.is_empty() {
         auth.insert("Cookie".into(), Value::String(clean_cookie.clone()));

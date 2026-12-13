@@ -172,6 +172,11 @@ pub const XIMALAYA_CLIENT_FIELDS: &[LoginFieldSpec] = &[
         placeholder: "通常为 y",
     },
     LoginFieldSpec {
+        key: "xm-sign",
+        zh: "客户端签名 xm-sign",
+        placeholder: "抓包请求头中的 xm-sign（下载 VIP 音频必需，格式 <browserId>&&<sessionId>）",
+    },
+    LoginFieldSpec {
         key: "User-Agent",
         zh: "PC 客户端标识 UA",
         placeholder: "Electron/19.1.1 4.0.15（留空自动使用内置 PC UA）",
@@ -244,6 +249,7 @@ fn canonical_key(platform: LoginConfigPlatform, raw_key: &str) -> Option<&'stati
             "1&_device" | "device" => Some("1&_device"),
             "1_l_flag" => Some("1_l_flag"),
             "1&remember_me" | "remember_me" => Some("1&remember_me"),
+            "xm-sign" | "xm_sign" | "xmsign" => Some("xm-sign"),
             "user_agent" | "user-agent" | "ua" => Some("User-Agent"),
             _ => None,
         },
