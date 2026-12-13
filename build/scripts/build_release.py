@@ -42,6 +42,19 @@ def stage_portable(exe_path: Path) -> Path:
         cfg_dir.mkdir(parents=True, exist_ok=True)
         shutil.copy2(example_auth, cfg_dir / example_auth.name)
 
+    # 复制「使用说明」Markdown 教程及配图（严格排除含敏感样本的「原始请求+响应示例」目录）
+    guide_src = ROOT / "docs" / "guide"
+    if guide_src.is_dir():
+        guide_dst = STAGING_DIR / "docs" / "guide"
+        guide_dst.mkdir(parents=True, exist_ok=True)
+        for item in guide_src.iterdir():
+            if item.name == "原始请求+响应示例":
+                continue
+            if item.is_file() and item.suffix.lower() in (".md", ".png", ".jpg", ".jpeg", ".webp"):
+                shutil.copy2(item, guide_dst / item.name)
+            elif item.is_dir() and item.name == "assets":
+                shutil.copytree(item, guide_dst / "assets", dirs_exist_ok=True)
+
     # 若本地放置了 ffmpeg.exe，一并带入安装目录
     for candidate in (ROOT / "assets" / "ffmpeg.exe", ROOT / "app" / "resources" / "ffmpeg.exe"):
         if candidate.is_file():

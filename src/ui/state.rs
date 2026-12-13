@@ -311,6 +311,7 @@ pub struct AppState {
     pub onboarding_step: usize,
     pub guide_doc: GuideDoc,
     pub guide_collapsed: HashSet<String>,
+    pub guide_images: HashMap<String, Image>,
     // 平台登录配置弹窗（JSON 键值对编辑 + 智能解析）
     pub login_cfg_open: bool,
     pub login_cfg_platform: LoginConfigPlatform,
@@ -487,6 +488,7 @@ impl AppState {
             onboarding_step: 0,
             guide_doc: GuideDoc::QuickStart,
             guide_collapsed: HashSet::new(),
+            guide_images: HashMap::new(),
             login_cfg_open: false,
             login_cfg_platform: LoginConfigPlatform::LrtsApp,
             login_cfg_smart_input: TextEdit::new(""),
@@ -1040,6 +1042,31 @@ impl AppState {
         self.track_dur_col_w = 72.0;
     }
 
+    pub fn select_guide_doc(&mut self, doc: GuideDoc) {
+        self.guide_doc = doc;
+        self.ensure_guide_images(doc);
+    }
+
+    pub fn ensure_guide_images(&mut self, doc: GuideDoc) {
+        let Some(icons) = &self.icons else {
+            return;
+        };
+        let md = doc.load_markdown();
+        let base_dir = settings::app_root_dir().join("docs").join("guide");
+        for rel in crate::ui::guide::extract_markdown_image_paths(&md) {
+            if self.guide_images.contains_key(&rel) {
+                continue;
+            }
+            let normalized = rel.trim_start_matches("./").replace('/', std::path::MAIN_SEPARATOR_STR);
+            let full = base_dir.join(&normalized);
+            if full.is_file() {
+                if let Ok(bytes) = std::fs::read(&full) {
+                    self.guide_images.insert(rel, icons.cache.load(bytes));
+                }
+            }
+        }
+    }
+
     pub fn toggle_guide_group(&mut self, group_id: &str) {
         if !self.guide_collapsed.remove(group_id) {
             self.guide_collapsed.insert(group_id.to_string());
@@ -1429,6 +1456,8 @@ impl AppState {
         }
         if page == NavPage::Bookshelf {
             self.ensure_bookshelf_covers();
+        } else if page == NavPage::Guide {
+            self.ensure_guide_images(self.guide_doc);
         }
     }
 

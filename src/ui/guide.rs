@@ -11,7 +11,7 @@ use crate::ui::glass::{
 use crate::ui::scrollable_box;
 use crate::ui::state::{AppState, GuideDoc, NavPage};
 use rune::tok::motion;
-use rune::{Color, Cursor, El, TextStyle, Tx, col, el, row, text};
+use rune::{Color, Cursor, El, SurfaceFit, TextStyle, Tx, col, el, row, text};
 use rune_kit::Kit;
 use std::path::PathBuf;
 
@@ -238,7 +238,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
                 }),
         );
 
-    let md_body = render_markdown(g, &md_text);
+    let md_body = render_markdown(s, g, &md_text);
 
     let right_reader = glass_card(g)
         .key("guide-reader")
@@ -324,7 +324,7 @@ fn doc_nav_item(
         .border(1.0, if active { g.accent_border } else { Color::TRANSPARENT })
         .cursor(Cursor::Pointer)
         .motion(motion::SNAPPY)
-        .on_press(move |s: &mut AppState| s.guide_doc = doc)
+        .on_press(move |s: &mut AppState| s.select_guide_doc(doc))
         .child(
             text(doc.title())
                 .font(TextStyle::new(12.0, if active { 600.0 } else { 400.0 }))
@@ -342,13 +342,58 @@ fn strip_inline_md(line: &str) -> String {
         .replace('\u{E000}', "****")
 }
 
-/// 轻量级 Markdown 渲染器：支持 H1/H2/H3、引用提示块、有序/无序列表与带「一键复制」按钮的代码/提示词块。
-fn render_markdown(g: &GlassTheme, md: &str) -> El {
+/// 解析一行中的单个 Markdown 图片语法 `![alt](path)` 或 `![alt](<path>)`。
+fn parse_md_image(trimmed: &str) -> Option<(String, String)> {
+    let start = trimmed.find("![")?;
+    let rest = &trimmed[start + 2..];
+    let alt_end = rest.find("](")?;
+    let alt = rest[..alt_end].trim().to_string();
+    let after = &rest[alt_end + 2..];
+    let path_end = after.find(')')?;
+    let raw_path = after[..path_end].trim();
+    let path = raw_path
+        .strip_prefix('<')
+        .and_then(|s| s.strip_suffix('>'))
+        .unwrap_or(raw_path)
+        .trim()
+        .to_string();
+    if path.is_empty() {
+        None
+    } else {
+        Some((alt, path))
+    }
+}
+
+/// 提取 Markdown 文本中所有图片相对路径（供 `AppState::ensure_guide_images` 预加载）。
+pub fn extract_markdown_image_paths(md: &str) -> Vec<String> {
+    let mut paths = Vec::new();
+    let mut in_code = false;
+    for line in md.lines() {
+        let t = line.trim();
+        if t.starts_with("```") {
+            in_code = !in_code;
+            continue;
+        }
+        if in_code {
+            continue;
+        }
+        if let Some((_, path)) = parse_md_image(t) {
+            if !paths.contains(&path) {
+                paths.push(path);
+            }
+        }
+    }
+    paths
+}
+
+/// 轻量级 Markdown 渲染器：支持 H1/H2/H3、引用提示块、有序/无序列表、图文截图内联展示与带「一键复制」按钮的代码/提示词块。
+fn render_markdown(s: &AppState, g: &GlassTheme, md: &str) -> El {
     let mut root = col().w_full().gap(10.0).pb(16.0);
     let mut in_code = false;
     let mut code_lang = String::new();
     let mut code_buf: Vec<String> = Vec::new();
     let mut code_idx = 0usize;
+    let mut img_idx = 0usize;
 
     for raw_line in md.lines() {
         let trimmed = raw_line.trim();
@@ -416,6 +461,76 @@ fn render_markdown(g: &GlassTheme, md: &str) -> El {
             continue;
         }
         if trimmed.is_empty() || trimmed.starts_with("<!--") {
+            continue;
+        }
+        if let Some((alt, path)) = parse_md_image(trimmed) {
+            // 若该行图片前还有文字，先渲染文字部分
+            if let Some(img_pos) = trimmed.find("![") {
+                let prefix = trimmed[..img_pos].trim();
+                if !prefix.is_empty() {
+                    root = root.child(
+                        text(strip_inline_md(prefix))
+                            .font(TextStyle::new(12.5, 400.0))
+                            .color(g.text_secondary)
+                            .wrap()
+                            .w_full(),
+                    );
+                }
+            }
+            img_idx += 1;
+            let full_path = app_root_dir()
+                .join("docs")
+                .join("guide")
+                .join(path.trim_start_matches("./").replace('/', std::path::MAIN_SEPARATOR_STR));
+            if let Some(img) = s.guide_images.get(&path) {
+                let open_path = full_path.clone();
+                root = root.child(
+                    col()
+                        .key(format!("md-img-{img_idx}"))
+                        .w_full()
+                        .max_w(720.0)
+                        .padding(6.0)
+                        .gap(4.0)
+                        .radius(10.0)
+                        .fill(Color::BLACK.alpha(if g.dark { 0.24 } else { 0.04 }))
+                        .border(1.0, g.rim_subtle)
+                        .cursor(Cursor::Pointer)
+                        .on_press_tx(move |_: &mut AppState, tx: &mut Tx| {
+                            if open_path.is_file() {
+                                let _ = tx.open_path(open_path.clone());
+                            }
+                        })
+                        .child(
+                            el().w_full()
+                                .h(260.0)
+                                .radius(7.0)
+                                .pixels_fit(img.pixels(), SurfaceFit::Fit),
+                        ),
+                );
+            } else {
+                let open_path = full_path.clone();
+                root = root.child(
+                    row()
+                        .key(format!("md-img-fallback-{img_idx}"))
+                        .w_full()
+                        .px(10.0)
+                        .py(6.0)
+                        .radius(8.0)
+                        .fill(g.surface_sunken)
+                        .border(1.0, g.rim_subtle)
+                        .cursor(Cursor::Pointer)
+                        .on_press_tx(move |_: &mut AppState, tx: &mut Tx| {
+                            if open_path.is_file() {
+                                let _ = tx.open_path(open_path.clone());
+                            }
+                        })
+                        .child(
+                            text(format!("参考截图：{}（点击查看大图）", if alt.is_empty() { &path } else { &alt }))
+                                .font(TextStyle::new(11.5, 500.0))
+                                .color(g.text_muted),
+                        ),
+                );
+            }
             continue;
         }
         if let Some(h1) = trimmed.strip_prefix("# ") {

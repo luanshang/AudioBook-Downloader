@@ -13,12 +13,56 @@ description: 使用 Reqable 对本项目及授权服务进行 HTTP/HTTPS/WebSock
 
 ## 项目相关背景
 
-本项目是 PySide6/QML 有声书下载器，涉及：
+本项目是 **Rust + Rune 原生液态玻璃桌面端有声书下载器**，认证配置分别存储在 `config/lrts_app_auth.json`（懒人 App 签名）与 `config/settings.json`（各平台 Cookie 与偏好），涉及三大平台：
 
-- 懒人听书：Web/小程序接口通常位于 `m.lrts.me`，移动 App 接口通常位于 `gzapi.mting.info`。
-- 喜马拉雅：专辑解析、音频地址和登录请求可能来自多个域名。
-- 起点：搜索、书籍详情和章节请求可能依赖登录 Cookie。
-- 本项目的 App 登录可能需要 `token`、`imei`、`lrid`、`sc` 等签名或设备参数。只记录确认需要的字段，不要把完整认证 JSON 写入源码。
+- **懒人听书**：
+  - 移动 App 接口主机为 **`shapi.mting.info`** 或 **`gzapi.mting.info`**，路径统一以 `/yyting/...` 开头（例如 `/yyting/globalfree/heartbeat` 心跳上报、专辑详情、章节列表、`batchGetListenPath` 播放地址等）。
+  - **实测要点**：发往 `shapi.mting.info/yyting/...` 或 `gzapi.mting.info/yyting/...` 的**任意一条 `GET` 请求**几乎都携带完整的 App 鉴权参数（无需苦等特定接口），正常响应头包含 `Api-Status: 0` 与 `Lrts-Api-Status: 0`，响应体格式为 `{"apiStatus":0,"status":0,"msg":"","data":...}`。
+  - Web / 微信小程序接口位于 `m.lrts.me`，依赖 Cookie。
+- **喜马拉雅**：专辑解析与加密音频地址接口主要位于 `pc.ximalaya.com` / `www.ximalaya.com`，会员/付费内容依赖完整 Cookie（含 `1&_token` 等）。
+- **起点听书**：搜索、书籍详情和章节播放位于 `qdcg.qidian.com`，会员/VIP 章节依赖登录 Cookie（含 `_csrfToken`、`ywguid` 等）。
+
+### 懒人听书 App 完整认证字段结构（基于实测脱敏样本）
+
+> 注意：以下均为脱敏结构说明，真实值仅保存在本机 `config/lrts_app_auth.json`，严禁写入源码或提交 Git。
+
+1. **URL Query 参数（11 项）**：
+   - `token`：登录令牌（**注意**：真实 `token` 中可能本身自带 `**__` 片段，并非脱敏；若整个值被替换为纯 `****` 才说明未关闭数据脱敏）
+   - `imei`：设备标识（原始 URL 中常见 `%3D` 结尾，写入 JSON 时需 URL 解码为 `=`）
+   - `nwt`：网络类型（如 `1`）
+   - `q`：渠道/版本标识（如 `9505` / `2218`）
+   - `mode`：请求模式（通常为 `0`）
+   - `lrid`：懒人用户/设备 ID（同 `imei`，URL 解码 `%3D` → `=`）
+   - `ostar36`：36 位设备指纹
+   - `ts`：13 位毫秒时间戳
+   - `userMode`：用户模式标识（如 `1097865`）
+   - `duId`：设备唯一 ID（URL 解码 `%3D` → `=`）
+   - `sc`：32 位请求签名
+2. **HTTP Request Headers（9 项核心头）**：
+   - `User-Agent`：如 `Android15/yyting/vivo/V2284A/ch_upgrade/8829/Android`
+   - `Referer`：`yytingting.com`（客户端默认固定，可不单独填）
+   - `ClientVersion`：客户端版本号（如 `8.8.29`）
+   - `timestamp`：13 位毫秒时间戳（与 Query 中 `ts` 保持一致）
+   - `qimei36`：36 位腾讯设备指纹（与 Query 中 `ostar36` 对应）
+   - `nonce`：随机防重放串（格式 `<8位大写字母>-<10位秒级时间戳>`）
+   - `model`：设备型号（如 `V2284A`）
+   - `shield_token`：风控盾令牌（较长 Base64 风格字符串）
+   - `shield_version`：风控盾版本（如 `1_20250708`）
+   - `Host`：接口主机域名（`shapi.mting.info` 或 `gzapi.mting.info`）
+
+### 推荐导入方式（软件内置「登录配置 · 智能解析」）
+
+本软件已在「**使用说明 → 登录配置**」内置可视化 JSON 编辑器与智能解析器：
+- 直接粘贴 Reqable 复制的**原始 HTTP 请求（Request）**、**cURL** 或 **JSON**，点击「**智能解析**」即可自动解码 `%3D`、映射别名（如 `timestamp` → `ts`）并填充所有带中文注释的键值对，点击「**保存并替换 JSON**」直接写入目标文件生效。
+
+## MuMu 模拟器 + Reqable 协同抓包速查
+
+1. **PC 端建立设备连接**：打开桌面端 Reqable → 侧边栏「设备（F5）」→ 打开设备连接二维码。
+2. **模拟器扫码配对**：在 MuMu 模拟器中打开移动端 Reqable → 左上角菜单 → 扫一扫 → 点击「实时截屏」拖动框选扫描 PC 端二维码（若提示离线，点一下界面重连）。
+3. **安装系统 CA 证书**：PC 端 Reqable 点击「证书 → 安装 CA 证书到 Android 设备」→ 弹窗左侧选择「系统证书」点击安装（MuMu 模拟器 Root 环境下可直接信任，避免 Android 7+ 应用拒信用户证书）。
+4. **指定目标 App 过滤**：移动端 Reqable 点击已连接的 Windows 设备 → 右侧「三点」→「应用程序」→ 仅勾选目标 App（如「懒人听书」），再点击「纸飞机」图标开始转发流量。
+5. **PC 端开启捕获并关闭脱敏**：回到 PC 端「工作台（F1）」→ 选中该远程设备，确认「系统代理」与「SSL 解密」均为绿色且调试已开启；在设置中**关闭「数据脱敏 / 隐藏敏感头」**。
+6. **触发并提取**：在模拟器中点开任意专辑播放并切 1～2 集，PC 端任意挑选一条 `GET /yyting/...`（`shapi.mting.info` 或 `gzapi.mting.info`）且状态码 `200` 的记录，复制原始请求或 cURL 导入本软件「使用说明 → 登录配置 → 智能解析」。
 
 ## 抓包前准备
 
@@ -246,9 +290,10 @@ Rewrite 的创建/更新参数必须包含完整 action。先用 `capture_rewrit
 
 ### 本项目的 MCP 排查配方
 
+- **提取懒人 App 认证 JSON（最常用）**：优先过滤 `hosts: ["shapi.mting.info", "gzapi.mting.info"]` + `methods: ["GET"]` + `codes: [200]`，挑选最新一条 `/yyting/...` 请求（如 `/yyting/globalfree/heartbeat` 或 `batchGetListenPath`），调用 `capture_record_get_by_id` 读取 Query（`token`、`imei`、`nwt`、`q`、`mode`、`lrid`、`ostar36`、`ts`、`userMode`、`duId`、`sc`，将 `%3D` 解码为 `=`）与 Headers（`User-Agent`、`ClientVersion`、`timestamp`、`qimei36`、`nonce`、`model`、`shield_token`、`shield_version`、`Host`）整理为标准 `lrts_app_auth.json`。
 - **搜索失败**：过滤目标平台 Host + `GET`/`POST`，查看状态码、关键词参数、分页字段和响应错误码。
 - **专辑列表为空**：先抓搜索请求，再抓详情请求；分别核对专辑 ID、第一页参数和响应字段，不要只重放详情请求。
-- **批量下载出现“请验证”**：过滤 `batchGetListenPath`，查看 `apiStatus`、`msg`、请求批次大小和认证参数是否变化；停止捕获后脱敏记录错误结构。
+- **批量下载出现“请验证” / `status=483`**：先验证搜索专辑是否正常（可排除偶发误报）；再过滤 `batchGetListenPath` 或 `/yyting/`，检查是否未关闭数据脱敏、是否缺少 `token` / `shield_token`、或登录态已过期需重新抓包。
 - **登录失效**：按时间顺序查看登录检测、Cookie/Token 写入和业务请求，比较状态码及会话字段是否过期。
 - **音频播放失败**：区分获取播放地址的 API 与后续 CDN 请求，分别检查重定向、Range、Referer、有效期和响应 Content-Type。
 
