@@ -112,15 +112,15 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                                 text(&b.title)
                                     .font(TextStyle::new(13.0, 500.0))
                                     .color(g.text_primary)
-                                    .w_full()
-                                    .truncate(),
+                                    .wrap()
+                                    .w_full(),
                             )
                             .child(
                                 text(&b.author)
                                     .font(TextStyle::new(11.0, 400.0))
                                     .color(g.text_muted)
-                                    .w_full()
-                                    .truncate(),
+                                    .wrap()
+                                    .w_full(),
                             ),
                     ),
             );
@@ -161,12 +161,24 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
     } else {
         s.qd_chapters.len().min(60)
     };
+    let sorted_indices = s.qd_sorted_indices();
     let title_w = s.track_title_col_w;
-    let table_w = (20.0 + 34.0 + title_w + 180.0).max(580.0);
+    let table_w = (20.0 + 44.0 + title_w + 180.0).max(580.0);
     let mut ch_col = col()
         .w(table_w)
         .gap(5.0)
-        .child(track_table_header(g, "qd", "章节标题", title_w, s.track_dur_col_w, false, false, table_w));
+        .child(track_table_header(
+            g,
+            crate::worker::Platform::Qidian,
+            "qd",
+            "章节标题",
+            title_w,
+            s.track_dur_col_w,
+            s.qd_sort,
+            false,
+            false,
+            table_w,
+        ));
 
     if s.qd_chapters.is_empty() {
         ch_col = ch_col.child(
@@ -180,7 +192,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                 ),
         );
     } else {
-        for idx in 0..visible_len {
+        for &idx in sorted_indices.iter().take(visible_len) {
             let ch = &s.qd_chapters[idx];
             let selected = s.qd_current_chapter == Some(idx);
             ch_col = ch_col.child(
@@ -197,7 +209,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                         text(format!("{:03}", idx + 1))
                             .font(TextStyle::new(11.5, 500.0).features("'tnum' 1"))
                             .color(g.text_muted)
-                            .w(34.0),
+                            .w(44.0),
                     )
                     .child(
                         text(&ch.title)

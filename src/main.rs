@@ -136,7 +136,7 @@ fn main() {
         ("guide", |s| {
             s.show_disclaimer_modal = false;
             s.page = NavPage::Guide;
-            s.guide_tab = crate::ui::state::GuideTab::Manual;
+            s.guide_doc = crate::ui::state::GuideDoc::LrtsManualSniff;
             s.appearance = ColorScheme::Dark;
         }),
         ("onboarding", |s| {
@@ -390,7 +390,7 @@ mod tests {
         let mut rt = Runtime::new(state, shell::view, (1420.0, 860.0), Env::new(true, 1.0));
         rt.frame(0.0);
 
-        // 点击侧栏「使用说明」（设置上方）
+        // 点击侧栏「使用说明」（本地有声库上方）
         let (gx, gy) = rt.find("nav-guide").unwrap();
         rt.pointer_down(gx, gy);
         rt.pointer_up(gx, gy);
@@ -398,25 +398,36 @@ mod tests {
         assert_eq!(rt.state.page, NavPage::Guide);
         assert!(rt.find("page-guide").is_some());
 
-        // 切换到「手动用法（含 App 抓包）」与「使用 AI 的用法」
-        let (mx, my) = rt.find("guide-tab-manual").unwrap();
+        // 默认所有分组展开：点击「懒人听书 · 手动抓包」与「喜马拉雅 · AI 辅助抓包」
+        let (mx, my) = rt.find("guide-doc-lrts-manual").unwrap();
         rt.pointer_down(mx, my);
         rt.pointer_up(mx, my);
         rt.frame(0.032);
-        assert_eq!(rt.state.guide_tab, crate::ui::state::GuideTab::Manual);
+        assert_eq!(rt.state.guide_doc, crate::ui::state::GuideDoc::LrtsManualSniff);
 
-        let (ax, ay) = rt.find("guide-tab-ai").unwrap();
+        let (ax, ay) = rt.find("guide-doc-xm-ai").unwrap();
         rt.pointer_down(ax, ay);
         rt.pointer_up(ax, ay);
         rt.frame(0.048);
-        assert_eq!(rt.state.guide_tab, crate::ui::state::GuideTab::AiUsage);
-        assert!(rt.find("copy-ai-sniff").is_some());
+        assert_eq!(rt.state.guide_doc, crate::ui::state::GuideDoc::XmAiSniff);
+        assert!(rt.find("md-copy-1").is_some());
+
+        // 验证左侧子菜单折叠与重新展开
+        let (cx, cy) = rt.find("guide-group-sniff-ai").unwrap();
+        rt.pointer_down(cx, cy);
+        rt.pointer_up(cx, cy);
+        rt.frame(0.060);
+        assert!(rt.find("guide-doc-xm-ai").is_none());
+        rt.pointer_down(cx, cy);
+        rt.pointer_up(cx, cy);
+        rt.frame(0.072);
+        assert!(rt.find("guide-doc-xm-ai").is_some());
 
         // 点击「启动新手引导」并逐步走完 7 步
         let (rx, ry) = rt.find("guide-replay-onboarding").unwrap();
         rt.pointer_down(rx, ry);
         rt.pointer_up(rx, ry);
-        rt.frame(0.064);
+        rt.frame(0.088);
         assert!(rt.state.show_onboarding);
         assert_eq!(rt.state.onboarding_step, 0);
         assert_eq!(rt.state.page, NavPage::Overview);
@@ -425,14 +436,14 @@ mod tests {
             let (nx, ny) = rt.find("onboarding-next").unwrap();
             rt.pointer_down(nx, ny);
             rt.pointer_up(nx, ny);
-            rt.frame(0.064 + step as f64 * 0.016);
+            rt.frame(0.088 + step as f64 * 0.016);
             assert_eq!(rt.state.onboarding_step, step);
         }
         // 最后一步点击「完成引导，开始使用」
         let (nx, ny) = rt.find("onboarding-next").unwrap();
         rt.pointer_down(nx, ny);
         rt.pointer_up(nx, ny);
-        rt.frame(0.200);
+        rt.frame(0.240);
         assert!(!rt.state.show_onboarding);
         assert!(rt.state.config.onboarding_done);
     }
@@ -447,14 +458,47 @@ mod tests {
             section: 1,
             track_id: "t1".into(),
             res_id: "r1".into(),
-            title: "第001集 这是一条超级长的曲目标题文本用于验证默认不会把曲目列表边缘撑出窗口而且拉伸标题表头后可通过Shift加鼠标滚轮或横向滚动条查看完整内容".into(),
+            title: "第001集 较长时长曲目测试".into(),
             duration_sec: 1234,
             size: 0,
             checked: false,
             status: "已完成".into(),
         });
+        state.lrts_tracks.push(crate::core::lrts_api::LrtsTrack {
+            section: 2,
+            track_id: "t2".into(),
+            res_id: "r2".into(),
+            title: "第002集 较短时长曲目测试".into(),
+            duration_sec: 320,
+            size: 0,
+            checked: false,
+            status: String::new(),
+        });
         let mut rt = Runtime::new(state, shell::view, (1420.0, 860.0), Env::new(true, 1.0));
         rt.frame(0.0);
+
+        // 点击「序号」表头：默认升序 -> 切换为逆序；再次点击 -> 恢复顺序
+        assert_eq!(rt.state.lrts_sorted_indices(), vec![0, 1]);
+        let (ix, iy) = rt.find("lrts-sort-index").unwrap();
+        rt.pointer_down(ix, iy);
+        rt.pointer_up(ix, iy);
+        rt.frame(0.016);
+        assert_eq!(rt.state.lrts_sorted_indices(), vec![1, 0]);
+        rt.pointer_down(ix, iy);
+        rt.pointer_up(ix, iy);
+        rt.frame(0.032);
+        assert_eq!(rt.state.lrts_sorted_indices(), vec![0, 1]);
+
+        // 点击「时长」表头：升序（短->长）-> 再次点击切换为降序（长->短）
+        let (dx, dy) = rt.find("lrts-sort-duration").unwrap();
+        rt.pointer_down(dx, dy);
+        rt.pointer_up(dx, dy);
+        rt.frame(0.048);
+        assert_eq!(rt.state.lrts_sorted_indices(), vec![1, 0]);
+        rt.pointer_down(dx, dy);
+        rt.pointer_up(dx, dy);
+        rt.frame(0.064);
+        assert_eq!(rt.state.lrts_sorted_indices(), vec![0, 1]);
 
         let orig_w = rt.state.track_title_col_w;
         let (rx, ry) = rt.find("lrts-col-resize-title").unwrap();
@@ -462,7 +506,7 @@ mod tests {
         rt.pointer_down(rx, ry);
         rt.pointer_move(rx + 220.0, ry);
         rt.pointer_up(rx + 220.0, ry);
-        rt.frame(0.016);
+        rt.frame(0.080);
         assert!((rt.state.track_title_col_w - (orig_w + 220.0)).abs() < 1.5);
     }
 }

@@ -196,9 +196,9 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                                     text(&item.title)
                                         .font(TextStyle::new(13.0, 500.0))
                                         .color(g.text_primary)
+                                        .wrap()
                                         .grow(1.0)
-                                        .min_w(0.0)
-                                        .truncate(),
+                                        .min_w(0.0),
                                 )
                                 .child(glass_badge(g, tag, if selected { Some(g.accent) } else { None })),
                         )
@@ -206,8 +206,8 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                             text(&item.subtitle)
                                 .font(TextStyle::new(11.0, 400.0))
                                 .color(g.text_muted)
-                                .w_full()
-                                .truncate(),
+                                .wrap()
+                                .w_full(),
                         ),
                 );
             results_col = results_col.child(row_el);
@@ -243,18 +243,30 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
         )
         .child(scrollable_box("lrts-results-scroll", k, results_col));
 
-    // 右侧：曲目列表（每页 50 集，支持拖拽表头调整列宽 + Shift+滚轮/横向滚动条查看长标题）
+    // 右侧：曲目列表（每页 50 集，支持表头序号/时长点击排序、拖拽调列宽 + Shift+滚轮横移）
     let page_range = s.lrts_page_range();
+    let sorted_indices = s.lrts_sorted_indices();
     let total_pages = s.lrts_total_pages();
     let title_w = s.track_title_col_w;
     let dur_w = s.track_dur_col_w;
-    // 总表宽 = 内边距(20) + 复选框(18) + 序号(34) + 标题(title_w) + 时长(dur_w) + 状态(60) + 4*间距(32)
-    let table_w = 20.0 + 18.0 + 34.0 + title_w + dur_w + 60.0 + 32.0;
+    // 总表宽 = 内边距(20) + 复选框(18) + 序号(44) + 标题(title_w) + 时长(dur_w) + 状态(60) + 4*间距(32)
+    let table_w = 20.0 + 18.0 + 44.0 + title_w + dur_w + 60.0 + 32.0;
 
     let mut tracks_col = col()
         .w(table_w)
         .gap(5.0)
-        .child(track_table_header(g, "lrts", "标题", title_w, dur_w, true, true, table_w));
+        .child(track_table_header(
+            g,
+            crate::worker::Platform::Lrts,
+            "lrts",
+            "标题",
+            title_w,
+            dur_w,
+            s.lrts_sort,
+            true,
+            true,
+            table_w,
+        ));
 
     if s.lrts_tracks.is_empty() {
         tracks_col = tracks_col.child(
@@ -268,7 +280,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                 ),
         );
     } else {
-        for idx in page_range {
+        for &idx in &sorted_indices[page_range] {
             let t = &s.lrts_tracks[idx];
             let selected = s.lrts_current_track == Some(idx);
             let status_color = match t.status.as_str() {
@@ -307,7 +319,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                             text(format!("{:03}", idx + 1))
                                 .font(TextStyle::new(11.5, 500.0).features("'tnum' 1"))
                                 .color(g.text_muted)
-                                .w(34.0),
+                                .w(44.0),
                         )
                         .child(
                             text(&t.title)

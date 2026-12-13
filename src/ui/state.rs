@@ -32,11 +32,38 @@ pub enum NavPage {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum GuideTab {
+pub enum GuideDoc {
     QuickStart,
-    Manual,
-    AiUsage,
+    BookshelfAndUi,
+    LrtsManualSniff,
+    XmManualSniff,
+    QdManualSniff,
+    LrtsAiSniff,
+    XmAiSniff,
+    QdAiSniff,
     Faq,
+    Shortcuts,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrackSortField {
+    Index,
+    Duration,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TrackSort {
+    pub field: TrackSortField,
+    pub asc: bool,
+}
+
+impl Default for TrackSort {
+    fn default() -> Self {
+        Self {
+            field: TrackSortField::Index,
+            asc: true,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -281,12 +308,16 @@ pub struct AppState {
     pub show_disclaimer_modal: bool,
     pub show_onboarding: bool,
     pub onboarding_step: usize,
-    pub guide_tab: GuideTab,
-    // 曲目列表可拖拽表头列宽（标题列、时长列，支持横向拉伸 + Shift+滚轮查看）
+    pub guide_doc: GuideDoc,
+    pub guide_collapsed: HashSet<String>,
+    // 曲目列表可拖拽表头列宽与排序状态
     pub track_title_col_w: f32,
     track_title_col_drag_start: f32,
     pub track_dur_col_w: f32,
     track_dur_col_drag_start: f32,
+    pub lrts_sort: TrackSort,
+    pub xm_sort: TrackSort,
+    pub qd_sort: TrackSort,
     pub open_select: Option<OpenSelect>,
 
     // 左下角自动消失且可复制的消息弹窗
@@ -447,11 +478,15 @@ impl AppState {
             show_disclaimer_modal,
             show_onboarding: false,
             onboarding_step: 0,
-            guide_tab: GuideTab::QuickStart,
+            guide_doc: GuideDoc::QuickStart,
+            guide_collapsed: HashSet::new(),
             track_title_col_w: 440.0,
             track_title_col_drag_start: 440.0,
             track_dur_col_w: 72.0,
             track_dur_col_drag_start: 72.0,
+            lrts_sort: TrackSort::default(),
+            xm_sort: TrackSort::default(),
+            qd_sort: TrackSort::default(),
             open_select: None,
 
             toast: None,
@@ -991,6 +1026,79 @@ impl AppState {
     pub fn reset_track_col_widths(&mut self) {
         self.track_title_col_w = 440.0;
         self.track_dur_col_w = 72.0;
+    }
+
+    pub fn toggle_guide_group(&mut self, group_id: &str) {
+        if !self.guide_collapsed.remove(group_id) {
+            self.guide_collapsed.insert(group_id.to_string());
+        }
+    }
+
+    pub fn toggle_track_sort(&mut self, platform: Platform, field: TrackSortField) {
+        let sort = match platform {
+            Platform::Lrts => &mut self.lrts_sort,
+            Platform::Ximalaya => &mut self.xm_sort,
+            Platform::Qidian => &mut self.qd_sort,
+        };
+        if sort.field == field {
+            sort.asc = !sort.asc;
+        } else {
+            sort.field = field;
+            sort.asc = true;
+        }
+        if platform == Platform::Lrts {
+            self.lrts_page = 1;
+        }
+    }
+
+    pub fn lrts_sorted_indices(&self) -> Vec<usize> {
+        let mut indices: Vec<usize> = (0..self.lrts_tracks.len()).collect();
+        match self.lrts_sort.field {
+            TrackSortField::Index => {
+                if !self.lrts_sort.asc {
+                    indices.reverse();
+                }
+            }
+            TrackSortField::Duration => {
+                indices.sort_by(|&a, &b| {
+                    let ord = self.lrts_tracks[a]
+                        .duration_sec
+                        .cmp(&self.lrts_tracks[b].duration_sec)
+                        .then_with(|| a.cmp(&b));
+                    if self.lrts_sort.asc { ord } else { ord.reverse() }
+                });
+            }
+        }
+        indices
+    }
+
+    pub fn xm_sorted_indices(&self) -> Vec<usize> {
+        let mut indices: Vec<usize> = (0..self.xm_tracks.len()).collect();
+        match self.xm_sort.field {
+            TrackSortField::Index => {
+                if !self.xm_sort.asc {
+                    indices.reverse();
+                }
+            }
+            TrackSortField::Duration => {
+                indices.sort_by(|&a, &b| {
+                    let ord = self.xm_tracks[a]
+                        .duration_sec
+                        .cmp(&self.xm_tracks[b].duration_sec)
+                        .then_with(|| a.cmp(&b));
+                    if self.xm_sort.asc { ord } else { ord.reverse() }
+                });
+            }
+        }
+        indices
+    }
+
+    pub fn qd_sorted_indices(&self) -> Vec<usize> {
+        let mut indices: Vec<usize> = (0..self.qd_chapters.len()).collect();
+        if !self.qd_sort.asc {
+            indices.reverse();
+        }
+        indices
     }
 
     pub fn move_bookshelf_item(&mut self, from_idx: usize, to_idx: usize) {

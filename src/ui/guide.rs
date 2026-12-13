@@ -1,83 +1,168 @@
-//! 「使用说明」中心与交互式「新手引导」浮层：
-//! - 使用说明：快速上手、手动用法（含 App 抓包详细步骤）、使用 AI 辅助用法（带一键复制提示词）、常见问题与快捷键；
-//! - 新手引导：7 步联动真实页面的沉浸式液态玻璃导览，首次同意免责声明后自动启动，也可随时重播。
+//! 「使用说明」中心（左右结构 + 左侧可折叠树形子菜单 + Markdown 教程动态渲染）与交互式「新手引导」浮层。
+//!
+//! 教程文档骨架位于 `docs/guide/*.md`：开发/源码目录下优先实时读取磁盘 `.md` 文件，
+//! 安装版自动回退至编译期内嵌副本，方便用户直接填充细节并即时预览。
 
+use crate::core::settings::app_root_dir;
 use crate::ui::glass::{
-    GlassTheme, glass_badge, glass_card, glass_modal_panel, glass_pill, glass_row,
+    GlassTheme, glass_badge, glass_card, glass_modal_panel, glass_pill,
 };
 use crate::ui::scrollable_box;
-use crate::ui::state::{AppState, GuideTab, NavPage};
+use crate::ui::state::{AppState, GuideDoc, NavPage};
+use rune::tok::motion;
 use rune::{Color, Cursor, El, TextStyle, Tx, col, el, row, text};
 use rune_kit::Kit;
+use std::path::PathBuf;
 
 pub const ONBOARDING_TOTAL_STEPS: usize = 7;
 
-const AI_PROMPT_SNIFF: &str = "请帮我把下面这份懒人听书 App 抓包记录整理成 `lrts_app_auth.json` 格式：\n\
-1. 提取请求头和参数中的 token、uid/userId、deviceId、sign、cookie、userAgent、appVersion 等字段；\n\
-2. 保留原始未脱敏值，直接输出可直接粘贴进软件「懒人听书 -> 用户登录 -> App 模式」的标准 JSON；\n\
-3. 如果缺少 token 或关键鉴权字段，请明确告诉我应该去哪个接口重新抓包。\n\n\
-【在此粘贴 cURL 或原始请求头】";
+impl GuideDoc {
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::QuickStart => "概览与核心流程",
+            Self::BookshelfAndUi => "界面与 3D 书架玩法",
+            Self::LrtsManualSniff => "懒人听书 · 手动抓包",
+            Self::XmManualSniff => "喜马拉雅 · 手动抓包",
+            Self::QdManualSniff => "起点听书 · 手动抓包",
+            Self::LrtsAiSniff => "懒人听书 · AI 辅助抓包",
+            Self::XmAiSniff => "喜马拉雅 · AI 辅助抓包",
+            Self::QdAiSniff => "起点听书 · AI 辅助抓包",
+            Self::Faq => "常见问题 FAQ",
+            Self::Shortcuts => "快捷键与鼠标侧键",
+        }
+    }
 
-const AI_PROMPT_MCP: &str = "请通过已连接的抓包工具（如 Reqable MCP），帮我筛选最近 5 分钟内发往懒人听书（lrts / dting）的 HTTPS 请求：\n\
-1. 优先查找 batchGetListenPath、专辑详情或播放地址接口；\n\
-2. 检查是否存在数据脱敏（如 ****），确认完整提取 token、cookie、deviceId 等鉴权头；\n\
-3. 生成可直接导入本软件的认证 JSON，注意不要把任何敏感凭证提交到 Git 仓库。";
+    pub fn rel_path(self) -> &'static str {
+        match self {
+            Self::QuickStart => "docs/guide/quick_start.md",
+            Self::BookshelfAndUi => "docs/guide/bookshelf_and_ui.md",
+            Self::LrtsManualSniff => "docs/guide/sniff_lrts_manual.md",
+            Self::XmManualSniff => "docs/guide/sniff_ximalaya_manual.md",
+            Self::QdManualSniff => "docs/guide/sniff_qidian_manual.md",
+            Self::LrtsAiSniff => "docs/guide/sniff_lrts_ai.md",
+            Self::XmAiSniff => "docs/guide/sniff_ximalaya_ai.md",
+            Self::QdAiSniff => "docs/guide/sniff_qidian_ai.md",
+            Self::Faq => "docs/guide/faq.md",
+            Self::Shortcuts => "docs/guide/shortcuts.md",
+        }
+    }
 
-const AI_PROMPT_DEBUG: &str = "我在使用「有声书下载器」时遇到报错，请帮我定位原因并给出修复步骤：\n\
-- 报错提示：【在此粘贴软件右下角复制的错误文本】\n\
-- 当前平台与模式：【懒人听书（微信/App）/ 喜马拉雅 / 起点听书】\n\
-- 音质与设置：【标准/高清/极致，加密自动降级是否开启】\n\
-- 日志片段（位于 %LOCALAPPDATA%\\AudioBook Downloader\\logs\\）：【在此粘贴最近 20 行日志】";
+    pub fn embedded_markdown(self) -> &'static str {
+        match self {
+            Self::QuickStart => include_str!("../../docs/guide/quick_start.md"),
+            Self::BookshelfAndUi => include_str!("../../docs/guide/bookshelf_and_ui.md"),
+            Self::LrtsManualSniff => include_str!("../../docs/guide/sniff_lrts_manual.md"),
+            Self::XmManualSniff => include_str!("../../docs/guide/sniff_ximalaya_manual.md"),
+            Self::QdManualSniff => include_str!("../../docs/guide/sniff_qidian_manual.md"),
+            Self::LrtsAiSniff => include_str!("../../docs/guide/sniff_lrts_ai.md"),
+            Self::XmAiSniff => include_str!("../../docs/guide/sniff_ximalaya_ai.md"),
+            Self::QdAiSniff => include_str!("../../docs/guide/sniff_qidian_ai.md"),
+            Self::Faq => include_str!("../../docs/guide/faq.md"),
+            Self::Shortcuts => include_str!("../../docs/guide/shortcuts.md"),
+        }
+    }
 
-const AI_PROMPT_COVER: &str = "请为有声小说《【书名】》设计一张竖版精装书封与配套书脊视觉方案：\n\
-1. 给出 3:4 封面图与窄条书脊图的 AI 绘图提示词（中英双语），避免画面边缘杂乱以适配 3D 书架曲面折光；\n\
-2. 推荐最契合该书题材的「拟真书脊款式」（文库贴签 / 拼色头天 / 极简烫印 / 东方金丝 / 先锋画册 / 封面书脊）。";
+    pub fn disk_path(self) -> PathBuf {
+        app_root_dir().join(self.rel_path())
+    }
 
-/// 「使用说明」主页面（从侧边栏左下角「设置」上方入口进入）。
+    pub fn load_markdown(self) -> String {
+        let p = self.disk_path();
+        if let Ok(content) = std::fs::read_to_string(&p) {
+            if !content.trim().is_empty() {
+                return content;
+            }
+        }
+        self.embedded_markdown().to_string()
+    }
+}
+
+/// 「使用说明」主页面：左右双栏结构（左侧可折叠树形目录，默认全部展开；右侧 Markdown 教程阅读区）。
 pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
-    let tab_bar = row()
-        .w_full()
-        .center_y()
-        .justify_between()
+    let quick_open = !s.guide_collapsed.contains("quick");
+    let sniff_open = !s.guide_collapsed.contains("sniff");
+    let sniff_manual_open = !s.guide_collapsed.contains("sniff_manual");
+    let sniff_ai_open = !s.guide_collapsed.contains("sniff_ai");
+    let more_open = !s.guide_collapsed.contains("more");
+
+    let mut tree = col().w_full().gap(4.0).pb(8.0);
+
+    // 主菜单 1：快速入门
+    tree = tree.child(group_toggle(g, "guide-group-quick", "quick", "快速入门", quick_open, 0.0));
+    if quick_open {
+        tree = tree
+            .child(doc_nav_item(s, g, "guide-doc-quick", GuideDoc::QuickStart, 14.0))
+            .child(doc_nav_item(s, g, "guide-doc-ui", GuideDoc::BookshelfAndUi, 14.0));
+    }
+
+    // 主菜单 2：APP 抓包（下含「手动抓包」与「AI 辅助抓包」两大子菜单，各自包含三平台独立教程）
+    tree = tree.child(group_toggle(g, "guide-group-sniff", "sniff", "APP 抓包", sniff_open, 0.0));
+    if sniff_open {
+        tree = tree.child(group_toggle(
+            g,
+            "guide-group-sniff-manual",
+            "sniff_manual",
+            "手动抓包",
+            sniff_manual_open,
+            12.0,
+        ));
+        if sniff_manual_open {
+            tree = tree
+                .child(doc_nav_item(s, g, "guide-doc-lrts-manual", GuideDoc::LrtsManualSniff, 26.0))
+                .child(doc_nav_item(s, g, "guide-doc-xm-manual", GuideDoc::XmManualSniff, 26.0))
+                .child(doc_nav_item(s, g, "guide-doc-qd-manual", GuideDoc::QdManualSniff, 26.0));
+        }
+
+        tree = tree.child(group_toggle(
+            g,
+            "guide-group-sniff-ai",
+            "sniff_ai",
+            "AI 辅助抓包",
+            sniff_ai_open,
+            12.0,
+        ));
+        if sniff_ai_open {
+            tree = tree
+                .child(doc_nav_item(s, g, "guide-doc-lrts-ai", GuideDoc::LrtsAiSniff, 26.0))
+                .child(doc_nav_item(s, g, "guide-doc-xm-ai", GuideDoc::XmAiSniff, 26.0))
+                .child(doc_nav_item(s, g, "guide-doc-qd-ai", GuideDoc::QdAiSniff, 26.0));
+        }
+    }
+
+    // 主菜单 3：进阶与排错
+    tree = tree.child(group_toggle(g, "guide-group-more", "more", "进阶与排错", more_open, 0.0));
+    if more_open {
+        tree = tree
+            .child(doc_nav_item(s, g, "guide-doc-faq", GuideDoc::Faq, 14.0))
+            .child(doc_nav_item(s, g, "guide-doc-shortcuts", GuideDoc::Shortcuts, 14.0));
+    }
+
+    let left_nav = glass_card(g)
+        .key("guide-left-nav")
+        .w(248.0)
+        .h_full()
+        .min_h(0.0)
+        .padding(12.0)
         .gap(8.0)
         .child(
             row()
+                .w_full()
                 .center_y()
-                .gap(6.0)
-                .child(guide_tab_pill(
-                    g,
-                    "guide-tab-quick",
-                    "快速上手",
-                    s.guide_tab == GuideTab::QuickStart,
-                    GuideTab::QuickStart,
-                ))
-                .child(guide_tab_pill(
-                    g,
-                    "guide-tab-manual",
-                    "手动用法（含 App 抓包）",
-                    s.guide_tab == GuideTab::Manual,
-                    GuideTab::Manual,
-                ))
-                .child(guide_tab_pill(
-                    g,
-                    "guide-tab-ai",
-                    "使用 AI 的用法",
-                    s.guide_tab == GuideTab::AiUsage,
-                    GuideTab::AiUsage,
-                ))
-                .child(guide_tab_pill(
-                    g,
-                    "guide-tab-faq",
-                    "常见问题与快捷键",
-                    s.guide_tab == GuideTab::Faq,
-                    GuideTab::Faq,
-                )),
+                .justify_between()
+                .px(4.0)
+                .child(
+                    text("使用说明目录")
+                        .font(TextStyle::new(13.5, 650.0))
+                        .color(g.text_primary),
+                )
+                .child(glass_badge(g, "Markdown", Some(g.accent))),
         )
+        .child(scrollable_box("guide-nav-scroll", k, tree))
         .child(
             glass_pill(g, true)
                 .key("guide-replay-onboarding")
-                .h(30.0)
-                .px(12.0)
+                .w_full()
+                .h(32.0)
                 .on_press(|s: &mut AppState| s.start_onboarding())
                 .child(
                     text("✦ 启动新手引导")
@@ -86,483 +171,345 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
                 ),
         );
 
-    let body = match s.guide_tab {
-        GuideTab::QuickStart => build_quick_start(g),
-        GuideTab::Manual => build_manual_and_sniff(g),
-        GuideTab::AiUsage => build_ai_usage(g),
-        GuideTab::Faq => build_faq_and_shortcuts(g),
-    };
+    let doc = s.guide_doc;
+    let md_text = doc.load_markdown();
+    let disk_path = doc.disk_path();
+    let has_disk_file = disk_path.is_file();
 
-    glass_card(g)
-        .key("page-guide")
+    let right_header = row()
         .w_full()
+        .center_y()
+        .justify_between()
+        .gap(10.0)
+        .child(
+            row()
+                .grow(1.0)
+                .min_w(0.0)
+                .center_y()
+                .gap(8.0)
+                .child(
+                    text(doc.title())
+                        .font(TextStyle::new(16.0, 650.0))
+                        .color(g.text_primary)
+                        .truncate(),
+                )
+                .child(glass_badge(g, doc.rel_path(), None)),
+        )
+        .child(if has_disk_file {
+            let open_p = disk_path.clone();
+            glass_pill(g, false)
+                .key("guide-open-md")
+                .h(28.0)
+                .px(10.0)
+                .on_press_tx(move |s: &mut AppState, tx: &mut Tx| {
+                    let _ = tx.open_path(open_p.clone());
+                    s.push_toast_now(format!("已打开文档：{}", doc.rel_path()));
+                })
+                .child(
+                    text("✎ 编辑 Markdown 文档")
+                        .font(TextStyle::new(11.5, 500.0))
+                        .color(g.text_primary),
+                )
+        } else {
+            el()
+        });
+
+    let md_body = render_markdown(g, &md_text);
+
+    let right_reader = glass_card(g)
+        .key("guide-reader")
+        .grow(1.0)
+        .min_w(0.0)
         .h_full()
         .min_h(0.0)
         .padding(18.0)
         .gap(12.0)
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .justify_between()
-                .child(
-                    row()
-                        .center_y()
-                        .gap(10.0)
-                        .child(
-                            text("使用说明与上手指南")
-                                .font(TextStyle::new(16.0, 650.0))
-                                .color(g.text_primary),
-                        )
-                        .child(glass_badge(
-                            g,
-                            "手动抓包 · AI 协作 · 新手引导",
-                            Some(g.accent),
-                        )),
-                ),
-        )
-        .child(tab_bar)
-        .child(scrollable_box("guide-scroll", k, body))
+        .child(right_header)
+        .child(scrollable_box("guide-scroll", k, md_body));
+
+    row()
+        .key("page-guide")
+        .w_full()
+        .h_full()
+        .min_w(0.0)
+        .min_h(0.0)
+        .gap(12.0)
+        .child(left_nav)
+        .child(right_reader)
 }
 
-fn guide_tab_pill(
+fn group_toggle(
     g: &GlassTheme,
     key: &'static str,
+    group_id: &'static str,
     label: &'static str,
-    active: bool,
-    tab: GuideTab,
+    expanded: bool,
+    indent: f32,
 ) -> El {
-    glass_pill(g, active)
+    row()
         .key(key)
+        .role("button")
+        .label(label)
+        .w_full()
         .h(30.0)
-        .px(12.0)
-        .on_press(move |s: &mut AppState| s.guide_tab = tab)
+        .pl(8.0 + indent)
+        .pr(8.0)
+        .gap(6.0)
+        .center_y()
+        .radius(7.0)
+        .fill(Color::TRANSPARENT)
+        .hover(g.surface_row_hover)
+        .cursor(Cursor::Pointer)
+        .motion(motion::SNAPPY)
+        .on_press(move |s: &mut AppState| s.toggle_guide_group(group_id))
+        .child(
+            text(if expanded { "▾" } else { "▸" })
+                .font(TextStyle::new(11.0, 600.0))
+                .color(g.text_muted)
+                .w(12.0),
+        )
         .child(
             text(label)
-                .font(TextStyle::new(12.0, if active { 600.0 } else { 500.0 }))
-                .color(if active { g.accent_contrast } else { g.text_primary }),
-        )
-}
-
-fn section_card(g: &GlassTheme, badge: &str, title: &str, children: Vec<El>) -> El {
-    let mut card = col()
-        .w_full()
-        .padding(14.0)
-        .gap(10.0)
-        .radius(12.0)
-        .fill(g.surface_sunken)
-        .border(1.0, g.rim_subtle)
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .gap(8.0)
-                .child(glass_badge(g, badge, Some(g.accent)))
-                .child(
-                    text(title)
-                        .font(TextStyle::new(14.0, 650.0))
-                        .color(g.text_primary),
-                ),
-        );
-    for c in children {
-        card = card.child(c);
-    }
-    card
-}
-
-fn step_line(g: &GlassTheme, num: &str, heading: &str, detail: &str) -> El {
-    row()
-        .w_full()
-        .gap(10.0)
-        .child(
-            row()
-                .size(22.0, 22.0)
-                .center()
-                .radius(11.0)
-                .fill(g.accent_soft)
-                .border(1.0, g.accent_border)
-                .child(
-                    text(num)
-                        .font(TextStyle::new(11.0, 700.0))
-                        .color(g.accent),
-                ),
-        )
-        .child(
-            col()
+                .font(TextStyle::new(12.5, if indent == 0.0 { 650.0 } else { 600.0 }))
+                .color(if indent == 0.0 { g.text_primary } else { g.text_secondary })
                 .grow(1.0)
-                .min_w(0.0)
-                .gap(3.0)
-                .child(
-                    text(heading)
-                        .font(TextStyle::new(13.0, 600.0))
-                        .color(g.text_primary)
-                        .wrap()
-                        .w_full(),
-                )
-                .child(
-                    text(detail)
-                        .font(TextStyle::new(12.0, 400.0))
-                        .color(g.text_secondary)
-                        .wrap()
-                        .w_full(),
-                ),
+                .truncate(),
         )
 }
 
-fn tip_banner(g: &GlassTheme, title: &str, body: &str, accent_color: Color) -> El {
-    col()
-        .w_full()
-        .padding(11.0)
-        .gap(4.0)
-        .radius(9.0)
-        .fill(accent_color.alpha(0.11))
-        .border(1.0, accent_color.alpha(0.35))
-        .child(
-            text(title)
-                .font(TextStyle::new(12.5, 650.0))
-                .color(accent_color),
-        )
-        .child(
-            text(body)
-                .font(TextStyle::new(12.0, 400.0))
-                .color(g.text_primary)
-                .wrap()
-                .w_full(),
-        )
-}
-
-fn copyable_prompt_card(
+fn doc_nav_item(
+    s: &AppState,
     g: &GlassTheme,
     key: &'static str,
-    badge: &str,
-    title: &str,
-    desc: &str,
-    prompt_text: &'static str,
+    doc: GuideDoc,
+    indent: f32,
 ) -> El {
-    col()
+    let active = s.guide_doc == doc;
+    row()
+        .key(key)
+        .role("tab")
+        .label(doc.title())
         .w_full()
-        .padding(14.0)
-        .gap(9.0)
-        .radius(12.0)
-        .fill(g.surface_sunken)
-        .border(1.0, g.rim_subtle)
+        .h(30.0)
+        .pl(10.0 + indent)
+        .pr(8.0)
+        .center_y()
+        .radius(7.0)
+        .fill(if active { g.accent_soft } else { Color::TRANSPARENT })
+        .hover(if active { g.accent_solid.alpha(0.24) } else { g.surface_row_hover })
+        .border(1.0, if active { g.accent_border } else { Color::TRANSPARENT })
+        .cursor(Cursor::Pointer)
+        .motion(motion::SNAPPY)
+        .on_press(move |s: &mut AppState| s.guide_doc = doc)
         .child(
-            row()
-                .w_full()
-                .center_y()
-                .justify_between()
-                .gap(8.0)
-                .child(
-                    row()
-                        .center_y()
+            text(doc.title())
+                .font(TextStyle::new(12.0, if active { 600.0 } else { 400.0 }))
+                .color(if active { g.text_primary } else { g.text_secondary })
+                .grow(1.0)
+                .truncate(),
+        )
+}
+
+/// 清理行内 Markdown 粗体/行内代码符号，避免在纯文本渲染中露出原始 `**` 或反引号（保留脱敏占位符 `****`）。
+fn strip_inline_md(line: &str) -> String {
+    line.replace("****", "\u{E000}")
+        .replace("**", "")
+        .replace('`', "")
+        .replace('\u{E000}', "****")
+}
+
+/// 轻量级 Markdown 渲染器：支持 H1/H2/H3、引用提示块、有序/无序列表与带「一键复制」按钮的代码/提示词块。
+fn render_markdown(g: &GlassTheme, md: &str) -> El {
+    let mut root = col().w_full().gap(10.0).pb(16.0);
+    let mut in_code = false;
+    let mut code_lang = String::new();
+    let mut code_buf: Vec<String> = Vec::new();
+    let mut code_idx = 0usize;
+
+    for raw_line in md.lines() {
+        let trimmed = raw_line.trim();
+        if trimmed.starts_with("```") {
+            if in_code {
+                let code_text = code_buf.join("\n");
+                let copy_payload = code_text.clone();
+                let lang_label = if code_lang.is_empty() {
+                    "模板 / 代码".to_string()
+                } else {
+                    code_lang.clone()
+                };
+                code_idx += 1;
+                root = root.child(
+                    col()
+                        .key(format!("md-code-{code_idx}"))
+                        .w_full()
+                        .padding(12.0)
                         .gap(8.0)
-                        .child(glass_badge(g, badge, Some(g.accent)))
+                        .radius(10.0)
+                        .fill(Color::BLACK.alpha(if g.dark { 0.30 } else { 0.05 }))
+                        .border(1.0, g.rim_subtle)
                         .child(
-                            text(title)
-                                .font(TextStyle::new(13.5, 650.0))
-                                .color(g.text_primary),
-                        ),
-                )
-                .child(
-                    glass_pill(g, true)
-                        .key(key)
-                        .h(28.0)
-                        .px(11.0)
-                        .on_press_tx(move |s: &mut AppState, tx: &mut Tx| {
-                            tx.copy(prompt_text.to_string());
-                            s.push_toast_now("已复制 AI 提示词模板，直接粘贴给 AI 即可");
-                        })
+                            row()
+                                .w_full()
+                                .center_y()
+                                .justify_between()
+                                .child(glass_badge(g, &lang_label, Some(g.accent)))
+                                .child(
+                                    glass_pill(g, true)
+                                        .key(format!("md-copy-{code_idx}"))
+                                        .h(26.0)
+                                        .px(10.0)
+                                        .on_press_tx(move |s: &mut AppState, tx: &mut Tx| {
+                                            tx.copy(copy_payload.clone());
+                                            s.push_toast_now("已复制到剪贴板");
+                                        })
+                                        .child(
+                                            text("一键复制")
+                                                .font(TextStyle::new(11.0, 600.0))
+                                                .color(g.accent_contrast),
+                                        ),
+                                ),
+                        )
                         .child(
-                            text("一键复制提示词")
-                                .font(TextStyle::new(11.5, 600.0))
-                                .color(g.accent_contrast),
+                            text(code_text)
+                                .font(TextStyle::new(11.8, 400.0))
+                                .color(g.text_primary)
+                                .selectable(true)
+                                .wrap()
+                                .w_full(),
                         ),
-                ),
-        )
-        .child(
-            text(desc)
-                .font(TextStyle::new(12.0, 400.0))
-                .color(g.text_secondary)
-                .wrap()
-                .w_full(),
-        )
-        .child(
-            col()
-                .w_full()
-                .padding(10.0)
-                .radius(8.0)
-                .fill(Color::BLACK.alpha(if g.dark { 0.28 } else { 0.05 }))
-                .border(1.0, g.divider)
-                .child(
-                    text(prompt_text)
-                        .font(TextStyle::new(11.5, 400.0))
-                        .color(g.text_primary)
-                        .selectable(true)
-                        .wrap()
-                        .w_full(),
-                ),
-        )
-}
-
-fn build_quick_start(g: &GlassTheme) -> El {
-    col()
-        .w_full()
-        .gap(12.0)
-        .pb(12.0)
-        .child(section_card(
-            g,
-            "核心流程",
-            "四步完成检索、试听、收藏与下载",
-            vec![
-                step_line(
-                    g,
-                    "1",
-                    "选择在线平台并搜索专辑",
-                    "左侧导航提供「懒人听书」「喜马拉雅」「起点听书」。点击「搜索（缓存）」会秒开本地缓存与封面缩略图；点击「重新搜索」会在线拉取最新结果并同步刷新封面缓存。",
-                ),
-                step_line(
-                    g,
-                    "2",
-                    "加载剧集：更新集数 vs 重新获取",
-                    "选中搜索结果即可加载剧集列表。「更新集数」基于上次缓存增量拉取新集，「重新获取」则会全量重新抓取并覆盖缓存（支持自动温和节流防限流）。",
-                ),
-                step_line(
-                    g,
-                    "3",
-                    "原生试听、WSOLA 变速不变调与自动连播",
-                    "点击任意集数即可通过底部无外壳播放器直接试听：支持 0.5x~3.0x 变速不变调、自动记忆倍速与单集播放断点，播完一集后自动切到下一集。",
-                ),
-                step_line(
-                    g,
-                    "4",
-                    "批量下载与 3D 书架管理",
-                    "支持「下载选中」「分区下载」「全部下载（弹出默认音质选择）」，按专辑名自动建目录；点击「加入书架」即可在「我的书架」中以 3D 实体仿真书架展示并自由拖拽摆放。",
-                ),
-            ],
-        ))
-        .child(section_card(
-            g,
-            "三平台对比",
-            "懒人听书 / 喜马拉雅 / 起点听书差异一览",
-            vec![
-                glass_row(g, false)
-                    .padding(10.0)
+                );
+                code_buf.clear();
+                code_lang.clear();
+                in_code = false;
+            } else {
+                code_lang = trimmed.trim_start_matches("```").trim().to_string();
+                in_code = true;
+            }
+            continue;
+        }
+        if in_code {
+            code_buf.push(raw_line.to_string());
+            continue;
+        }
+        if trimmed.is_empty() || trimmed.starts_with("<!--") {
+            continue;
+        }
+        if let Some(h1) = trimmed.strip_prefix("# ") {
+            root = root.child(
+                text(strip_inline_md(h1))
+                    .font(TextStyle::new(17.5, 650.0))
+                    .color(g.text_primary)
+                    .wrap()
+                    .w_full(),
+            );
+        } else if let Some(h2) = trimmed.strip_prefix("## ") {
+            root = root.child(
+                row()
+                    .w_full()
+                    .pt(6.0)
+                    .center_y()
+                    .gap(8.0)
+                    .child(el().w(3.0).h(14.0).radius(1.5).fill(g.accent))
                     .child(
-                        col()
-                            .w_full()
-                            .gap(4.0)
-                            .child(text("懒人听书（支持微信模式 / App 模式）").font(TextStyle::new(13.0, 600.0)).color(g.text_primary))
-                            .child(text("适合绝大多数中文有声书。推荐使用微信模式（只需 Cookie）；若需要更高音质或个人已购权限，可切换 App 模式并按「手动用法」中的抓包步骤导入认证 JSON。").font(TextStyle::new(12.0, 400.0)).color(g.text_secondary).wrap().w_full()),
+                        text(strip_inline_md(h2))
+                            .font(TextStyle::new(14.5, 650.0))
+                            .color(g.text_primary)
+                            .wrap()
+                            .grow(1.0)
+                            .min_w(0.0),
                     ),
-                glass_row(g, false)
-                    .padding(10.0)
+            );
+        } else if let Some(h3) = trimmed.strip_prefix("### ") {
+            root = root.child(
+                text(strip_inline_md(h3))
+                    .font(TextStyle::new(13.0, 600.0))
+                    .color(g.accent)
+                    .wrap()
+                    .w_full(),
+            );
+        } else if let Some(quote) = trimmed.strip_prefix("> ") {
+            root = root.child(
+                col()
+                    .w_full()
+                    .padding(11.0)
+                    .radius(9.0)
+                    .fill(g.accent.alpha(0.10))
+                    .border(1.0, g.accent.alpha(0.32))
                     .child(
-                        col()
-                            .w_full()
-                            .gap(4.0)
-                            .child(text("喜马拉雅（免登录可解析，支持加密音频解密）").font(TextStyle::new(13.0, 600.0)).color(g.text_primary))
-                            .child(text("直接粘贴专辑链接或纯数字 ID 即可解析曲目与封面。内置密链解密逻辑，并支持在设置中开启「加密音频自动降级」以获取可播放/可下载的明文音质。").font(TextStyle::new(12.0, 400.0)).color(g.text_secondary).wrap().w_full()),
+                        text(strip_inline_md(quote))
+                            .font(TextStyle::new(12.2, 500.0))
+                            .color(g.text_primary)
+                            .wrap()
+                            .w_full(),
                     ),
-                glass_row(g, false)
-                    .padding(10.0)
+            );
+        } else if let Some(bullet) = trimmed.strip_prefix("- ") {
+            let indent = if raw_line.starts_with("  ") { 16.0 } else { 4.0 };
+            root = root.child(
+                row()
+                    .w_full()
+                    .pl(indent)
+                    .gap(8.0)
                     .child(
-                        col()
-                            .w_full()
-                            .gap(4.0)
-                            .child(text("起点听书（关键词搜索与独立 Cookie 会话）").font(TextStyle::new(13.0, 600.0)).color(g.text_primary))
-                            .child(text("输入书名检索有声书并展示封面缩略图，点击即可展开章节试听；需听 VIP 章节时可在页面右上角「用户登录」填入起点网页 Cookie。").font(TextStyle::new(12.0, 400.0)).color(g.text_secondary).wrap().w_full()),
+                        text("•")
+                            .font(TextStyle::new(12.5, 700.0))
+                            .color(g.accent),
+                    )
+                    .child(
+                        text(strip_inline_md(bullet))
+                            .font(TextStyle::new(12.5, 400.0))
+                            .color(g.text_secondary)
+                            .selectable(true)
+                            .wrap()
+                            .grow(1.0)
+                            .min_w(0.0),
                     ),
-            ],
-        ))
-        .child(tip_banner(
-            g,
-            "快捷入口提示",
-            "前往「音频库 → 概览」，点击第一张「本地有声书库」卡片右上角的内凹圆形 ↗ 按钮，即可直接打开有声书默认保存目录。",
-            g.accent,
-        ))
-}
+            );
+        } else if trimmed
+            .split_once(". ")
+            .is_some_and(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+        {
+            let (num, body) = trimmed.split_once(". ").unwrap();
+            root = root.child(
+                row()
+                    .w_full()
+                    .gap(9.0)
+                    .child(
+                        row()
+                            .size(20.0, 20.0)
+                            .center()
+                            .radius(10.0)
+                            .fill(g.accent_soft)
+                            .border(1.0, g.accent_border)
+                            .child(
+                                text(num)
+                                    .font(TextStyle::new(10.5, 700.0))
+                                    .color(g.accent),
+                            ),
+                    )
+                    .child(
+                        text(strip_inline_md(body))
+                            .font(TextStyle::new(12.5, 400.0))
+                            .color(g.text_primary)
+                            .selectable(true)
+                            .wrap()
+                            .grow(1.0)
+                            .min_w(0.0),
+                    ),
+            );
+        } else {
+            root = root.child(
+                text(strip_inline_md(trimmed))
+                    .font(TextStyle::new(12.5, 400.0))
+                    .color(g.text_secondary)
+                    .selectable(true)
+                    .wrap()
+                    .w_full(),
+            );
+        }
+    }
 
-fn build_manual_and_sniff(g: &GlassTheme) -> El {
-    col()
-        .w_full()
-        .gap(12.0)
-        .pb(12.0)
-        .child(section_card(
-            g,
-            "方式一 · 推荐",
-            "手动用法：懒人听书「微信模式」与喜马拉雅 / 起点 Cookie 获取",
-            vec![
-                step_line(
-                    g,
-                    "1",
-                    "懒人听书（微信模式 · 最省心）",
-                    "在电脑浏览器或抓包工具中登录懒人听书微信小程序/网页版，复制完整 Request Header 中的 Cookie 字段；进入软件「懒人听书 → 用户登录 → 微信模式」，粘贴后点击保存即可立即生效。",
-                ),
-                step_line(
-                    g,
-                    "2",
-                    "喜马拉雅 / 起点听书（网页 F12 获取 Cookie）",
-                    "用 Chrome / Edge 打开对应官网并登录账号 → 按 F12 打开开发者工具 → 切到 Network（网络）面板 → 刷新页面 → 任意点一条主站请求 → 在 Request Headers 中复制 Cookie 整行 → 粘贴至本软件对应页面的「用户登录」窗口保存。",
-                ),
-                step_line(
-                    g,
-                    "3",
-                    "防风控下载与音质自动降级设置",
-                    "打开左下角「设置 → 通用设置」：① 批量下载超过 20 集时，建议将「下载间隔」设为「随机 1~3 秒」或「2 秒」；② 保持「加密音频自动降级」开启，避免高清/极致加密流导致下载失败或无法播放。",
-                ),
-            ],
-        ))
-        .child(section_card(
-            g,
-            "方式二 · 进阶",
-            "抓包移动端 App 详细步骤（懒人听书 App 模式认证 JSON）",
-            vec![
-                step_line(
-                    g,
-                    "1",
-                    "准备抓包工具并开启 HTTPS 解密",
-                    "在电脑安装抓包工具（推荐 Reqable，也可用 Charles / Fiddler / 手机端小黄鸟 HttpCanary）。启动后开启「HTTPS 代理 / SSL 抓包」，记下本机局域网 IP（如 192.168.1.10）与代理端口（Reqable 默认 9000，Charles 默认 8888）。",
-                ),
-                step_line(
-                    g,
-                    "2",
-                    "手机与电脑连接同一 Wi-Fi 并配置代理",
-                    "在手机 Wi-Fi 详情中将代理改为「手动」，服务器填电脑局域网 IP，端口填抓包工具端口。注意：Windows 防火墙若弹出拦截提示，请务必允许抓包工具通过专用网络。",
-                ),
-                step_line(
-                    g,
-                    "3",
-                    "手机安装并信任抓包工具的 CA 根证书",
-                    "用手机浏览器访问抓包工具的证书下载页（如 Reqable 扫码或访问 reqable.com/ca，Charles 访问 chls.pro/ssl）：\n• iOS：下载描述文件 → 设置 → 通用 → VPN 与设备管理安装 → 再到「设置 → 通用 → 关于本机 → 证书信任设置」开启完全信任。\n• Android：设置 → 安全 → 加密与凭据 → 安装证书 → CA 证书（部分高版本系统需用 Reqable 协同模式或免 Root 虚拟空间抓包）。",
-                ),
-                step_line(
-                    g,
-                    "4",
-                    "关闭数据脱敏并过滤目标请求（关键步骤！）",
-                    "在抓包工具设置中务必关闭「数据脱敏 / 隐藏敏感头」，否则导出的 token、cookie 会变成 **** 导致软件报 status=483 请求验证失败！然后在过滤器中输入 lrts 或 dting。",
-                ),
-                step_line(
-                    g,
-                    "5",
-                    "在手机 App 内触发请求并提取认证参数",
-                    "打开手机「懒人听书」App 并确保已登录，随便点开一部专辑并点击播放 1 集。回到电脑抓包列表，找到播放或章节接口（如 batchGetListenPath 或专辑章节列表请求），查看其 Request Headers 与 Query 参数，提取 token、uid/userId、deviceId、sign、cookie、user-agent 等字段整理为 JSON。",
-                ),
-                step_line(
-                    g,
-                    "6",
-                    "导入软件并立即生效",
-                    "进入软件「懒人听书 → 用户登录 → 切到 App 模式」，将 JSON 粘贴到文本框并点击保存（会自动同步保存到 config/lrts_app_auth.json）。保存后无需重启，直接搜索或点击播放即可验证是否生效。",
-                ),
-            ],
-        ))
-        .child(tip_banner(
-            g,
-            "安全与故障排查提醒",
-            "① 抓包得到的 token、cookie、deviceId 属于个人敏感凭证，仅保存在本机，切勿截图外发或提交至 GitHub。\n② 若出现 batchGetListenPath status=483 请求验证失败，90% 是因为抓包时未关闭数据脱敏、缺少 token 字段或登录态已过期，重新抓包补全保存即可。",
-            g.warning,
-        ))
-}
-
-fn build_ai_usage(g: &GlassTheme) -> El {
-    col()
-        .w_full()
-        .gap(12.0)
-        .pb(12.0)
-        .child(tip_banner(
-            g,
-            "为什么推荐配合 AI 使用？",
-            "手动从几十行抓包头里拼 JSON、看报错日志或调 FFmpeg 参数既枯燥又容易漏字段。下面提供 4 套可直接一键复制的提示词模板，配合任意对话式 AI（或带 Reqable MCP 的 AI 编程助手）可将配置时间缩短到 30 秒以内。",
-            g.accent,
-        ))
-        .child(copyable_prompt_card(
-            g,
-            "copy-ai-sniff",
-            "场景 1 · 抓包转 JSON",
-            "把 cURL / 抓包原始请求头直接丢给 AI 生成 App 认证 JSON",
-            "在 Reqable / Charles 右键目标请求选择「Copy as cURL」或复制 Request Headers，连同下方提示词发给 AI，即可得到格式零错误的标准 JSON。",
-            AI_PROMPT_SNIFF,
-        ))
-        .child(copyable_prompt_card(
-            g,
-            "copy-ai-mcp",
-            "场景 2 · MCP 自动抓包",
-            "搭配 Reqable MCP 等工具，让 AI 直接读取抓包记录并补全凭证",
-            "如果你在支持 MCP 的 AI 客户端中开启了 Reqable MCP，只需在手机点一下播放，再发送下方指令，AI 会自动筛选请求、检查是否脱敏并输出完整配置。",
-            AI_PROMPT_MCP,
-        ))
-        .child(copyable_prompt_card(
-            g,
-            "copy-ai-debug",
-            "场景 3 · 智能排错",
-            "遇到 483 / 加密音频 / 播放异常时让 AI 秒级定位",
-            "本软件右下角弹出的错误提示文字支持鼠标直接划选复制；配合日志目录 %LOCALAPPDATA%\\AudioBook Downloader\\logs\\ 发给 AI 即可快速给出修复方案。",
-            AI_PROMPT_DEBUG,
-        ))
-        .child(copyable_prompt_card(
-            g,
-            "copy-ai-cover",
-            "场景 4 · 3D 书架定制",
-            "用 AI 为你的 3D 书架定制专属精装封面与书脊图",
-            "将 AI 生成的本地图片通过「我的书架 → 书本姿态栏 → 编辑书籍信息 → 封面/书脊本地相册」导入（软件已内置自动缩放转码，支持 4K/8K/11K 超大图无压力）。",
-            AI_PROMPT_COVER,
-        ))
-}
-
-fn build_faq_and_shortcuts(g: &GlassTheme) -> El {
-    col()
-        .w_full()
-        .gap(12.0)
-        .pb(12.0)
-        .child(section_card(
-            g,
-            "常见问题",
-            "高频问题快速解答",
-            vec![
-                step_line(
-                    g,
-                    "Q1",
-                    "为什么一打开窗口是半透明的？想调深或切换亚克力怎么改？",
-                    "软件默认启用 Windows 11 原生透明毛玻璃与 20% iOS 液态玻璃通透度。可在左下角「设置 → 壁纸与液态玻璃」中自由拖动「整窗透明度（5%–100%）」、点选快捷档位，或切换「亚克力磨砂」材质。",
-                ),
-                step_line(
-                    g,
-                    "Q2",
-                    "3D 书架怎么调整书本顺序、姿态或自定义尺寸与封面？",
-                    "① 调整顺序：直接按住任意书本左右/跨行拖动，看到发光竖线松手即可；② 调整姿态：点击书脊顶部 ⟲ 按钮或右上角「调整摆放」，支持竖立/平躺/左倾/右倾/展陈；③ 定制封面与尺寸：在姿态栏点击「编辑书籍信息」，弹窗标题栏支持按住自由拖动，边改边看书架实时预览。",
-                ),
-                step_line(
-                    g,
-                    "Q3",
-                    "为什么选高清/极致音质下载失败，或者自动变成了标准音质？",
-                    "部分平台的高清/极致音质为版权加密流。软件默认开启「加密音频自动降级」，检测到加密音频时会自动回退到可正常播放与离线保存的低一档明文音质；可在「设置 → 通用设置」中调整此开关。",
-                ),
-                step_line(
-                    g,
-                    "Q4",
-                    "下载的文件、配置和日志保存在哪里？",
-                    "音频默认保存在系统下载目录或你在「设置 → 通用设置」指定的文件夹（概览页「本地有声书库」右上角 ↗ 可一键直达）；安装版配置与日志持久化在 %LOCALAPPDATA%\\AudioBook Downloader\\。",
-                ),
-            ],
-        ))
-        .child(section_card(
-            g,
-            "快捷键速查",
-            "默认快捷键与鼠标侧键（可在「设置 → 快捷键与鼠标侧键」自定义）",
-            vec![
-                step_line(
-                    g,
-                    "⌨",
-                    "鼠标侧键导航",
-                    "鼠标后退侧键（侧键 1）= 关闭弹窗 / 返回上一页；鼠标前进侧键（侧键 2）= 前进到下一页。",
-                ),
-                step_line(
-                    g,
-                    "⌨",
-                    "播放与界面快捷控制",
-                    "Ctrl + 空格 = 播放 / 暂停；Ctrl + ← / → = 上一集 / 下一集；Ctrl + , = 打开/关闭设置；Ctrl + 2 = 跳转我的书架；Ctrl + Shift + T = 切换深浅外观。",
-                ),
-            ],
-        ))
+    root
 }
 
 /// 7 步交互式新手引导浮层（自动联动底层真实页面，半透明液态玻璃不遮挡主界面）。
@@ -585,12 +532,12 @@ pub fn onboarding_overlay(s: &AppState, g: &GlassTheme) -> Option<El> {
         ),
         1 => (
             "步骤 2 / 7 · 搜索与封面缓存",
-            "三平台检索、专辑封面缩略图与智能缓存",
+            "三平台检索、专辑封面缩略图与表头排序",
             "当前已为你切至「懒人听书」页面（喜马拉雅、起点听书交互一致）：",
             &[
-                "• 搜索结果左侧会自动显示专辑封面缩略图，一眼区分同名不同演播版本，并与书架共享缓存。",
-                "• 「搜索（缓存）」秒开历史结果与本地封面；「重新搜索」在线刷新结果并同步更新封面。",
-                "• 加载剧集后，「更新集数」基于缓存增量拉取新集，「重新获取」全量重抓不截断。",
+                "• 搜索结果左侧自动显示专辑封面缩略图，长标题自动换行不截断，并与书架共享缓存。",
+                "• 点击曲目表头「序号」「时长」可顺序/逆序切换排序；拖动表头竖线可拉宽列宽，Shift+滚轮横移。",
+                "• 「更新集数」基于缓存增量拉取新集，「重新获取」全量重抓不截断。",
             ],
         ),
         2 => (
@@ -634,13 +581,13 @@ pub fn onboarding_overlay(s: &AppState, g: &GlassTheme) -> Option<El> {
             ],
         ),
         _ => (
-            "步骤 7 / 7 · 使用说明与 AI 玩法",
-            "随时查阅抓包详图步骤 & 一键复制 AI 提示词",
-            "已为你切至侧栏「使用说明」页面（位于左下角「设置」上方）：",
+            "步骤 7 / 7 · 使用说明与抓包文档",
+            "可折叠目录 + Markdown 教程（手动抓包 & AI 辅助抓包）",
+            "已为你切至侧栏「使用说明」页面（位于「本地有声库」上方）：",
             &[
-                "• 「手动用法」标签页包含完整的手机代理配置、CA 证书信任与 App 抓包 6 步详解。",
-                "• 「使用 AI 的用法」提供 4 套一键复制提示词，可让 AI 帮你把抓包记录秒转 JSON 或排查日志。",
-                "• 后续随时可在「使用说明」右上角点击「启动新手引导」重新浏览本导览。",
+                "• 左侧提供可折叠树形目录，内置三大平台各自的「手动抓包」与「AI 辅助抓包」Markdown 教程。",
+                "• 代码与 AI 提示词块自带「一键复制」按钮，且可直接编辑 docs/guide/*.md 自由补充你的细节。",
+                "• 后续随时可在「使用说明」左侧点击「✦ 启动新手引导」重新浏览本导览。",
             ],
         ),
     };
@@ -784,7 +731,6 @@ pub fn onboarding_overlay(s: &AppState, g: &GlassTheme) -> Option<El> {
         )
         .child(footer);
 
-    // 底部居中偏右悬浮展示，不压黑整屏，方便用户边看引导边观察背后实时切换的真实界面
     Some(
         el().key("onboarding-backdrop")
             .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))

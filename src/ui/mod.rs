@@ -14,7 +14,8 @@ pub mod ximalaya;
 use crate::core::settings::cover_cache_key;
 use crate::player::format_seconds;
 use crate::ui::glass::{GlassTheme, eq_bars, glass_pill, glass_squircle};
-use crate::ui::state::AppState;
+use crate::ui::state::{AppState, TrackSort, TrackSortField};
+use crate::worker::Platform;
 use rune::tok::motion;
 use rune::{Color, Cursor, Drag, El, Image, ScrollSpec, SurfaceFit, TextStyle, Tx, col, el, row, text};
 use rune_kit::{Kit, ScrollBar, Slider};
@@ -145,21 +146,63 @@ pub fn col_resize_handle(
         )
 }
 
-/// 曲目/章节列表粘性可拉伸表头（含「序号」「标题」「时长」「状态」及拖拽分隔手柄，横向滚动时与下方行严格对齐）。
+/// 曲目/章节列表粘性可拉伸表头（含可排序「序号」「时长」、可拖拽拉伸「标题」「时长」及「状态」，横向滚动时与下方行严格对齐）。
+#[allow(clippy::too_many_arguments)]
 pub fn track_table_header(
     g: &GlassTheme,
+    platform: Platform,
     key_prefix: &'static str,
     title_label: &'static str,
     title_w: f32,
     dur_w: f32,
+    sort: TrackSort,
     has_checkbox: bool,
     has_dur_and_status: bool,
     table_w: f32,
 ) -> El {
+    let idx_active = sort.field == TrackSortField::Index;
+    let idx_arrow = if idx_active {
+        if sort.asc { "↑" } else { "↓" }
+    } else {
+        "↕"
+    };
+    let dur_active = sort.field == TrackSortField::Duration;
+    let dur_arrow = if dur_active {
+        if sort.asc { "↑" } else { "↓" }
+    } else {
+        "↕"
+    };
+
+    let idx_sort_btn = row()
+        .key(format!("{key_prefix}-sort-index"))
+        .role("button")
+        .label("按序号排序（再次点击切换顺序/逆序）")
+        .w(44.0)
+        .h(24.0)
+        .px(4.0)
+        .gap(2.0)
+        .center_y()
+        .radius(5.0)
+        .fill(if idx_active { g.accent_soft } else { Color::TRANSPARENT })
+        .hover(g.surface_row_hover)
+        .cursor(Cursor::Pointer)
+        .motion(motion::SNAPPY)
+        .on_press(move |s: &mut AppState| s.toggle_track_sort(platform, TrackSortField::Index))
+        .child(
+            text("序号")
+                .font(TextStyle::new(11.0, if idx_active { 650.0 } else { 600.0 }))
+                .color(if idx_active { g.accent } else { g.text_muted }),
+        )
+        .child(
+            text(idx_arrow)
+                .font(TextStyle::new(10.0, 700.0))
+                .color(if idx_active { g.accent } else { g.text_muted }),
+        );
+
     let mut hdr = row()
         .key(format!("{key_prefix}-table-header"))
         .w(table_w)
-        .h(30.0)
+        .h(32.0)
         .px(10.0)
         .gap(8.0)
         .center_y()
@@ -173,12 +216,7 @@ pub fn track_table_header(
     }
 
     hdr = hdr
-        .child(
-            text("序号")
-                .font(TextStyle::new(11.0, 600.0))
-                .color(g.text_muted)
-                .w(34.0),
-        )
+        .child(idx_sort_btn)
         .child(
             row()
                 .w(title_w)
@@ -204,6 +242,32 @@ pub fn track_table_header(
         );
 
     if has_dur_and_status {
+        let dur_sort_btn = row()
+            .key(format!("{key_prefix}-sort-duration"))
+            .role("button")
+            .label("按时长排序（再次点击切换顺序/逆序）")
+            .grow(1.0)
+            .h(24.0)
+            .px(4.0)
+            .gap(2.0)
+            .center_y()
+            .radius(5.0)
+            .fill(if dur_active { g.accent_soft } else { Color::TRANSPARENT })
+            .hover(g.surface_row_hover)
+            .cursor(Cursor::Pointer)
+            .motion(motion::SNAPPY)
+            .on_press(move |s: &mut AppState| s.toggle_track_sort(platform, TrackSortField::Duration))
+            .child(
+                text("时长")
+                    .font(TextStyle::new(11.0, if dur_active { 650.0 } else { 600.0 }))
+                    .color(if dur_active { g.accent } else { g.text_secondary }),
+            )
+            .child(
+                text(dur_arrow)
+                    .font(TextStyle::new(10.0, 700.0))
+                    .color(if dur_active { g.accent } else { g.text_muted }),
+            );
+
         hdr = hdr
             .child(
                 row()
@@ -211,11 +275,7 @@ pub fn track_table_header(
                     .h_full()
                     .center_y()
                     .justify_between()
-                    .child(
-                        text("时长")
-                            .font(TextStyle::new(11.0, 600.0))
-                            .color(g.text_secondary),
-                    )
+                    .child(dur_sort_btn)
                     .child(col_resize_handle(
                         g,
                         if key_prefix == "lrts" {
@@ -234,14 +294,13 @@ pub fn track_table_header(
             );
     } else {
         hdr = hdr.child(
-            text("提示：拖动右侧竖线可拉宽，Shift+滚轮横移")
+            text("点击「序号」排序 · 拖动竖线可调宽")
                 .font(TextStyle::new(10.5, 400.0))
                 .color(g.text_muted)
                 .truncate(),
         );
     }
 
-    let _ = Color::TRANSPARENT;
     hdr
 }
 

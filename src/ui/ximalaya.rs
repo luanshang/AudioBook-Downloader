@@ -197,14 +197,26 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
     } else {
         s.xm_tracks.len().min(30)
     };
+    let sorted_indices = s.xm_sorted_indices();
     let title_w = s.track_title_col_w;
     let dur_w = s.track_dur_col_w;
-    let table_w = 20.0 + 18.0 + 34.0 + title_w + dur_w + 60.0 + 32.0;
+    let table_w = 20.0 + 18.0 + 44.0 + title_w + dur_w + 60.0 + 32.0;
 
     let mut tracks_col = col()
         .w(table_w)
         .gap(5.0)
-        .child(track_table_header(g, "xm", "标题", title_w, dur_w, true, true, table_w));
+        .child(track_table_header(
+            g,
+            crate::worker::Platform::Ximalaya,
+            "xm",
+            "标题",
+            title_w,
+            dur_w,
+            s.xm_sort,
+            true,
+            true,
+            table_w,
+        ));
 
     if s.xm_tracks.is_empty() {
         tracks_col = tracks_col.child(
@@ -218,7 +230,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                 ),
         );
     } else {
-        for idx in 0..visible_len {
+        for &idx in sorted_indices.iter().take(visible_len) {
             let t = &s.xm_tracks[idx];
             let selected = s.xm_current_track == Some(idx);
             let status_color = match t.status.as_str() {
@@ -257,7 +269,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                                 text(format!("{:03}", idx + 1))
                                     .font(TextStyle::new(11.5, 500.0).features("'tnum' 1"))
                                     .color(g.text_muted)
-                                    .w(34.0),
+                                    .w(44.0),
                             )
                             .child(
                                 text(&t.title)

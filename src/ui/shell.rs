@@ -257,8 +257,8 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let sidebar = sidebar
         .child(brand)
         .child(nav_col)
-        .child(status_card)
         .child(side_guide)
+        .child(status_card)
         .child(side_foot);
 
     // ===================================================================== //
