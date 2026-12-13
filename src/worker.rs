@@ -753,7 +753,7 @@ impl Worker {
     }
 
     pub fn parse_ximalaya_album(&self, cfg: AppConfig, url_or_id: String, force_refresh: bool) {
-        let cache_key = format!("ximalaya\x1f{}", url_or_id.trim().to_lowercase());
+        let cache_key = format!("ximalaya_v2\x1f{}", url_or_id.trim().to_lowercase());
         self.spawn(move |tx, waker, cache| {
             if force_refresh {
                 if let Ok(mut c) = cache.lock() {

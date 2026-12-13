@@ -1,6 +1,6 @@
 //! 喜马拉雅客户端：专辑解析、加密链接解密、单曲播放地址。
 
-use crate::core::decrypt::get_sound_crypt_link;
+use crate::core::decrypt::{build_mpay_audio_url, get_sound_crypt_link};
 use crate::core::settings::{normalize_cookie, parse_cookie_parts};
 use base64::Engine as _;
 use regex::Regex;
@@ -807,8 +807,146 @@ impl XimalayaClient {
 
     pub fn parse_album(&self, url_or_id: &str) -> Result<XimalayaAlbumResult, String> {
         let album_id = Self::extract_album_id(url_or_id)?;
-        let url = format!("{PC_BASE}/simple-revision-for-pc/album/v1/getTracksList");
 
+        // 1. 主接口：www.ximalaya.com/revision/play/v1/show（免费与 VIP 专辑均可完整分页返回节目列表）
+        let show_url = format!("{WWW_BASE}/revision/play/v1/show");
+        let mut title = String::new();
+        let mut intro = String::new();
+        let mut cover = String::new();
+        let mut tracks: Vec<XimalayaTrack> = Vec::new();
+
+        for page in 1usize..=20 {
+            let page_str = page.to_string();
+            let Ok(resp) = self
+                .client
+                .get(&show_url)
+                .query(&[
+                    ("id", album_id.as_str()),
+                    ("num", page_str.as_str()),
+                    ("sort", "0"),
+                    ("size", "30"),
+                    ("ptype", "0"),
+                ])
+                .headers(self.headers())
+                .send()
+            else {
+                break;
+            };
+            if !resp.status().is_success() {
+                break;
+            }
+            let Ok(data) = resp.json::<Value>() else {
+                break;
+            };
+            let ret = data.get("ret").and_then(Value::as_i64).unwrap_or(-1);
+            if ret != 200 && ret != 0 {
+                break;
+            }
+            let before = tracks.len();
+            if let Some(list) = data.pointer("/data/tracksAudioPlay").and_then(Value::as_array) {
+                for t in list {
+                    let id = match t.get("trackId").or_else(|| t.get("id")) {
+                        Some(Value::String(s)) => s.clone(),
+                        Some(Value::Number(n)) => n.to_string(),
+                        _ => String::new(),
+                    };
+                    if id.is_empty() {
+                        continue;
+                    }
+                    if title.is_empty() {
+                        if let Some(aname) = t.get("albumName").and_then(Value::as_str) {
+                            if !aname.trim().is_empty() {
+                                title = aname.trim().to_string();
+                            }
+                        }
+                    }
+                    if cover.is_empty() {
+                        let raw_cov = t
+                            .get("albumCoverPath")
+                            .or_else(|| t.get("trackCoverPath"))
+                            .and_then(Value::as_str)
+                            .unwrap_or("");
+                        let norm = normalize_xima_cover(raw_cov);
+                        if !norm.is_empty() {
+                            cover = norm;
+                        }
+                    }
+                    tracks.push(XimalayaTrack {
+                        id,
+                        title: t
+                            .get("trackName")
+                            .or_else(|| t.get("title"))
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string(),
+                        duration_sec: t.get("duration").and_then(Value::as_u64).unwrap_or(0),
+                        play_count: t.get("playCount").and_then(Value::as_u64).unwrap_or(0),
+                        checked: false,
+                        status: String::new(),
+                    });
+                }
+            }
+            let has_more = data
+                .pointer("/data/hasMore")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            if tracks.len() == before || !has_more {
+                break;
+            }
+        }
+
+        // 补充专辑标题 / 简介 / 封面（来自官方 PC 专辑基础信息接口）
+        if title.is_empty() || cover.is_empty() || intro.is_empty() {
+            let info_url = format!("{PC_BASE}/simple-revision-for-pc/album/v1/simple");
+            if let Ok(resp) = self
+                .client
+                .get(&info_url)
+                .query(&[("albumId", album_id.as_str())])
+                .headers(self.headers())
+                .send()
+            {
+                if let Ok(info) = resp.json::<Value>() {
+                    if title.is_empty() {
+                        if let Some(t) = info
+                            .pointer("/data/albumPageMainInfo/albumTitle")
+                            .and_then(Value::as_str)
+                        {
+                            title = t.trim().to_string();
+                        }
+                    }
+                    if intro.is_empty() {
+                        if let Some(s) = info
+                            .pointer("/data/albumPageMainInfo/richIntro")
+                            .or_else(|| info.pointer("/data/albumPageMainInfo/shortIntro"))
+                            .and_then(Value::as_str)
+                        {
+                            intro = s.trim().to_string();
+                        }
+                    }
+                    if cover.is_empty() {
+                        if let Some(c) = info
+                            .pointer("/data/albumPageMainInfo/cover")
+                            .and_then(Value::as_str)
+                        {
+                            cover = normalize_xima_cover(c);
+                        }
+                    }
+                }
+            }
+        }
+
+        if !tracks.is_empty() {
+            return Ok(XimalayaAlbumResult {
+                album_id,
+                title,
+                intro,
+                tracks,
+                cover,
+            });
+        }
+
+        // 2. 备用接口：pc.ximalaya.com/simple-revision-for-pc/album/v1/getTracksList（兼容 ret=200 与 ret=0）
+        let url = format!("{PC_BASE}/simple-revision-for-pc/album/v1/getTracksList");
         let resp = self
             .client
             .get(&url)
@@ -825,31 +963,37 @@ impl XimalayaClient {
             return Err(format!("HTTP {}", resp.status()));
         }
         let data: Value = resp.json().map_err(|e| format!("解析 JSON 失败：{e}"))?;
-        if data.get("ret").and_then(Value::as_i64) != Some(0) {
-            let msg = data.get("msg").and_then(Value::as_str).unwrap_or("解析失败");
-            return Err(msg.to_string());
+        let ret = data.get("ret").and_then(Value::as_i64).unwrap_or(-1);
+        if ret != 0 && ret != 200 {
+            let msg = data.get("msg").and_then(Value::as_str).unwrap_or("接口返回异常");
+            return Err(format!("{msg}（ret={ret}）"));
         }
 
-        let title = data
-            .pointer("/data/album/title")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        let intro = data
-            .pointer("/data/album/intro")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        let cover = normalize_xima_cover(
-            data.pointer("/data/album/cover")
-                .or_else(|| data.pointer("/data/album/coverLarge"))
-                .or_else(|| data.pointer("/data/album/coverMiddle"))
-                .or_else(|| data.pointer("/data/album/coverUrl"))
+        if title.is_empty() {
+            title = data
+                .pointer("/data/album/title")
                 .and_then(Value::as_str)
-                .unwrap_or(""),
-        );
+                .unwrap_or("")
+                .to_string();
+        }
+        if intro.is_empty() {
+            intro = data
+                .pointer("/data/album/intro")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string();
+        }
+        if cover.is_empty() {
+            cover = normalize_xima_cover(
+                data.pointer("/data/album/cover")
+                    .or_else(|| data.pointer("/data/album/coverLarge"))
+                    .or_else(|| data.pointer("/data/album/coverMiddle"))
+                    .or_else(|| data.pointer("/data/album/coverUrl"))
+                    .and_then(Value::as_str)
+                    .unwrap_or(""),
+            );
+        }
 
-        let mut tracks = Vec::new();
         Self::collect_tracks(&data, &mut tracks);
 
         let mut page = 2usize;
@@ -880,6 +1024,10 @@ impl XimalayaClient {
             page += 1;
         }
 
+        if tracks.is_empty() {
+            return Err("该专辑暂未获取到可显示节目（可能需登录后查看或已下架）".into());
+        }
+
         Ok(XimalayaAlbumResult {
             album_id,
             title,
@@ -890,25 +1038,19 @@ impl XimalayaClient {
     }
 
     pub fn fetch_cover_url(&self, album_id: &str) -> Result<String, String> {
-        let url = format!("{PC_BASE}/simple-revision-for-pc/album/v1/getTracksList");
+        let url = format!("{PC_BASE}/simple-revision-for-pc/album/v1/simple");
         let resp = self
             .client
             .get(&url)
-            .query(&[
-                ("albumId", album_id),
-                ("pageNum", "1"),
-                ("pageSize", "1"),
-                ("sort", "0"),
-            ])
+            .query(&[("albumId", album_id)])
             .headers(self.headers())
             .send()
             .map_err(|e| format!("网络请求失败：{e}"))?;
         let data: Value = resp.json().map_err(|e| format!("解析 JSON 失败：{e}"))?;
         let raw = data
-            .pointer("/data/album/cover")
+            .pointer("/data/albumPageMainInfo/cover")
+            .or_else(|| data.pointer("/data/album/cover"))
             .or_else(|| data.pointer("/data/album/coverLarge"))
-            .or_else(|| data.pointer("/data/album/coverMiddle"))
-            .or_else(|| data.pointer("/data/album/coverUrl"))
             .and_then(Value::as_str)
             .unwrap_or("");
         Ok(normalize_xima_cover(raw))
@@ -919,14 +1061,22 @@ impl XimalayaClient {
             return;
         };
         for t in list {
-            let id = match t.get("id") {
+            let id = match t.get("trackId").or_else(|| t.get("id")) {
                 Some(Value::String(s)) => s.clone(),
                 Some(Value::Number(n)) => n.to_string(),
                 _ => String::new(),
             };
+            if id.is_empty() {
+                continue;
+            }
             out.push(XimalayaTrack {
                 id,
-                title: t.get("title").and_then(Value::as_str).unwrap_or("").to_string(),
+                title: t
+                    .get("title")
+                    .or_else(|| t.get("trackName"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
                 duration_sec: t.get("duration").and_then(Value::as_u64).unwrap_or(0),
                 play_count: t.get("playCount").and_then(Value::as_u64).unwrap_or(0),
                 checked: false,
@@ -936,10 +1086,79 @@ impl XimalayaClient {
     }
 
     pub fn get_track_url(&self, track_id: &str, quality: i32, auto_downgrade: bool) -> Result<String, String> {
-        let url = format!("{WWW_BASE}/mobile-playpage/track/v3/baseInfo/{track_id}");
+        // 1. 优先尝试 PC 客户端免费音频接口（直接返回清晰直链）
+        let pc_audio_url = format!("{PC_BASE}/simple-revision-for-pc/play/v1/audio");
+        if let Ok(resp) = self
+            .client
+            .get(&pc_audio_url)
+            .query(&[("id", track_id), ("ptype", "1")])
+            .headers(self.headers())
+            .send()
+        {
+            if resp.status().is_success() {
+                if let Ok(data) = resp.json::<Value>() {
+                    if let Some(src) = data.pointer("/data/src").and_then(Value::as_str) {
+                        let s = src.trim();
+                        if s.starts_with("http://") || s.starts_with("https://") {
+                            return Ok(s.to_string());
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. 官方 PC 客户端 mpay 接口（支持已登录 VIP / 已购音频与免费试听）
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let ts_str = ts.to_string();
+        let mpay_url = format!("https://mpay.ximalaya.com/mobile/track/pay/{track_id}");
+        if let Ok(resp) = self
+            .client
+            .get(&mpay_url)
+            .query(&[
+                ("device", "pc"),
+                ("isBackend", "true"),
+                ("_", ts_str.as_str()),
+            ])
+            .headers(self.headers())
+            .send()
+        {
+            if resp.status().is_success() {
+                if let Ok(data) = resp.json::<Value>() {
+                    if data.get("ret").and_then(Value::as_i64) == Some(0) {
+                        let domain = data.get("domain").and_then(Value::as_str).unwrap_or("");
+                        let api_ver = data
+                            .get("apiVersion")
+                            .and_then(Value::as_str)
+                            .unwrap_or("1.0.0");
+                        let seed = data.get("seed").and_then(Value::as_u64).unwrap_or(0);
+                        let file_id = data.get("fileId").and_then(Value::as_str).unwrap_or("");
+                        let ep = data.get("ep").and_then(Value::as_str).unwrap_or("");
+                        let duration = data.get("duration").and_then(Value::as_u64).unwrap_or(0);
+                        if let Some(url) =
+                            build_mpay_audio_url(domain, api_ver, seed, file_id, ep, duration)
+                        {
+                            let lower = url.to_ascii_lowercase();
+                            let is_encrypted = lower.contains(".xm")
+                                || lower.contains(".mgg")
+                                || lower.contains(".qmc");
+                            if !is_encrypted {
+                                return Ok(url);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. 备用接口：mobile-playpage/track/v3/baseInfo/{ts}?device=web&trackId={track_id}
+        let url = format!("{WWW_BASE}/mobile-playpage/track/v3/baseInfo/{ts}");
         let resp = self
             .client
             .get(&url)
+            .query(&[("device", "web"), ("trackId", track_id)])
             .headers(self.headers())
             .send()
             .map_err(|e| format!("网络请求失败：{e}"))?;
@@ -950,7 +1169,13 @@ impl XimalayaClient {
         let play_paths = data
             .pointer("/data/playPathList")
             .and_then(Value::as_array)
-            .ok_or_else(|| "未找到播放路径".to_string())?;
+            .ok_or_else(|| {
+                let msg = data
+                    .get("msg")
+                    .and_then(Value::as_str)
+                    .unwrap_or("未找到播放路径（该节目可能需要登录或开通 VIP）");
+                msg.to_string()
+            })?;
         if play_paths.is_empty() {
             return Err("未找到播放路径".into());
         }
