@@ -225,7 +225,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                 .center_y()
                 .gap(8.0)
                 .child(
-                    text("搜索结果")
+                    text("专辑")
                         .font(TextStyle::new(14.0, 600.0))
                         .color(g.text_primary),
                 )
@@ -385,9 +385,9 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                 .gap(8.0)
                 .child(
                     text(if s.lrts_album_title.is_empty() {
-                        "曲目列表".to_string()
+                        "节目列表".to_string()
                     } else {
-                        format!("曲目列表 — {}", s.lrts_album_title)
+                        format!("节目列表 — {}", s.lrts_album_title)
                     })
                     .font(TextStyle::new(14.0, 600.0))
                     .color(g.text_primary)

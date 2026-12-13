@@ -1,16 +1,25 @@
 //! 起点听书液态玻璃页面：书籍搜索、章节加载、试听与 Cookie 登录弹窗。
 
 use crate::ui::glass::{GlassTheme, glass_badge, glass_card, glass_pill, glass_row};
-use crate::ui::state::{AppState, QidianLoginMode};
+use crate::ui::state::{AppState, OpenSelect, QidianLoginMode};
 use crate::ui::{
     album_cover_thumb, player_bar, scrollable_box, scrollable_box_xy, track_table_header,
 };
-use rune::{Color, Cursor, El, TextStyle, Tx, col, el, row, text};
+use rune::{Cursor, El, TextStyle, Tx, col, el, row, text};
 use rune_kit::{
-    Button, ButtonVariant, Dialog, Kit, RadioItem, Spinner, TextArea, TextInput,
+    Button, ButtonVariant, ControlSize, Dialog, Kit, RadioItem, Select, SelectAppearance, Spinner,
+    TextArea, TextInput,
 };
 
 pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
+    let mode_label = if s.config.qidian_mode == "app" && !s.config.qidian_auth.is_empty() {
+        "App 模式"
+    } else if !s.config.qidian_cookie.is_empty() {
+        "网页模式"
+    } else {
+        "未登录"
+    };
+
     let toolbar = glass_card(g)
         .key("qd-toolbar")
         .w_full()
@@ -27,39 +36,35 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                         .font(TextStyle::new(16.0, 600.0))
                         .color(g.text_primary),
                 )
+                .child(glass_badge(
+                    g,
+                    mode_label,
+                    if !s.config.qidian_cookie.is_empty() || !s.config.qidian_auth.is_empty() {
+                        Some(g.accent)
+                    } else {
+                        None
+                    },
+                ))
                 .child(
-                    glass_pill(g, !s.config.qidian_cookie.is_empty() || !s.config.qidian_auth.is_empty())
+                    glass_pill(g, false)
                         .key("qd-login-btn")
                         .h(30.0)
                         .px(12.0)
                         .on_press(|s: &mut AppState| s.qd_login_open = true)
-                        .child(
-                            text(if s.config.qidian_mode == "app" && !s.config.qidian_auth.is_empty() {
-                                "已登录（App 模式）"
-                            } else if !s.config.qidian_cookie.is_empty() {
-                                "已登录（Cookie）"
-                            } else {
-                                "账密 / App 登录"
-                            })
-                            .font(TextStyle::new(12.0, 500.0))
-                            .color(
-                                if !s.config.qidian_cookie.is_empty() || !s.config.qidian_auth.is_empty() {
-                                    g.accent_contrast
-                                } else {
-                                    g.text_primary
-                                },
-                            ),
-                        ),
+                        .child(text("用户登录").font(TextStyle::new(12.0, 500.0)).color(g.text_primary)),
                 )
-                .child(el().grow(1.0))
                 .child(
                     glass_pill(g, false)
-                        .key("qd-show-all")
+                        .key("qd-open-dir")
                         .h(30.0)
-                        .px(14.0)
-                        .on_press(|s: &mut AppState| s.qd_show_all = true)
-                        .child(text("加载全部").font(TextStyle::new(12.0, 500.0)).color(g.text_primary)),
-                ),
+                        .px(12.0)
+                        .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
+                            let title = s.qd_current_title.clone();
+                            s.open_download_dir(&title, tx);
+                        })
+                        .child(text("打开下载目录").font(TextStyle::new(12.0, 500.0)).color(g.text_primary)),
+                )
+                .child(el().grow(1.0)),
         )
         .child(
             row()
@@ -154,7 +159,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                 .center_y()
                 .gap(8.0)
                 .child(
-                    text("搜索结果")
+                    text("专辑")
                         .font(TextStyle::new(14.0, 600.0))
                         .color(g.text_primary),
                 )
@@ -167,16 +172,13 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                 .child(if s.qd_books.is_empty() {
                     el()
                 } else {
-                    glass_badge(g, &format!("{} 本", s.qd_books.len()), None)
+                    glass_badge(g, &format!("{} 条", s.qd_books.len()), None)
                 }),
         )
         .child(scrollable_box("qd-results-scroll", k, books_col));
 
-    let visible_len = if s.qd_show_all {
-        s.qd_chapters.len()
-    } else {
-        s.qd_chapters.len().min(60)
-    };
+    let page_range = s.qd_page_range();
+    let total_pages = s.qd_total_pages();
     let sorted_indices = s.qd_sorted_indices();
     let title_w = s.track_title_col_w;
     let table_w = (20.0 + 44.0 + title_w + 180.0).max(580.0);
@@ -187,7 +189,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
             g,
             crate::worker::Platform::Qidian,
             "qd",
-            "章节标题",
+            "标题",
             title_w,
             s.track_dur_col_w,
             s.qd_sort,
@@ -202,13 +204,13 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                 .w(table_w)
                 .padding(12.0)
                 .child(
-                    text("点击左侧书籍加载章节")
+                    text("点击左侧专辑加载节目列表")
                         .font(TextStyle::new(12.5, 400.0))
                         .color(g.text_muted),
                 ),
         );
     } else {
-        for &idx in sorted_indices.iter().take(visible_len) {
+        for &idx in &sorted_indices[page_range] {
             let ch = &s.qd_chapters[idx];
             let selected = s.qd_current_chapter == Some(idx);
             ch_col = ch_col.child(
@@ -238,6 +240,30 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
         }
     }
 
+    let page_options: Vec<String> = (1..=total_pages).map(|i| i.to_string()).collect();
+    let cur_page_str = s.qd_page.to_string();
+    let page_select = Select::new("qd-page-select", &page_options)
+        .label("页码选择")
+        .appearance(SelectAppearance::Field)
+        .width(68.0)
+        .current(Some(cur_page_str.as_str()))
+        .open(s.open_select == Some(OpenSelect::QidianPage))
+        .on_toggle(|s: &mut AppState| {
+            s.open_select = if s.open_select == Some(OpenSelect::QidianPage) {
+                None
+            } else {
+                Some(OpenSelect::QidianPage)
+            };
+        })
+        .on_close(|s: &mut AppState| s.open_select = None)
+        .on_choose(|s: &mut AppState, val: &str, _: &mut Tx| {
+            if let Ok(p) = val.parse::<usize>() {
+                s.qd_page = p.clamp(1, s.qd_total_pages());
+            }
+            s.open_select = None;
+        })
+        .build(k, layer);
+
     let right_panel = glass_card(g)
         .key("qd-chapters-panel")
         .grow(2.0)
@@ -250,9 +276,9 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                 .gap(8.0)
                 .child(
                     text(if s.qd_current_title.is_empty() {
-                        "章节列表".to_string()
+                        "节目列表".to_string()
                     } else {
-                        format!("章节列表 — {}", s.qd_current_title)
+                        format!("节目列表 — {}", s.qd_current_title)
                     })
                     .font(TextStyle::new(14.0, 600.0))
                     .color(g.text_primary)
@@ -268,7 +294,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                 .child(if s.qd_chapters.is_empty() {
                     el()
                 } else {
-                    glass_badge(g, &format!("共 {} 章", s.qd_chapters.len()), Some(g.accent))
+                    glass_badge(g, &format!("共 {} 集", s.qd_chapters.len()), Some(g.accent))
                 })
                 .child(if s.qd_current_adid.is_empty() {
                     el()
@@ -290,7 +316,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                                     .map(|b| b.cover.clone())
                                     .unwrap_or_default()
                             };
-                            let sub = format!("共 {} 章", s.qd_chapters.len());
+                            let sub = format!("共 {} 集", s.qd_chapters.len());
                             s.toggle_bookshelf("qidian", id, title, sub, cover);
                         })
                         .child(
@@ -300,7 +326,94 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                         )
                 }),
         )
-        .child(scrollable_box_xy("qd-chapters-scroll", k, ch_col));
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(10.0)
+                .child(
+                    text("每页 50 集 · 拖动表头竖线可调列宽 · Shift+滚轮横向滚动")
+                        .font(TextStyle::new(11.5, 400.0))
+                        .color(g.text_muted)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .truncate(),
+                )
+                .child(
+                    if (s.track_title_col_w - 440.0).abs() > 1.0
+                        || (s.track_dur_col_w - 72.0).abs() > 1.0
+                    {
+                        glass_pill(g, false)
+                            .key("qd-reset-cols")
+                            .h(22.0)
+                            .px(8.0)
+                            .on_press(|s: &mut AppState| s.reset_track_col_widths())
+                            .child(
+                                text("重置列宽")
+                                    .font(TextStyle::new(10.5, 500.0))
+                                    .color(g.text_secondary),
+                            )
+                    } else {
+                        el()
+                    },
+                ),
+        )
+        .child(scrollable_box_xy("qd-chapters-scroll", k, ch_col))
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(8.0)
+                .child(
+                    Button::new("上一页")
+                        .variant(ButtonVariant::Outline)
+                        .control_size(ControlSize::Regular)
+                        .disabled(s.qd_page <= 1)
+                        .on_press(|s: &mut AppState| {
+                            if s.qd_page > 1 {
+                                s.qd_page -= 1;
+                            }
+                        })
+                        .build(k)
+                        .key("qd-prev-page"),
+                )
+                .child(page_select)
+                .child(
+                    text(format!("/ {total_pages}"))
+                        .font(TextStyle::new(12.0, 500.0))
+                        .color(g.text_muted),
+                )
+                .child(
+                    Button::new("下一页")
+                        .variant(ButtonVariant::Outline)
+                        .control_size(ControlSize::Regular)
+                        .disabled(s.qd_page >= total_pages)
+                        .on_press(|s: &mut AppState| {
+                            if s.qd_page < s.qd_total_pages() {
+                                s.qd_page += 1;
+                            }
+                        })
+                        .build(k)
+                        .key("qd-next-page"),
+                )
+                .child(el().grow(1.0))
+                .child(
+                    glass_pill(g, false)
+                        .key("qd-refetch-all")
+                        .h(30.0)
+                        .px(12.0)
+                        .on_press(|s: &mut AppState| {
+                            if !s.qd_loading_book {
+                                s.qd_refetch_book();
+                            }
+                        })
+                        .child(
+                            text(if s.qd_loading_book { "获取中..." } else { "重新获取" })
+                                .font(TextStyle::new(12.0, 500.0))
+                                .color(g.text_primary),
+                        ),
+                ),
+        );
 
     build_login_dialog(s, k, layer);
 

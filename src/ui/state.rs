@@ -280,6 +280,8 @@ pub enum OpenSelect {
     LrtsQuality,
     LrtsPage,
     XimalayaQuality,
+    XimalayaPage,
+    QidianPage,
     Theme,
     DownloadFormat,
     ConvertFormat,
@@ -463,6 +465,10 @@ pub struct AppState {
     pub xm_album_cover: String,
     pub xm_album_intro: String,
     pub xm_tracks: Vec<XimalayaTrack>,
+    pub xm_page: usize,
+    pub xm_page_size: usize,
+    pub xm_range_start: TextEdit,
+    pub xm_range_end: TextEdit,
     pub xm_show_all: bool,
     pub xm_current_track: Option<usize>,
     pub xm_status: String,
@@ -487,6 +493,8 @@ pub struct AppState {
     pub qd_current_title: String,
     pub qd_current_cover: String,
     pub qd_chapters: Vec<QidianChapter>,
+    pub qd_page: usize,
+    pub qd_page_size: usize,
     pub qd_show_all: bool,
     pub qd_current_chapter: Option<usize>,
     pub qd_status: String,
@@ -665,6 +673,10 @@ impl AppState {
             xm_album_cover: String::new(),
             xm_album_intro: String::new(),
             xm_tracks: Vec::new(),
+            xm_page: 1,
+            xm_page_size: 50,
+            xm_range_start: TextEdit::new(""),
+            xm_range_end: TextEdit::new(""),
             xm_show_all: false,
             xm_current_track: None,
             xm_status: "就绪".into(),
@@ -688,6 +700,8 @@ impl AppState {
             qd_current_title: String::new(),
             qd_current_cover: String::new(),
             qd_chapters: Vec::new(),
+            qd_page: 1,
+            qd_page_size: 50,
             qd_show_all: false,
             qd_current_chapter: None,
             qd_status: "就绪".into(),
@@ -2585,11 +2599,111 @@ impl AppState {
         self.xm_album_cover = item.cover;
         self.xm_album_intro = item.intro;
         self.xm_tracks.clear();
+        self.xm_page = 1;
         self.xm_current_track = None;
         self.xm_loading = true;
         self.xm_status = format!("正在加载专辑：{}...", self.xm_album_title);
         self.worker
             .parse_ximalaya_album(self.config.clone(), item.album_id, false);
+    }
+
+    pub fn xm_refetch_album(&mut self) {
+        if self.xm_album_id.is_empty() {
+            self.xm_status = "请先搜索并选择专辑".into();
+            return;
+        }
+        self.xm_loading = true;
+        self.xm_status = "正在重新获取全部节目...".into();
+        self.worker
+            .parse_ximalaya_album(self.config.clone(), self.xm_album_id.clone(), true);
+    }
+
+    pub fn xm_total_pages(&self) -> usize {
+        (self.xm_tracks.len().max(1) + self.xm_page_size - 1) / self.xm_page_size
+    }
+
+    pub fn xm_page_range(&self) -> std::ops::Range<usize> {
+        let start = (self.xm_page.saturating_sub(1)) * self.xm_page_size;
+        let end = (start + self.xm_page_size).min(self.xm_tracks.len());
+        start..end
+    }
+
+    pub fn xm_is_page_all_checked(&self) -> bool {
+        let r = self.xm_page_range();
+        if r.is_empty() {
+            return false;
+        }
+        let sorted = self.xm_sorted_indices();
+        sorted[r].iter().all(|&idx| self.xm_tracks[idx].checked)
+    }
+
+    pub fn xm_toggle_page_checked(&mut self) {
+        let target = !self.xm_is_page_all_checked();
+        let r = self.xm_page_range();
+        let sorted = self.xm_sorted_indices();
+        for &idx in &sorted[r] {
+            if let Some(t) = self.xm_tracks.get_mut(idx) {
+                t.checked = target;
+            }
+        }
+    }
+
+    pub fn xm_download_range(&mut self) {
+        let Ok(start) = self.xm_range_start.text.trim().parse::<usize>() else {
+            self.xm_status = "请输入有效的起始集和结束集".into();
+            return;
+        };
+        let Ok(end) = self.xm_range_end.text.trim().parse::<usize>() else {
+            self.xm_status = "请输入有效的起始集和结束集".into();
+            return;
+        };
+        if start == 0 || start > end {
+            self.xm_status = "起始集须大于 0 且不能大于结束集".into();
+            return;
+        }
+        let selected: Vec<(usize, String, String)> = self
+            .xm_tracks
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| {
+                let ep = i + 1;
+                ep >= start && ep <= end
+            })
+            .map(|(i, t)| (i + 1, t.id.clone(), t.title.clone()))
+            .collect();
+        if selected.is_empty() {
+            self.xm_status = "指定范围内没有节目".into();
+            return;
+        }
+        let title = if self.xm_album_title.is_empty() {
+            self.xm_album_id.clone()
+        } else {
+            self.xm_album_title.clone()
+        };
+        self.xm_status = format!("准备分区下载 {} 集（{} - {}）...", selected.len(), start, end);
+        self.worker
+            .download_ximalaya_tracks(self.config.clone(), title, selected, self.xm_quality);
+    }
+
+    pub fn xm_download_all(&mut self) {
+        if self.xm_tracks.is_empty() {
+            self.xm_status = "当前没有可下载的节目".into();
+            return;
+        }
+        let selected: Vec<(usize, String, String)> = self
+            .xm_tracks
+            .iter()
+            .enumerate()
+            .map(|(i, t)| (i + 1, t.id.clone(), t.title.clone()))
+            .collect();
+        let title = if self.xm_album_title.is_empty() {
+            self.xm_album_id.clone()
+        } else {
+            self.xm_album_title.clone()
+        };
+        self.xm_status = format!("准备全部下载 {} 集...", selected.len());
+        self.worker
+            .download_ximalaya_tracks(self.config.clone(), title, selected, self.xm_quality);
     }
 
     pub fn xm_play_track(&mut self, idx: usize) {
@@ -2652,9 +2766,31 @@ impl AppState {
         let Some(book) = self.qd_books.get(idx) else { return };
         self.qd_selected_book = Some(idx);
         let adid = book.adid.clone();
+        self.qd_page = 1;
         self.qd_loading_book = true;
-        self.qd_status = "正在加载章节...".into();
+        self.qd_status = "正在加载节目列表...".into();
         self.worker.load_book_qidian(self.config.clone(), adid);
+    }
+
+    pub fn qd_refetch_book(&mut self) {
+        if self.qd_current_adid.is_empty() {
+            self.qd_status = "请先搜索并选择专辑".into();
+            return;
+        }
+        self.qd_loading_book = true;
+        self.qd_status = "正在重新获取节目列表...".into();
+        self.worker
+            .load_book_qidian(self.config.clone(), self.qd_current_adid.clone());
+    }
+
+    pub fn qd_total_pages(&self) -> usize {
+        (self.qd_chapters.len().max(1) + self.qd_page_size - 1) / self.qd_page_size
+    }
+
+    pub fn qd_page_range(&self) -> std::ops::Range<usize> {
+        let start = (self.qd_page.saturating_sub(1)) * self.qd_page_size;
+        let end = (start + self.qd_page_size).min(self.qd_chapters.len());
+        start..end
     }
 
     pub fn qd_play_chapter(&mut self, idx: usize) {
@@ -3414,6 +3550,7 @@ impl AppState {
                             self.xm_album_intro = album.intro;
                             let count = album.tracks.len();
                             self.xm_tracks = album.tracks;
+                            self.xm_page = self.xm_page.min(self.xm_total_pages()).max(1);
                             self.xm_show_all = false;
                             self.ensure_search_covers("ximalaya", &cover_pair, !cached);
                             self.xm_status = format!(
@@ -3462,6 +3599,7 @@ impl AppState {
                             self.qd_current_cover = book.cover;
                             let count = book.chapters.len();
                             self.qd_chapters = book.chapters;
+                            self.qd_page = self.qd_page.min(self.qd_total_pages()).max(1);
                             self.qd_show_all = false;
                             self.qd_status = format!(
                                 "加载完成：{} 共 {count} 章{}",

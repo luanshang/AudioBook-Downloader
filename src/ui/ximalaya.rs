@@ -8,7 +8,10 @@ use crate::ui::{
     track_table_header,
 };
 use rune::{Color, Cursor, El, TextStyle, Tx, col, el, row, text};
-use rune_kit::{Checkbox, Kit, Select, SelectAppearance, Spinner, TextArea, TextInput};
+use rune_kit::{
+    Button, ButtonVariant, Checkbox, ControlSize, Kit, Select, SelectAppearance, Spinner, TextArea,
+    TextInput,
+};
 
 const XM_QUALITIES: [&str; 2] = ["标准音质", "高清音质"];
 
@@ -34,6 +37,22 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
         })
         .build(k, layer);
 
+    let mode_label = if !s.xm_user_name.is_empty() {
+        if s.config.ximalaya_mode == "pc_client" {
+            format!("PC · {}", s.xm_user_name)
+        } else {
+            s.xm_user_name.clone()
+        }
+    } else if !s.config.ximalaya_cookie.is_empty() {
+        if s.config.ximalaya_mode == "pc_client" {
+            "PC 模式".to_string()
+        } else {
+            "网页模式".to_string()
+        }
+    } else {
+        "免登录".to_string()
+    };
+
     let toolbar = glass_card(g)
         .key("xm-toolbar")
         .w_full()
@@ -50,35 +69,22 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                         .font(TextStyle::new(16.0, 600.0))
                         .color(g.text_primary),
                 )
+                .child(glass_badge(
+                    g,
+                    &mode_label,
+                    if !s.config.ximalaya_cookie.is_empty() {
+                        Some(g.accent)
+                    } else {
+                        None
+                    },
+                ))
                 .child(
-                    glass_pill(g, !s.config.ximalaya_cookie.is_empty())
+                    glass_pill(g, false)
                         .key("xm-login-btn")
                         .h(30.0)
                         .px(12.0)
                         .on_press(|s: &mut AppState| s.xm_open_login())
-                        .child(
-                            text(if !s.xm_user_name.is_empty() {
-                                if s.config.ximalaya_mode == "pc_client" {
-                                    format!("已登录：{}（PC）", s.xm_user_name)
-                                } else {
-                                    format!("已登录：{}", s.xm_user_name)
-                                }
-                            } else if !s.config.ximalaya_cookie.is_empty() {
-                                if s.config.ximalaya_mode == "pc_client" {
-                                    "已登录（PC 客户端）".to_string()
-                                } else {
-                                    "已登录（Cookie）".to_string()
-                                }
-                            } else {
-                                "客户端 / 第三方登录".to_string()
-                            })
-                            .font(TextStyle::new(12.0, 500.0))
-                            .color(if !s.config.ximalaya_cookie.is_empty() {
-                                g.accent_contrast
-                            } else {
-                                g.text_primary
-                            }),
-                        ),
+                        .child(text("用户登录").font(TextStyle::new(12.0, 500.0)).color(g.text_primary)),
                 )
                 .child(
                     glass_pill(g, false)
@@ -94,20 +100,39 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                 .child(el().grow(1.0))
                 .child(quality_select)
                 .child(
-                    glass_pill(g, true)
-                        .key("xm-download-selected")
-                        .h(30.0)
-                        .px(14.0)
-                        .on_press(|s: &mut AppState| s.xm_download_selected())
-                        .child(text("下载选中").font(TextStyle::new(12.0, 600.0)).color(g.accent_contrast)),
+                    TextInput::new(&s.xm_range_start)
+                        .label("起始集")
+                        .placeholder("起始集")
+                        .width(Some(64.0))
+                        .on_edit(|s: &mut AppState| &mut s.xm_range_start)
+                        .build(k)
+                        .key("xm-range-start"),
+                )
+                .child(text("-").font(k.ty.ui).color(g.text_muted))
+                .child(
+                    TextInput::new(&s.xm_range_end)
+                        .label("结束集")
+                        .placeholder("结束集")
+                        .width(Some(64.0))
+                        .on_edit(|s: &mut AppState| &mut s.xm_range_end)
+                        .build(k)
+                        .key("xm-range-end"),
                 )
                 .child(
                     glass_pill(g, false)
-                        .key("xm-show-all")
+                        .key("xm-download-range")
                         .h(30.0)
-                        .px(14.0)
-                        .on_press(|s: &mut AppState| s.xm_show_all = true)
-                        .child(text("加载全部").font(TextStyle::new(12.0, 500.0)).color(g.text_primary)),
+                        .px(12.0)
+                        .on_press(|s: &mut AppState| s.xm_download_range())
+                        .child(text("分区下载").font(TextStyle::new(12.0, 500.0)).color(g.text_primary)),
+                )
+                .child(
+                    glass_pill(g, true)
+                        .key("xm-download-all")
+                        .h(30.0)
+                        .px(12.0)
+                        .on_press(|s: &mut AppState| s.xm_download_all())
+                        .child(text("全部下载").font(TextStyle::new(12.0, 600.0)).color(g.accent_contrast)),
                 ),
         )
         .child(
@@ -225,55 +250,13 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
         .grow(1.0)
         .min_w(0.0)
         .h_full()
-        .child(if s.xm_album_id.is_empty() {
-            el()
-        } else {
-            let in_shelf = s.is_in_bookshelf("ximalaya", &s.xm_album_id);
-            glass_row(g, false)
-                .padding(10.0)
-                .gap(10.0)
-                .child(album_cover_thumb(s, g, "ximalaya", &s.xm_album_id, 46.0, 60.0))
-                .child(
-                    col()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .gap(4.0)
-                        .child(
-                            text(&s.xm_album_title)
-                                .font(TextStyle::new(13.5, 600.0))
-                                .color(g.text_primary)
-                                .wrap()
-                                .w_full(),
-                        )
-                        .child(
-                            row().w_full().center_y().gap(8.0).child(
-                                glass_pill(g, in_shelf)
-                                    .key("xm-toggle-bookshelf")
-                                    .h(26.0)
-                                    .px(10.0)
-                                    .on_press(|s: &mut AppState| {
-                                        let id = s.xm_album_id.clone();
-                                        let title = s.xm_album_title.clone();
-                                        let sub = format!("共 {} 集", s.xm_tracks.len());
-                                        let cover = s.xm_album_cover.clone();
-                                        s.toggle_bookshelf("ximalaya", id, title, sub, cover);
-                                    })
-                                    .child(
-                                        text(if in_shelf { "★ 已在书架" } else { "+ 加入书架" })
-                                            .font(TextStyle::new(11.0, 600.0))
-                                            .color(if in_shelf { g.accent_contrast } else { g.text_primary }),
-                                    ),
-                            ),
-                        ),
-                )
-        })
         .child(
             row()
                 .w_full()
                 .center_y()
                 .gap(8.0)
                 .child(
-                    text("搜索结果")
+                    text("专辑")
                         .font(TextStyle::new(14.0, 600.0))
                         .color(g.text_primary),
                 )
@@ -291,11 +274,8 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
         )
         .child(scrollable_box("xm-results-scroll", k, xm_results_col));
 
-    let visible_len = if s.xm_show_all {
-        s.xm_tracks.len()
-    } else {
-        s.xm_tracks.len().min(30)
-    };
+    let page_range = s.xm_page_range();
+    let total_pages = s.xm_total_pages();
     let sorted_indices = s.xm_sorted_indices();
     let title_w = s.track_title_col_w;
     let dur_w = s.track_dur_col_w;
@@ -323,13 +303,13 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                 .w(table_w)
                 .padding(12.0)
                 .child(
-                    text("暂无曲目，请先分析专辑")
+                    text("点击左侧专辑加载节目列表")
                         .font(TextStyle::new(12.5, 400.0))
                         .color(g.text_muted),
                 ),
         );
     } else {
-        for &idx in sorted_indices.iter().take(visible_len) {
+        for &idx in &sorted_indices[page_range] {
             let t = &s.xm_tracks[idx];
             let selected = s.xm_current_track == Some(idx);
             let status_color = match t.status.as_str() {
@@ -398,6 +378,30 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
         }
     }
 
+    let page_options: Vec<String> = (1..=total_pages).map(|i| i.to_string()).collect();
+    let cur_page_str = s.xm_page.to_string();
+    let page_select = Select::new("xm-page-select", &page_options)
+        .label("页码选择")
+        .appearance(SelectAppearance::Field)
+        .width(68.0)
+        .current(Some(cur_page_str.as_str()))
+        .open(s.open_select == Some(OpenSelect::XimalayaPage))
+        .on_toggle(|s: &mut AppState| {
+            s.open_select = if s.open_select == Some(OpenSelect::XimalayaPage) {
+                None
+            } else {
+                Some(OpenSelect::XimalayaPage)
+            };
+        })
+        .on_close(|s: &mut AppState| s.open_select = None)
+        .on_choose(|s: &mut AppState, val: &str, _: &mut Tx| {
+            if let Ok(p) = val.parse::<usize>() {
+                s.xm_page = p.clamp(1, s.xm_total_pages());
+            }
+            s.open_select = None;
+        })
+        .build(k, layer);
+
     let right_panel = glass_card(g)
         .key("xm-tracks-panel")
         .grow(2.0)
@@ -409,30 +413,152 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                 .center_y()
                 .gap(8.0)
                 .child(
-                    text("专辑曲目")
-                        .font(TextStyle::new(14.0, 600.0))
-                        .color(g.text_primary),
+                    text(if s.xm_album_title.is_empty() {
+                        "节目列表".to_string()
+                    } else {
+                        format!("节目列表 — {}", s.xm_album_title)
+                    })
+                    .font(TextStyle::new(14.0, 600.0))
+                    .color(g.text_primary)
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .truncate(),
                 )
                 .child(if s.xm_loading {
                     Spinner::new().size(14.0).build(k)
                 } else {
                     el()
                 })
+                .child(if s.xm_tracks.is_empty() {
+                    el()
+                } else {
+                    glass_badge(g, &format!("共 {} 集", s.xm_tracks.len()), Some(g.accent))
+                })
+                .child(if s.xm_album_id.is_empty() {
+                    el()
+                } else {
+                    let in_shelf = s.is_in_bookshelf("ximalaya", &s.xm_album_id);
+                    glass_pill(g, in_shelf)
+                        .key("xm-toggle-bookshelf")
+                        .h(26.0)
+                        .px(11.0)
+                        .on_press(|s: &mut AppState| {
+                            let id = s.xm_album_id.clone();
+                            let title = s.xm_album_title.clone();
+                            let sub = format!("共 {} 集", s.xm_tracks.len());
+                            let cover = s.xm_album_cover.clone();
+                            s.toggle_bookshelf("ximalaya", id, title, sub, cover);
+                        })
+                        .child(
+                            text(if in_shelf { "★ 已在书架" } else { "+ 加入书架" })
+                                .font(TextStyle::new(11.5, 600.0))
+                                .color(if in_shelf { g.accent_contrast } else { g.text_primary }),
+                        )
+                }),
+        )
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(10.0)
                 .child(
-                    text("拖动表头竖线可调列宽 · Shift+滚轮横移")
-                        .font(TextStyle::new(11.0, 400.0))
+                    Checkbox::new(s.xm_is_page_all_checked())
+                        .label("全选本页")
+                        .on_toggle(|s: &mut AppState| s.xm_toggle_page_checked())
+                        .build(k)
+                        .key("xm-select-page-all"),
+                )
+                .child(
+                    text("每页 50 集 · 拖动表头竖线可调列宽 · Shift+滚轮横向滚动")
+                        .font(TextStyle::new(11.5, 400.0))
                         .color(g.text_muted)
                         .grow(1.0)
                         .min_w(0.0)
                         .truncate(),
                 )
-                .child(if s.xm_tracks.is_empty() {
-                    el()
-                } else {
-                    glass_badge(g, &format!("显示 {visible_len} / 共 {} 集", s.xm_tracks.len()), Some(g.accent))
-                }),
+                .child(
+                    if (s.track_title_col_w - 440.0).abs() > 1.0
+                        || (s.track_dur_col_w - 72.0).abs() > 1.0
+                    {
+                        glass_pill(g, false)
+                            .key("xm-reset-cols")
+                            .h(22.0)
+                            .px(8.0)
+                            .on_press(|s: &mut AppState| s.reset_track_col_widths())
+                            .child(
+                                text("重置列宽")
+                                    .font(TextStyle::new(10.5, 500.0))
+                                    .color(g.text_secondary),
+                            )
+                    } else {
+                        el()
+                    },
+                ),
         )
-        .child(scrollable_box_xy("xm-tracks-scroll", k, tracks_col));
+        .child(scrollable_box_xy("xm-tracks-scroll", k, tracks_col))
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(8.0)
+                .child(
+                    Button::new("上一页")
+                        .variant(ButtonVariant::Outline)
+                        .control_size(ControlSize::Regular)
+                        .disabled(s.xm_page <= 1)
+                        .on_press(|s: &mut AppState| {
+                            if s.xm_page > 1 {
+                                s.xm_page -= 1;
+                            }
+                        })
+                        .build(k)
+                        .key("xm-prev-page"),
+                )
+                .child(page_select)
+                .child(
+                    text(format!("/ {total_pages}"))
+                        .font(TextStyle::new(12.0, 500.0))
+                        .color(g.text_muted),
+                )
+                .child(
+                    Button::new("下一页")
+                        .variant(ButtonVariant::Outline)
+                        .control_size(ControlSize::Regular)
+                        .disabled(s.xm_page >= total_pages)
+                        .on_press(|s: &mut AppState| {
+                            if s.xm_page < s.xm_total_pages() {
+                                s.xm_page += 1;
+                            }
+                        })
+                        .build(k)
+                        .key("xm-next-page"),
+                )
+                .child(el().grow(1.0))
+                .child(
+                    glass_pill(g, true)
+                        .key("xm-download-selected")
+                        .h(30.0)
+                        .px(14.0)
+                        .on_press(|s: &mut AppState| s.xm_download_selected())
+                        .child(text("下载选中").font(TextStyle::new(12.0, 600.0)).color(g.accent_contrast)),
+                )
+                .child(
+                    glass_pill(g, false)
+                        .key("xm-refetch-all")
+                        .h(30.0)
+                        .px(12.0)
+                        .on_press(|s: &mut AppState| {
+                            if !s.xm_loading {
+                                s.xm_refetch_album();
+                            }
+                        })
+                        .child(
+                            text(if s.xm_loading { "获取中..." } else { "重新获取" })
+                                .font(TextStyle::new(12.0, 500.0))
+                                .color(g.text_primary),
+                        ),
+                ),
+        );
 
     if s.xm_login_open {
         let tab = s.xm_login_tab;
