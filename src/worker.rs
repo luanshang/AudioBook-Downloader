@@ -626,7 +626,7 @@ impl Worker {
         } else {
             "auth"
         };
-        let cache_key = format!("ximalaya_search\x1f{mode_tag}\x1f{}", keyword.trim().to_lowercase());
+        let cache_key = format!("ximalaya_search_v2\x1f{mode_tag}\x1f{}", keyword.trim().to_lowercase());
         self.spawn(move |tx, waker, cache| {
             if !force_refresh {
                 if let Ok(guard) = cache.lock() {

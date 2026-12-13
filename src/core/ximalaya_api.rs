@@ -115,22 +115,58 @@ impl XimalayaClient {
         Err("无法识别专辑网址/ID".into())
     }
 
-    /// 免登录公开搜索喜马拉雅专辑（基于 `searchwsa.ximalaya.com/front/v1`）。
+    /// 公开/登录态搜索喜马拉雅专辑：
+    /// 优先调用 `www.ximalaya.com/revision/search`（完整返回含 VIP 与免费在内的全部专辑且按官方相关性排序），
+    /// 若不可用则自动回退至 `searchwsa.ximalaya.com/front/v1`（显式关闭 `paidFilter=false` 避免过滤掉付费/VIP 专辑）。
     pub fn search_albums(&self, keyword: &str, page: usize, rows: usize) -> Result<Vec<XimalayaSearchItem>, String> {
         let kw = keyword.trim();
         if kw.is_empty() {
             return Ok(Vec::new());
         }
-        let url = format!("{SEARCH_BASE}/front/v1");
+        let page_s = page.max(1).to_string();
+        let rows_s = rows.clamp(1, 30).to_string();
+
+        // 1. 主接口：www.ximalaya.com/revision/search
+        let primary_url = format!("{WWW_BASE}/revision/search");
+        if let Ok(resp) = self
+            .client
+            .get(&primary_url)
+            .query(&[
+                ("core", "album".to_string()),
+                ("kw", kw.to_string()),
+                ("page", page_s.clone()),
+                ("rows", rows_s.clone()),
+            ])
+            .headers(self.headers())
+            .send()
+        {
+            if resp.status().is_success() {
+                if let Ok(data) = resp.json::<Value>() {
+                    if let Some(docs) = data
+                        .pointer("/data/result/response/docs")
+                        .and_then(Value::as_array)
+                    {
+                        let parsed = Self::parse_search_docs(docs);
+                        if !parsed.is_empty() {
+                            return Ok(parsed);
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. 备用接口：searchwsa.ximalaya.com/front/v1（paidFilter=false 不过滤 VIP 专辑）
+        let fallback_url = format!("{SEARCH_BASE}/front/v1");
         let resp = self
             .client
-            .get(&url)
+            .get(&fallback_url)
             .query(&[
                 ("kw", kw.to_string()),
                 ("core", "album".into()),
-                ("page", page.max(1).to_string()),
-                ("rows", rows.clamp(1, 30).to_string()),
+                ("page", page_s),
+                ("rows", rows_s),
                 ("device", "android".into()),
+                ("paidFilter", "false".into()),
                 ("spellchecker", "true".into()),
                 ("condition", "relation".into()),
             ])
@@ -146,7 +182,10 @@ impl XimalayaClient {
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default();
+        Ok(Self::parse_search_docs(&docs))
+    }
 
+    fn parse_search_docs(docs: &[Value]) -> Vec<XimalayaSearchItem> {
         let mut out = Vec::with_capacity(docs.len());
         for doc in docs {
             let album_id = match doc.get("id") {
@@ -192,7 +231,7 @@ impl XimalayaClient {
                 intro,
             });
         }
-        Ok(out)
+        out
     }
 
     /// 生成喜马拉雅官方网页扫码登录二维码（返回 `qrId` 与 PNG 图片字节）。

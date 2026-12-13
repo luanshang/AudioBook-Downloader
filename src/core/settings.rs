@@ -158,6 +158,7 @@ pub struct AppConfig {
     pub qidian_mode: String,
     pub qidian_auth: Map<String, Value>,
     pub ximalaya_cookie: String,
+    pub ximalaya_nickname: String,
     /// 书架收藏的专辑列表
     pub bookshelf: Vec<BookshelfItem>,
     /// 书架展示方式（旧字段兼容）："spine" | "3d" | "list"
@@ -216,6 +217,7 @@ impl Default for AppConfig {
             qidian_mode: "web".to_string(),
             qidian_auth: Map::new(),
             ximalaya_cookie: String::new(),
+            ximalaya_nickname: String::new(),
             bookshelf: Vec::new(),
             bookshelf_view_mode: "spine".to_string(),
             bookshelf_settings: BookshelfSettings::default(),

@@ -517,6 +517,7 @@ impl AppState {
         let save_dir = config.save_dir.clone();
         let lrts_cookie = config.lrts_cookie.clone();
         let xm_cookie = config.ximalaya_cookie.clone();
+        let xm_nickname = config.ximalaya_nickname.clone();
         let qd_cookie = config.qidian_cookie.clone();
         let qd_auth_text = if config.qidian_auth.is_empty() {
             String::new()
@@ -658,7 +659,7 @@ impl AppState {
             xm_qr_status: String::new(),
             xm_qr_loading: false,
             xm_qr_cancel: Arc::new(AtomicBool::new(true)),
-            xm_user_name: String::new(),
+            xm_user_name: xm_nickname,
 
             qd_search_input: TextEdit::new(""),
             qd_searching: false,
@@ -3175,12 +3176,13 @@ impl AppState {
                         if !cookie.is_empty() {
                             self.config.ximalaya_cookie = cookie.clone();
                             self.xm_cookie_edit = TextEdit::new(&cookie);
-                            self.worker.save_config_async(self.config.clone());
                         }
+                        self.config.ximalaya_nickname = nickname.clone();
+                        self.worker.save_config_async(self.config.clone());
                         self.xm_user_name = nickname.clone();
                         self.xm_login_open = false;
                         self.xm_status = format!("喜马拉雅扫码登录成功（{nickname}）");
-                        self.push_toast_now(format!("喜马拉雅扫码登录成功（{nickname}），窗口已自动关闭"));
+                        self.push_toast_now(format!("喜马拉雅扫码登录成功（{nickname}），已持久化保存并自动关闭窗口"));
                     }
                     Err(e) => {
                         self.xm_qr_status = format!("轮询异常：{e}");
