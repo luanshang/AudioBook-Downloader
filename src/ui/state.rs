@@ -398,6 +398,7 @@ pub struct AppState {
     track_title_col_drag_start: f32,
     pub track_dur_col_w: f32,
     track_dur_col_drag_start: f32,
+    pub select_all_hover: Option<Platform>,
     pub lrts_sort: TrackSort,
     pub xm_sort: TrackSort,
     pub qd_sort: TrackSort,
@@ -613,6 +614,7 @@ impl AppState {
             track_title_col_drag_start: 440.0,
             track_dur_col_w: 72.0,
             track_dur_col_drag_start: 72.0,
+            select_all_hover: None,
             lrts_sort: TrackSort::default(),
             xm_sort: TrackSort::default(),
             qd_sort: TrackSort::default(),
@@ -2791,6 +2793,44 @@ impl AppState {
         let start = (self.qd_page.saturating_sub(1)) * self.qd_page_size;
         let end = (start + self.qd_page_size).min(self.qd_chapters.len());
         start..end
+    }
+
+    pub fn qd_is_page_all_checked(&self) -> bool {
+        let r = self.qd_page_range();
+        if r.is_empty() {
+            return false;
+        }
+        let sorted = self.qd_sorted_indices();
+        sorted[r].iter().all(|&idx| self.qd_chapters[idx].checked)
+    }
+
+    pub fn qd_toggle_page_checked(&mut self) {
+        let target = !self.qd_is_page_all_checked();
+        let r = self.qd_page_range();
+        let sorted = self.qd_sorted_indices();
+        for &idx in &sorted[r] {
+            if let Some(ch) = self.qd_chapters.get_mut(idx) {
+                ch.checked = target;
+            }
+        }
+    }
+
+    pub fn is_page_all_checked(&self, platform: Platform) -> bool {
+        match platform {
+            Platform::Lrts => self.lrts_is_page_all_checked(),
+            Platform::Ximalaya => self.xm_is_page_all_checked(),
+            Platform::Qidian => self.qd_is_page_all_checked(),
+            Platform::Local => false,
+        }
+    }
+
+    pub fn toggle_page_all_checked(&mut self, platform: Platform) {
+        match platform {
+            Platform::Lrts => self.lrts_toggle_page_checked(),
+            Platform::Ximalaya => self.xm_toggle_page_checked(),
+            Platform::Qidian => self.qd_toggle_page_checked(),
+            Platform::Local => {}
+        }
     }
 
     pub fn qd_play_chapter(&mut self, idx: usize) {

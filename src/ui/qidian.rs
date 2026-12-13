@@ -7,8 +7,8 @@ use crate::ui::{
 };
 use rune::{Cursor, El, TextStyle, Tx, col, el, row, text};
 use rune_kit::{
-    Button, ButtonVariant, ControlSize, Dialog, Kit, RadioItem, Select, SelectAppearance, Spinner,
-    TextArea, TextInput,
+    Button, ButtonVariant, Checkbox, ControlSize, Dialog, Kit, RadioItem, Select,
+    SelectAppearance, Spinner, TextArea, TextInput,
 };
 
 pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
@@ -181,19 +181,22 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
     let total_pages = s.qd_total_pages();
     let sorted_indices = s.qd_sorted_indices();
     let title_w = s.track_title_col_w;
-    let table_w = (20.0 + 44.0 + title_w + 180.0).max(580.0);
+    let table_w = (20.0 + 18.0 + 8.0 + 44.0 + title_w + 180.0).max(606.0);
     let mut ch_col = col()
         .w(table_w)
         .gap(5.0)
         .child(track_table_header(
+            s,
+            k,
             g,
+            layer,
             crate::worker::Platform::Qidian,
             "qd",
             "标题",
             title_w,
             s.track_dur_col_w,
             s.qd_sort,
-            false,
+            true,
             false,
             table_w,
         ));
@@ -221,20 +224,38 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                     .px(10.0)
                     .gap(8.0)
                     .center_y()
-                    .cursor(Cursor::Pointer)
-                    .on_press(move |s: &mut AppState| s.qd_play_chapter(idx))
                     .child(
-                        text(format!("{:03}", idx + 1))
-                            .font(TextStyle::new(11.5, 500.0).features("'tnum' 1"))
-                            .color(g.text_muted)
-                            .w(44.0),
+                        Checkbox::new(ch.checked)
+                            .on_toggle(move |s: &mut AppState| {
+                                if let Some(c) = s.qd_chapters.get_mut(idx) {
+                                    c.checked = !c.checked;
+                                }
+                            })
+                            .build(k)
+                            .key(format!("qd-chk-{idx}")),
                     )
                     .child(
-                        text(&ch.title)
-                            .font(TextStyle::new(13.0, if selected { 600.0 } else { 400.0 }))
-                            .color(g.text_primary)
-                            .w(title_w)
-                            .truncate(),
+                        row()
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .h_full()
+                            .center_y()
+                            .gap(8.0)
+                            .cursor(Cursor::Pointer)
+                            .on_press(move |s: &mut AppState| s.qd_play_chapter(idx))
+                            .child(
+                                text(format!("{:03}", idx + 1))
+                                    .font(TextStyle::new(11.5, 500.0).features("'tnum' 1"))
+                                    .color(g.text_muted)
+                                    .w(44.0),
+                            )
+                            .child(
+                                text(&ch.title)
+                                    .font(TextStyle::new(13.0, if selected { 600.0 } else { 400.0 }))
+                                    .color(g.text_primary)
+                                    .w(title_w)
+                                    .truncate(),
+                            ),
                     ),
             );
         }

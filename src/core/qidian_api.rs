@@ -23,6 +23,8 @@ pub struct QidianChapter {
     pub title: String,
     pub adid: String,
     pub acid: String,
+    #[serde(default)]
+    pub checked: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -198,6 +200,7 @@ impl QidianClient {
                 title: str_any(c, &["title", "chapterName"]),
                 adid: resolved_adid.clone(),
                 acid: id_any(c, &["acid", "id"]),
+                checked: false,
             })
             .collect();
 

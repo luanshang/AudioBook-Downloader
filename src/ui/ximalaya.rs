@@ -285,7 +285,10 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
         .w(table_w)
         .gap(5.0)
         .child(track_table_header(
+            s,
+            k,
             g,
+            layer,
             crate::worker::Platform::Ximalaya,
             "xm",
             "标题",
@@ -461,13 +464,6 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                 .w_full()
                 .center_y()
                 .gap(10.0)
-                .child(
-                    Checkbox::new(s.xm_is_page_all_checked())
-                        .label("全选本页")
-                        .on_toggle(|s: &mut AppState| s.xm_toggle_page_checked())
-                        .build(k)
-                        .key("xm-select-page-all"),
-                )
                 .child(
                     text("每页 50 集 · 拖动表头竖线可调列宽 · Shift+滚轮横向滚动")
                         .font(TextStyle::new(11.5, 400.0))

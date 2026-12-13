@@ -19,7 +19,7 @@ use crate::ui::state::{AppState, TrackSort, TrackSortField};
 use crate::worker::Platform;
 use rune::tok::motion;
 use rune::{Color, Cursor, Drag, El, Image, ScrollSpec, SurfaceFit, TextStyle, Tx, col, el, row, text};
-use rune_kit::{Kit, ScrollBar, Slider};
+use rune_kit::{Checkbox, Kit, ScrollBar, Slider, Tooltip, TooltipAppearance};
 
 pub const DISCLAIMER_SHORT: &str = "本软件仅提供网络资料检索、播放和下载工具。用户必须确保所有操作及下载内容合法合规，并自行承担因侵权、传播、商业使用、账号共享、第三方网站或网络服务引发的全部责任。下载内容仅限合法的学习交流用途，请尊重作者版权并支持原创。完整条款可在设置页面的“版权与免责声明”中查看。使用本软件即表示你已阅读并同意相关声明。";
 
@@ -147,10 +147,13 @@ pub fn col_resize_handle(
         )
 }
 
-/// 曲目/章节列表粘性可拉伸表头（含可排序「序号」「时长」、可拖拽拉伸「标题」「时长」及「状态」，横向滚动时与下方行严格对齐）。
+/// 曲目/章节列表粘性可拉伸表头（含表头「全选本页」勾选框与悬停说明、可排序「序号」「时长」、可拖拽拉伸「标题」「时长」及「状态」，横向滚动时与下方行严格对齐）。
 #[allow(clippy::too_many_arguments)]
 pub fn track_table_header(
+    s: &AppState,
+    k: &Kit,
     g: &GlassTheme,
+    layer: &mut Vec<El>,
     platform: Platform,
     key_prefix: &'static str,
     title_label: &'static str,
@@ -213,7 +216,32 @@ pub fn track_table_header(
         .sticky_top(0.0);
 
     if has_checkbox {
-        hdr = hdr.child(el().w(18.0));
+        let checked = s.is_page_all_checked(platform);
+        let tip_text = "全选本页：勾选或取消当前页的全部节目，便于批量操作或下载选中（仅影响当前页）。";
+        let chk = row()
+            .key(format!("{key_prefix}-select-page-all"))
+            .w(18.0)
+            .h(24.0)
+            .center()
+            .on_hover_change(move |s: &mut AppState, hovered: bool, _: &mut Tx| {
+                if hovered {
+                    s.select_all_hover = Some(platform);
+                } else if s.select_all_hover == Some(platform) {
+                    s.select_all_hover = None;
+                }
+            })
+            .child(
+                Checkbox::new(checked)
+                    .on_toggle(move |s: &mut AppState| s.toggle_page_all_checked(platform))
+                    .build(k),
+            );
+        let chk_with_tip = Tooltip::new(format!("{key_prefix}-select-page-all-tip"))
+            .appearance(TooltipAppearance::Compact)
+            .label(tip_text)
+            .open(s.select_all_hover == Some(platform))
+            .trigger(chk)
+            .build(k, layer);
+        hdr = hdr.child(chk_with_tip);
     }
 
     hdr = hdr
