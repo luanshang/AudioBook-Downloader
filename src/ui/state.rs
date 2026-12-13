@@ -17,7 +17,9 @@ use crate::core::ximalaya_api::{
 };
 use crate::player::AudioPlayer;
 use crate::ui::login_config::{LoginConfigPlatform, smart_parse_login_input};
-use crate::worker::{LrtsLoadMode, Platform, Worker, WorkerEvent, XimalayaLoadMode};
+use crate::worker::{
+    DownloadTaskRecord, LrtsLoadMode, Platform, Worker, WorkerEvent, XimalayaLoadMode,
+};
 use rune::{
     ColorScheme, Drag, Image, ImageCache, Key, KeyEvent, Phase, Player, PointerButton, TextEdit,
     Tx, Waker,
@@ -35,6 +37,7 @@ pub enum NavPage {
     Lrts,
     Ximalaya,
     Qidian,
+    Downloads,
     Guide,
     Settings,
 }
@@ -421,6 +424,9 @@ pub struct AppState {
     pub custom_bg_video: Option<Player>,
     pub wallpaper_status: String,
 
+    // 下载进度任务队列（跨平台实时进度与错误详情）
+    pub download_tasks: Vec<DownloadTaskRecord>,
+
     // 概览统计（后台扫描）
     pub local_audio_count: usize,
     pub local_audio_bytes: u64,
@@ -636,6 +642,8 @@ impl AppState {
             custom_bg_image: None,
             custom_bg_video: None,
             wallpaper_status: String::new(),
+
+            download_tasks: Vec::new(),
 
             local_audio_count: 0,
             local_audio_bytes: 0,
@@ -3407,6 +3415,16 @@ impl AppState {
         for ev in self.worker.drain() {
             changed = true;
             match ev {
+                WorkerEvent::DownloadTaskUpdate(rec) => {
+                    if let Some(slot) = self.download_tasks.iter_mut().find(|t| t.key == rec.key) {
+                        *slot = rec;
+                    } else {
+                        self.download_tasks.push(rec);
+                        if self.download_tasks.len() > 200 {
+                            self.download_tasks.remove(0);
+                        }
+                    }
+                }
                 WorkerEvent::LrtsSearchDone(res) => {
                     self.lrts_searching = false;
                     match res {

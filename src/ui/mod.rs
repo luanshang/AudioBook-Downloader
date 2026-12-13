@@ -1,4 +1,5 @@
 pub mod bookshelf;
+pub mod downloads;
 pub mod glass;
 pub mod guide;
 pub mod login_config;

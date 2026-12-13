@@ -7,12 +7,12 @@
 
 use crate::ui::glass::{
     GlassTheme, equalizer_bars, glass_badge, glass_modal_panel, glass_squircle, icon_book,
-    icon_guide, icon_home, icon_key, icon_moon, icon_sun,
+    icon_guide, icon_home, icon_import, icon_key, icon_moon, icon_sun,
 };
 use crate::ui::state::{AppState, NavPage};
 use crate::ui::{
-    DISCLAIMER_SHORT, bookshelf, fmt_duration, guide, login_config, lrts, overview, qidian,
-    scrollable_box, settings, svg_icon, wallpaper, ximalaya,
+    DISCLAIMER_SHORT, bookshelf, downloads, fmt_duration, guide, login_config, lrts, overview,
+    qidian, scrollable_box, settings, svg_icon, wallpaper, ximalaya,
 };
 use rune::tok::motion;
 use rune::{
@@ -141,6 +141,74 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
 
     // Prism 侧栏底部实时状态卡（.speedcard 风格）
     let status_card = build_sidebar_status_card(s, &g);
+
+    // 侧栏左下角（「登录配置」正上方）：「下载进度」独立页面入口
+    let downloads_active = s.page == NavPage::Downloads;
+    let active_dl_cnt = s
+        .download_tasks
+        .iter()
+        .filter(|t| t.status == "下载中" || t.status.starts_with("转码"))
+        .count();
+    let failed_dl_cnt = s
+        .download_tasks
+        .iter()
+        .filter(|t| t.status == "失败")
+        .count();
+    let dl_hint = if active_dl_cnt > 0 {
+        format!("{active_dl_cnt} 进行中")
+    } else if failed_dl_cnt > 0 {
+        format!("{failed_dl_cnt} 失败")
+    } else if !s.download_tasks.is_empty() {
+        format!("{} 条", s.download_tasks.len())
+    } else {
+        "队列 · 报错".to_string()
+    };
+    let side_downloads = row()
+        .w_full()
+        .px(8.0)
+        .pb(6.0)
+        .child(
+            row()
+                .key("nav-downloads")
+                .role("tab")
+                .label("下载进度")
+                .w_full()
+                .h(32.0)
+                .px(10.0)
+                .gap(8.0)
+                .center_y()
+                .radius(if g.is_liquid { 10.0 } else { 8.0 })
+                .fill(if downloads_active { g.accent_soft } else { g.surface_pill })
+                .hover(g.surface_row_hover)
+                .border(1.0, if downloads_active { g.accent_border } else { g.rim_subtle })
+                .cursor(Cursor::Pointer)
+                .motion(motion::SNAPPY)
+                .on_press(|s: &mut AppState| {
+                    s.settings_open = false;
+                    s.navigate_to(NavPage::Downloads);
+                })
+                .child(icon_import(
+                    15.0,
+                    if downloads_active { g.accent } else { g.text_secondary },
+                ))
+                .child(
+                    text("下载进度")
+                        .font(TextStyle::new(12.5, if downloads_active { 600.0 } else { 500.0 }))
+                        .color(g.text_primary)
+                        .grow(1.0),
+                )
+                .child(
+                    text(dl_hint)
+                        .font(TextStyle::new(10.0, 500.0))
+                        .color(if failed_dl_cnt > 0 {
+                            g.danger
+                        } else if active_dl_cnt > 0 {
+                            g.warning
+                        } else {
+                            g.text_muted
+                        }),
+                ),
+        );
 
     // 侧栏左下角（「使用说明」正上方）：「登录配置」快捷入口（智能解析 + 手动 JSON 键值对）
     let login_cfg_active = s.login_cfg_open;
@@ -294,6 +362,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let sidebar = sidebar
         .child(brand)
         .child(nav_col)
+        .child(side_downloads)
         .child(side_login_cfg)
         .child(side_guide)
         .child(status_card)
@@ -341,6 +410,10 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             } else {
                 format!("已加载 {} 章", s.qd_chapters.len())
             },
+        ),
+        NavPage::Downloads => (
+            "下载进度".to_string(),
+            format!("实时队列与错误详情 · 共 {} 条记录", s.download_tasks.len()),
         ),
         NavPage::Guide => (
             "使用说明".to_string(),
@@ -416,6 +489,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         NavPage::Lrts => lrts::view(s, &k, &g, &mut layer),
         NavPage::Ximalaya => ximalaya::view(s, &k, &g, &mut layer),
         NavPage::Qidian => qidian::view(s, &k, &g, &mut layer),
+        NavPage::Downloads => downloads::view(s, &k, &g),
         NavPage::Guide => guide::view(s, &k, &g),
         NavPage::Settings => overview::view(s, &k, &g),
     }

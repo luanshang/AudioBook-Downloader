@@ -1132,8 +1132,9 @@ impl XimalayaClient {
             .map(|d| d.as_millis())
             .unwrap_or(0);
         let ts_str = ts.to_string();
+        let mpay_err: Option<String>;
         let mpay_url = format!("https://mpay.ximalaya.com/mobile/track/pay/{track_id}/{ts}");
-        if let Ok(resp) = self
+        match self
             .client
             .get(&mpay_url)
             .query(&[
@@ -1144,39 +1145,71 @@ impl XimalayaClient {
             .headers(self.headers())
             .send()
         {
-            if resp.status().is_success() {
-                if let Ok(data) = resp.json::<Value>() {
-                    if data.get("ret").and_then(Value::as_i64) == Some(0) {
-                        let raw_domain = data.get("domain").and_then(Value::as_str).unwrap_or("");
-                        let domain = if raw_domain == "http://audiopay.cos.xmcdn.com" {
-                            "https://audiopay.cos.xmcdn.com"
-                        } else if raw_domain.contains("audio.pay.xmcdn.com") {
-                            "https://vod.xmcdn.com"
-                        } else {
-                            raw_domain
-                        };
-                        let api_ver = data
-                            .get("apiVersion")
-                            .and_then(Value::as_str)
-                            .unwrap_or("1.0.0");
-                        let seed = data.get("seed").and_then(Value::as_u64).unwrap_or(0);
-                        let file_id = data.get("fileId").and_then(Value::as_str).unwrap_or("");
-                        let ep = data.get("ep").and_then(Value::as_str).unwrap_or("");
-                        let duration = data.get("duration").and_then(Value::as_u64).unwrap_or(0);
-                        if let Some(url) =
-                            build_mpay_audio_url(domain, api_ver, seed, file_id, ep, duration)
-                        {
-                            if !auto_downgrade || !is_encrypted_audio_url(&url) {
-                                return Ok(url);
+            Ok(resp) => {
+                let status = resp.status();
+                if status.is_success() {
+                    match resp.json::<Value>() {
+                        Ok(data) => {
+                            let ret = data.get("ret").and_then(Value::as_i64).unwrap_or(-1);
+                            if ret == 0 {
+                                let raw_domain =
+                                    data.get("domain").and_then(Value::as_str).unwrap_or("");
+                                let domain = if raw_domain == "http://audiopay.cos.xmcdn.com" {
+                                    "https://audiopay.cos.xmcdn.com"
+                                } else if raw_domain.contains("audio.pay.xmcdn.com") {
+                                    "https://vod.xmcdn.com"
+                                } else {
+                                    raw_domain
+                                };
+                                let api_ver = data
+                                    .get("apiVersion")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("1.0.0");
+                                let seed = data.get("seed").and_then(Value::as_u64).unwrap_or(0);
+                                let file_id =
+                                    data.get("fileId").and_then(Value::as_str).unwrap_or("");
+                                let ep = data.get("ep").and_then(Value::as_str).unwrap_or("");
+                                let duration =
+                                    data.get("duration").and_then(Value::as_u64).unwrap_or(0);
+                                if let Some(url) = build_mpay_audio_url(
+                                    domain, api_ver, seed, file_id, ep, duration,
+                                ) {
+                                    if !auto_downgrade || !is_encrypted_audio_url(&url) {
+                                        return Ok(url);
+                                    }
+                                    mpay_err = Some(
+                                        "mpay 返回加密音频，已开启自动降级尝试备用音质".into(),
+                                    );
+                                } else {
+                                    let auth = data
+                                        .get("isAuthorized")
+                                        .and_then(Value::as_bool)
+                                        .unwrap_or(false);
+                                    mpay_err = Some(format!(
+                                        "mpay 未返回可用音频地址（isAuthorized={auth}, fileId为空={}）",
+                                        file_id.is_empty()
+                                    ));
+                                }
+                            } else {
+                                let msg = data
+                                    .get("msg")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("未知错误");
+                                mpay_err = Some(format!("mpay 返回 ret={ret}：{msg}"));
                             }
                         }
+                        Err(e) => mpay_err = Some(format!("解析 mpay 响应失败：{e}")),
                     }
+                } else {
+                    mpay_err = Some(format!("mpay HTTP {status}"));
                 }
             }
+            Err(e) => mpay_err = Some(format!("请求 mpay 失败：{e}")),
         }
 
-        // 3. 备用接口：mobile-playpage/track/v3/baseInfo/{ts}?device=web&trackId={track_id}&trackQualityLevel={q}
-        let q_level = quality.clamp(1, 4).to_string();
+        // 3. 备用接口：mobile-playpage/track/v3/baseInfo/{ts}?device=web&trackId={track_id}&trackQualityLevel={0..=3}
+        // 注：官方 trackQualityLevel 从 0 开始（0=标准24k, 1=高清64k, 2=超高128k, 3=无损256k）
+        let q_level = (quality.clamp(1, 4) - 1).to_string();
         let url = format!("{WWW_BASE}/mobile-playpage/track/v3/baseInfo/{ts}");
         let resp = self
             .client
@@ -1197,11 +1230,15 @@ impl XimalayaClient {
             .pointer("/data/playPathList")
             .and_then(Value::as_array)
             .ok_or_else(|| {
-                let msg = data
+                let base_msg = data
                     .get("msg")
                     .and_then(Value::as_str)
-                    .unwrap_or("未找到播放路径（该节目可能需要登录或开通 VIP）");
-                msg.to_string()
+                    .unwrap_or("未找到播放路径");
+                if let Some(me) = mpay_err {
+                    format!("{me}；备用接口：{base_msg}")
+                } else {
+                    format!("{base_msg}（该节目可能需要登录或开通 VIP）")
+                }
             })?;
         if play_paths.is_empty() {
             return Err("未找到播放路径".into());

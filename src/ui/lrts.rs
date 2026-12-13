@@ -27,10 +27,23 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
 
     // 顶部玻璃工具条
     let q_idx = (s.lrts_quality.clamp(1, 3) - 1) as usize;
+    let fit_w = |lbl: &str| -> f32 {
+        let tw: f32 = lbl
+            .chars()
+            .map(|c| if c.is_ascii() { 7.4 } else { 13.4 })
+            .sum();
+        (tw + 52.0).max(152.0)
+    };
+    let trigger_w = fit_w(LRTS_QUALITIES[q_idx]);
+    let menu_w = LRTS_QUALITIES
+        .iter()
+        .map(|l| fit_w(l))
+        .fold(trigger_w, f32::max);
     let quality_select = Select::new("lrts-quality", &LRTS_QUALITIES)
         .label("音质选择")
         .appearance(SelectAppearance::Field)
-        .width(152.0)
+        .width(trigger_w)
+        .menu_width(menu_w)
         .current(Some(LRTS_QUALITIES[q_idx]))
         .open(s.open_select == Some(OpenSelect::LrtsQuality))
         .on_toggle(|s: &mut AppState| {

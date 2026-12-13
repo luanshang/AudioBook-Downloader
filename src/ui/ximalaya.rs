@@ -20,12 +20,26 @@ const XM_QUALITIES: [&str; 4] = [
     "无损音质（每条约5-25M）【VIP专享】",
 ];
 
+fn fit_select_width(label: &str) -> f32 {
+    let text_w: f32 = label
+        .chars()
+        .map(|c| if c.is_ascii() { 7.4 } else { 13.4 })
+        .sum();
+    (text_w + 52.0).max(140.0)
+}
+
 pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
     let q_idx = (s.xm_quality.clamp(1, 4) - 1) as usize;
+    let trigger_w = fit_select_width(XM_QUALITIES[q_idx]);
+    let menu_w = XM_QUALITIES
+        .iter()
+        .map(|l| fit_select_width(l))
+        .fold(trigger_w, f32::max);
     let quality_select = Select::new("xm-quality", &XM_QUALITIES)
         .label("音质选择")
         .appearance(SelectAppearance::Field)
-        .width(235.0)
+        .width(trigger_w)
+        .menu_width(menu_w)
         .current(Some(XM_QUALITIES[q_idx]))
         .open(s.open_select == Some(OpenSelect::XimalayaQuality))
         .on_toggle(|s: &mut AppState| {
