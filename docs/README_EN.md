@@ -66,7 +66,7 @@ Download the latest bilingual Windows installer (`AudioBook Downloader-v*-setup.
 # Run in development
 cargo run
 
-# Run unit tests and Rune headless UI tests (14 tests)
+# Run unit tests and Rune headless UI tests (15 tests)
 cargo test --offline
 
 # Build release binary
@@ -76,7 +76,7 @@ cargo build --release --offline
 python build\packaging\build_all.py --offline
 ```
 
-The installer is written to `Release/AudioBook Downloader-v0.0.6-setup.exe` (`Release/` is gitignored; official binaries are published on [GitHub Releases](https://github.com/luanshang/AudioBook-Downloader/releases/latest)).
+The installer is written to `Release/AudioBook Downloader-v0.0.7-setup.exe` (`Release/` is gitignored; official binaries are published on [GitHub Releases](https://github.com/luanshang/AudioBook-Downloader/releases/latest)).
 
 ## Authentication & Secrets
 

@@ -10,7 +10,7 @@ use crate::core::settings::{
     ensure_dir, local_cover_cache_path, local_spine_cache_path, normalize_cookie,
     resolve_download_dir, spine_cache_path, write_lrts_auth_file,
 };
-use crate::core::ximalaya_api::XimalayaTrack;
+use crate::core::ximalaya_api::{XimalayaClient, XimalayaSearchItem, XimalayaTrack};
 use crate::player::AudioPlayer;
 use crate::ui::login_config::{LoginConfigPlatform, smart_parse_login_input};
 use crate::worker::{LrtsLoadMode, Platform, Worker, WorkerEvent};
@@ -436,6 +436,9 @@ pub struct AppState {
     // 喜马拉雅状态
     pub xm_url_input: TextEdit,
     pub xm_quality: i32, // 1=标准 2=高清
+    pub xm_searching: bool,
+    pub xm_results: Vec<XimalayaSearchItem>,
+    pub xm_selected_result: Option<usize>,
     pub xm_loading: bool,
     pub xm_album_id: String,
     pub xm_album_title: String,
@@ -614,6 +617,9 @@ impl AppState {
 
             xm_url_input: TextEdit::new(""),
             xm_quality: 1,
+            xm_searching: false,
+            xm_results: Vec::new(),
+            xm_selected_result: None,
             xm_loading: false,
             xm_album_id: String::new(),
             xm_album_title: String::new(),
@@ -2399,17 +2405,47 @@ impl AppState {
     }
 
     // ------------------------------------------------------------------ //
-    // 喜马拉雅操作
+    // 喜马拉雅操作（支持免登录关键词搜索 + 专辑网址/ID 直解析）
     // ------------------------------------------------------------------ //
     pub fn xm_do_parse(&mut self, force_refresh: bool) {
         let input = self.xm_url_input.text.trim().to_string();
         if input.is_empty() {
-            self.xm_status = "请输入喜马拉雅专辑网址或 ID".into();
+            self.xm_status = "请输入搜索关键词，或粘贴喜马拉雅专辑网址 / ID".into();
             return;
         }
+        if XimalayaClient::extract_album_id(&input).is_ok() {
+            self.xm_loading = true;
+            self.xm_status = if force_refresh { "刷新分析中..." } else { "分析中..." }.into();
+            self.worker
+                .parse_ximalaya_album(self.config.clone(), input, force_refresh);
+        } else {
+            self.xm_searching = true;
+            self.xm_status = if force_refresh {
+                "正在重新搜索喜马拉雅专辑..."
+            } else {
+                "正在免登录搜索喜马拉雅专辑..."
+            }
+            .into();
+            self.worker
+                .search_ximalaya(self.config.clone(), input, force_refresh);
+        }
+    }
+
+    pub fn xm_select_album(&mut self, idx: usize) {
+        let Some(item) = self.xm_results.get(idx).cloned() else {
+            return;
+        };
+        self.xm_selected_result = Some(idx);
+        self.xm_album_id = item.album_id.clone();
+        self.xm_album_title = item.title;
+        self.xm_album_cover = item.cover;
+        self.xm_album_intro = item.intro;
+        self.xm_tracks.clear();
+        self.xm_current_track = None;
         self.xm_loading = true;
-        self.xm_status = if force_refresh { "刷新分析中..." } else { "分析中..." }.into();
-        self.worker.parse_ximalaya_album(self.config.clone(), input, force_refresh);
+        self.xm_status = format!("正在加载专辑：{}...", self.xm_album_title);
+        self.worker
+            .parse_ximalaya_album(self.config.clone(), item.album_id, false);
     }
 
     pub fn xm_play_track(&mut self, idx: usize) {
@@ -2929,6 +2965,26 @@ impl AppState {
                 }
                 WorkerEvent::LrtsDownloadFinished(msg) => {
                     self.lrts_status = msg;
+                }
+                WorkerEvent::XimalayaSearchDone(res) => {
+                    self.xm_searching = false;
+                    match res {
+                        Ok((items, cached)) => {
+                            let n = items.len();
+                            let cover_pairs: Vec<(String, String)> = items
+                                .iter()
+                                .map(|it| (it.album_id.clone(), it.cover.clone()))
+                                .collect();
+                            self.xm_results = items;
+                            self.xm_selected_result = None;
+                            self.ensure_search_covers("ximalaya", &cover_pairs, !cached);
+                            self.xm_status = format!(
+                                "搜索完成：{n} 条{}",
+                                if cached { "（缓存）" } else { "（免登录公开搜索）" }
+                            );
+                        }
+                        Err(e) => self.xm_status = format!("喜马拉雅搜索失败：{e}"),
+                    }
                 }
                 WorkerEvent::XimalayaAlbumLoaded(res) => {
                     self.xm_loading = false;

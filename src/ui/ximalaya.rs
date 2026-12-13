@@ -4,7 +4,8 @@ use crate::core::settings::normalize_cookie;
 use crate::ui::glass::{GlassTheme, glass_badge, glass_card, glass_pill, glass_row};
 use crate::ui::state::{AppState, OpenSelect};
 use crate::ui::{
-    album_cover_thumb, fmt_duration, player_bar, scrollable_box_xy, track_table_header,
+    album_cover_thumb, fmt_duration, player_bar, scrollable_box, scrollable_box_xy,
+    track_table_header,
 };
 use rune::{Color, Cursor, El, TextStyle, Tx, col, el, row, text};
 use rune_kit::{
@@ -97,8 +98,8 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                 .gap(8.0)
                 .child(
                     TextInput::new(&s.xm_url_input)
-                        .label("喜马拉雅专辑网址或ID")
-                        .placeholder("输入喜马拉雅专辑网址或 ID（如 https://www.ximalaya.com/album/12345678）")
+                        .label("喜马拉雅关键词 / 专辑网址 / ID")
+                        .placeholder("输入书名/关键词免登录搜索专辑，或粘贴喜马拉雅专辑网址 / ID")
                         .width(None)
                         .on_edit(|s: &mut AppState| &mut s.xm_url_input)
                         .on_submit(|s: &mut AppState, _| s.xm_do_parse(false))
@@ -112,7 +113,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                         .h(32.0)
                         .px(16.0)
                         .on_press(|s: &mut AppState| s.xm_do_parse(false))
-                        .child(text("分析专辑").font(TextStyle::new(12.5, 600.0)).color(g.accent_contrast)),
+                        .child(text("搜索 / 解析").font(TextStyle::new(12.5, 600.0)).color(g.accent_contrast)),
                 )
                 .child(
                     glass_pill(g, false)
@@ -120,61 +121,109 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                         .h(32.0)
                         .px(14.0)
                         .on_press(|s: &mut AppState| s.xm_do_parse(true))
-                        .child(text("刷新").font(TextStyle::new(12.5, 500.0)).color(g.text_primary)),
+                        .child(text("重新搜索").font(TextStyle::new(12.5, 500.0)).color(g.text_primary)),
                 ),
         );
+
+    let mut xm_results_col = col().w_full().gap(6.0);
+    if s.xm_results.is_empty() {
+        xm_results_col = xm_results_col.child(
+            glass_row(g, false)
+                .padding(12.0)
+                .child(
+                    text("输入关键词可直接免登录搜索喜马拉雅专辑，或粘贴专辑网址 / ID 解析")
+                        .font(TextStyle::new(12.0, 400.0))
+                        .color(g.text_muted)
+                        .wrap()
+                        .w_full(),
+                ),
+        );
+    } else {
+        for (idx, item) in s.xm_results.iter().enumerate() {
+            let selected = s.xm_selected_result == Some(idx);
+            let badge_txt = if item.is_paid { "VIP" } else { "免费" };
+            let sub = format!(
+                "{} · {} 集",
+                if item.anchor.is_empty() { "喜马拉雅主播" } else { &item.anchor },
+                item.tracks_count
+            );
+            xm_results_col = xm_results_col.child(
+                glass_row(g, selected)
+                    .key(format!("xm-res-{idx}"))
+                    .px(10.0)
+                    .py(7.0)
+                    .gap(10.0)
+                    .center_y()
+                    .cursor(Cursor::Pointer)
+                    .on_press(move |s: &mut AppState| s.xm_select_album(idx))
+                    .child(album_cover_thumb(s, g, "ximalaya", &item.album_id, 36.0, 48.0))
+                    .child(
+                        col()
+                            .grow(1.0)
+                            .min_w(0.0)
+                            .gap(3.0)
+                            .child(
+                                row()
+                                    .w_full()
+                                    .center_y()
+                                    .gap(6.0)
+                                    .child(
+                                        text(&item.title)
+                                            .font(TextStyle::new(13.0, 500.0))
+                                            .color(g.text_primary)
+                                            .wrap()
+                                            .grow(1.0)
+                                            .min_w(0.0),
+                                    )
+                                    .child(glass_badge(
+                                        g,
+                                        badge_txt,
+                                        if item.is_paid { Some(g.warning) } else { Some(g.accent) },
+                                    )),
+                            )
+                            .child(
+                                text(sub)
+                                    .font(TextStyle::new(11.0, 400.0))
+                                    .color(g.text_muted)
+                                    .wrap()
+                                    .w_full(),
+                            ),
+                    ),
+            );
+        }
+    }
 
     let left_panel = glass_card(g)
         .key("xm-album-panel")
         .grow(1.0)
         .min_w(0.0)
         .h_full()
-        .child(
-            text("专辑信息")
-                .font(TextStyle::new(14.0, 600.0))
-                .color(g.text_primary),
-        )
-        .child(
+        .child(if s.xm_album_id.is_empty() {
+            el()
+        } else {
+            let in_shelf = s.is_in_bookshelf("ximalaya", &s.xm_album_id);
             glass_row(g, false)
-                .padding(12.0)
-                .gap(12.0)
-                .child(if s.xm_album_id.is_empty() {
-                    el()
-                } else {
-                    album_cover_thumb(s, g, "ximalaya", &s.xm_album_id, 52.0, 68.0)
-                })
+                .padding(10.0)
+                .gap(10.0)
+                .child(album_cover_thumb(s, g, "ximalaya", &s.xm_album_id, 46.0, 60.0))
                 .child(
                     col()
                         .grow(1.0)
                         .min_w(0.0)
-                        .gap(6.0)
+                        .gap(4.0)
                         .child(
-                            text(if s.xm_album_title.is_empty() {
-                                "输入专辑网址或 ID 后点击分析".to_string()
-                            } else {
-                                s.xm_album_title.clone()
-                            })
-                            .font(TextStyle::new(14.0, 600.0))
-                            .color(g.text_primary)
-                            .wrap()
-                            .w_full(),
-                        )
-                        .child(
-                            text(&s.xm_album_intro)
-                                .font(TextStyle::new(12.0, 400.0))
-                                .color(g.text_secondary)
+                            text(&s.xm_album_title)
+                                .font(TextStyle::new(13.5, 600.0))
+                                .color(g.text_primary)
                                 .wrap()
                                 .w_full(),
                         )
-                        .child(if s.xm_album_id.is_empty() {
-                            el()
-                        } else {
-                            let in_shelf = s.is_in_bookshelf("ximalaya", &s.xm_album_id);
-                            row().w_full().pt(4.0).child(
+                        .child(
+                            row().w_full().center_y().gap(8.0).child(
                                 glass_pill(g, in_shelf)
                                     .key("xm-toggle-bookshelf")
-                                    .h(28.0)
-                                    .px(12.0)
+                                    .h(26.0)
+                                    .px(10.0)
                                     .on_press(|s: &mut AppState| {
                                         let id = s.xm_album_id.clone();
                                         let title = s.xm_album_title.clone();
@@ -184,13 +233,36 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                                     })
                                     .child(
                                         text(if in_shelf { "★ 已在书架" } else { "+ 加入书架" })
-                                            .font(TextStyle::new(11.5, 600.0))
+                                            .font(TextStyle::new(11.0, 600.0))
                                             .color(if in_shelf { g.accent_contrast } else { g.text_primary }),
                                     ),
-                            )
-                        }),
-                ),
-        );
+                            ),
+                        ),
+                )
+        })
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(8.0)
+                .child(
+                    text("搜索结果")
+                        .font(TextStyle::new(14.0, 600.0))
+                        .color(g.text_primary),
+                )
+                .child(if s.xm_searching {
+                    Spinner::new().size(14.0).build(k)
+                } else {
+                    el()
+                })
+                .child(el().grow(1.0))
+                .child(if s.xm_results.is_empty() {
+                    el()
+                } else {
+                    glass_badge(g, &format!("{} 条", s.xm_results.len()), None)
+                }),
+        )
+        .child(scrollable_box("xm-results-scroll", k, xm_results_col));
 
     let visible_len = if s.xm_show_all {
         s.xm_tracks.len()

@@ -9,7 +9,7 @@ use crate::core::qidian_api::{QidianBook, QidianBookResult, QidianClient};
 use crate::core::settings::{
     self, AppConfig, load_search_cache, resolve_download_dir, sanitize_name, save_search_cache,
 };
-use crate::core::ximalaya_api::{XimalayaAlbumResult, XimalayaClient};
+use crate::core::ximalaya_api::{XimalayaAlbumResult, XimalayaClient, XimalayaSearchItem};
 use rune::Waker;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -43,6 +43,7 @@ pub enum WorkerEvent {
     LrtsTrackStatus { section: i64, status: String },
     LrtsDownloadFinished(String),
 
+    XimalayaSearchDone(Result<(Vec<XimalayaSearchItem>, bool), String>),
     XimalayaAlbumLoaded(Result<(XimalayaAlbumResult, bool), String>),
     XimalayaTrackStatus { track_id: String, status: String },
     XimalayaDownloadFinished(String),
@@ -558,6 +559,33 @@ impl Worker {
     // ------------------------------------------------------------------ //
     // 喜马拉雅
     // ------------------------------------------------------------------ //
+    pub fn search_ximalaya(&self, cfg: AppConfig, keyword: String, force_refresh: bool) {
+        let cache_key = format!("ximalaya_search\x1f{}", keyword.trim().to_lowercase());
+        self.spawn(move |tx, waker, cache| {
+            if !force_refresh {
+                if let Ok(guard) = cache.lock() {
+                    if let Some(val) = guard.get(&cache_key) {
+                        if let Ok(items) = serde_json::from_value::<Vec<XimalayaSearchItem>>(val.clone()) {
+                            Self::emit(&tx, &waker, WorkerEvent::XimalayaSearchDone(Ok((items, true))));
+                            return;
+                        }
+                    }
+                }
+            }
+            let client = XimalayaClient::new(cfg.ximalaya_cookie);
+            let res = client.search_albums(&keyword, 1, 20).map(|items| {
+                if let Ok(val) = serde_json::to_value(&items) {
+                    if let Ok(mut guard) = cache.lock() {
+                        guard.insert(cache_key, val);
+                        save_search_cache(&guard);
+                    }
+                }
+                (items, false)
+            });
+            Self::emit(&tx, &waker, WorkerEvent::XimalayaSearchDone(res));
+        });
+    }
+
     pub fn parse_ximalaya_album(&self, cfg: AppConfig, url_or_id: String, force_refresh: bool) {
         let cache_key = format!("ximalaya\x1f{}", url_or_id.trim().to_lowercase());
         self.spawn(move |tx, waker, cache| {

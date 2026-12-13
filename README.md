@@ -35,7 +35,7 @@
 | 来源 | 搜索 / 解析 | 试听 & 倍速不变调 | 批量下载 & 断点续传 | 加密处理 | 书架收藏 & 播放列表 |
 | :--- | :---: | :---: | :---: | :---: | :---: |
 | **懒人听书（App / 微信）** | 缓存 + 强制刷新 | 支持（断点续播） | 选中 / 分区 / 全本 | 自动降级普通音质 | 支持 |
-| **喜马拉雅** | 专辑链接 / ID 解析 | 支持（断点续播） | 选中 / 批量下载 | 内置密链解密 + 降级 | 支持 |
+| **喜马拉雅** | 免登录关键词搜索 + 专辑 ID 解析 | 支持（断点续播） | 选中 / 批量 + 自动转码 | 内置密链解密 + 降级 | 支持 |
 | **起点听书** | 关键词搜索 + 章节 | 支持（断点续播） | 独立 Cookie 试听 | 独立会话 | 支持 |
 | **本地导入有声书** | 文件夹自然序扫描 | 支持（断点续播） | 本地直读（9 种格式） | 自动识别目录封面 | 支持 |
 
@@ -76,7 +76,7 @@
 # 开发运行
 cargo run
 
-# 运行单元测试与 Rune 无头界面测试（14 项测试）
+# 运行单元测试与 Rune 无头界面测试（15 项测试）
 cargo test --offline
 
 # 发布版构建
@@ -86,7 +86,7 @@ cargo build --release --offline
 python build\packaging\build_all.py --offline
 ```
 
-安装程序输出至 `Release/AudioBook Downloader-v0.0.6-setup.exe`（`Release/` 目录已由 `.gitignore` 忽略，发布包统一托管于 [GitHub Releases](https://github.com/luanshang/AudioBook-Downloader/releases/latest)）。
+安装程序输出至 `Release/AudioBook Downloader-v0.0.7-setup.exe`（`Release/` 目录已由 `.gitignore` 忽略，发布包统一托管于 [GitHub Releases](https://github.com/luanshang/AudioBook-Downloader/releases/latest)）。
 
 ### Rune 无头渲染截图调试
 
@@ -104,7 +104,7 @@ cargo run -- --snap settings.png --scene settings
 ## 项目结构
 
 ```text
-Cargo.toml               Rust 工程与内置 third_party/rune 依赖配置（当前版本 0.0.6）
+Cargo.toml               Rust 工程与内置 third_party/rune 依赖配置（当前版本 0.0.7）
 build.rs                 Windows 可执行文件资源与图标嵌入脚本
 third_party/rune/        内嵌的 Rune 框架源码与 vendor 补丁（含 WSOLA 变速不变调）
 assets/                  内嵌应用图标、SVG 图标、README 预览图与 Leon Sans 字体资源

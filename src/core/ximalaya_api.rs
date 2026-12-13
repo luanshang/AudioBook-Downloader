@@ -10,7 +10,22 @@ use std::time::Duration;
 
 const PC_BASE: &str = "https://pc.ximalaya.com";
 const WWW_BASE: &str = "https://www.ximalaya.com";
+const SEARCH_BASE: &str = "https://searchwsa.ximalaya.com";
 const PC_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/120.0";
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct XimalayaSearchItem {
+    pub album_id: String,
+    pub title: String,
+    pub anchor: String,
+    pub tracks_count: u64,
+    pub play_count: u64,
+    pub is_paid: bool,
+    #[serde(default)]
+    pub cover: String,
+    #[serde(default)]
+    pub intro: String,
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct XimalayaTrack {
@@ -75,6 +90,86 @@ impl XimalayaClient {
             return Ok(s.to_string());
         }
         Err("无法识别专辑网址/ID".into())
+    }
+
+    /// 免登录公开搜索喜马拉雅专辑（基于 `searchwsa.ximalaya.com/front/v1`）。
+    pub fn search_albums(&self, keyword: &str, page: usize, rows: usize) -> Result<Vec<XimalayaSearchItem>, String> {
+        let kw = keyword.trim();
+        if kw.is_empty() {
+            return Ok(Vec::new());
+        }
+        let url = format!("{SEARCH_BASE}/front/v1");
+        let resp = self
+            .client
+            .get(&url)
+            .query(&[
+                ("kw", kw.to_string()),
+                ("core", "album".into()),
+                ("page", page.max(1).to_string()),
+                ("rows", rows.clamp(1, 30).to_string()),
+                ("device", "android".into()),
+                ("spellchecker", "true".into()),
+                ("condition", "relation".into()),
+            ])
+            .headers(self.headers())
+            .send()
+            .map_err(|e| format!("网络请求失败：{e}"))?;
+        if !resp.status().is_success() {
+            return Err(format!("HTTP {}", resp.status()));
+        }
+        let data: Value = resp.json().map_err(|e| format!("解析搜索结果 JSON 失败：{e}"))?;
+        let docs = data
+            .pointer("/response/docs")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+
+        let mut out = Vec::with_capacity(docs.len());
+        for doc in docs {
+            let album_id = match doc.get("id") {
+                Some(Value::Number(n)) => n.to_string(),
+                Some(Value::String(s)) => s.clone(),
+                _ => String::new(),
+            };
+            if album_id.is_empty() {
+                continue;
+            }
+            let title = doc
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let anchor = doc
+                .get("nickname")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let tracks_count = doc.get("tracks").and_then(Value::as_u64).unwrap_or(0);
+            let play_count = doc.get("play").and_then(Value::as_u64).unwrap_or(0);
+            let is_paid = doc.get("is_paid").and_then(Value::as_bool).unwrap_or(false);
+            let cover = normalize_xima_cover(
+                doc.get("cover_path").and_then(Value::as_str).unwrap_or(""),
+            );
+            let intro = doc
+                .get("intro")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            out.push(XimalayaSearchItem {
+                album_id,
+                title,
+                anchor,
+                tracks_count,
+                play_count,
+                is_paid,
+                cover,
+                intro,
+            });
+        }
+        Ok(out)
     }
 
     pub fn parse_album(&self, url_or_id: &str) -> Result<XimalayaAlbumResult, String> {
@@ -285,8 +380,10 @@ fn normalize_xima_cover(raw: &str) -> String {
     if s.is_empty() {
         return String::new();
     }
-    if s.starts_with("http://") || s.starts_with("https://") {
+    if s.starts_with("https://") {
         s.to_string()
+    } else if let Some(rest) = s.strip_prefix("http://") {
+        format!("https://{rest}")
     } else if s.starts_with("//") {
         format!("https:{s}")
     } else {
