@@ -561,6 +561,22 @@ pub fn icon_moon(size: f32, color: Color) -> El {
     )
 }
 
+pub fn icon_import(size: f32, color: Color) -> El {
+    line_icon(
+        size,
+        "M12 3.5 V14.5 M8 10.5 L12 14.5 L16 10.5 M4 15.5 V18.5 C4 19.6 4.9 20.5 6 20.5 H18 C19.1 20.5 20 19.6 20 18.5 V15.5",
+        color,
+    )
+}
+
+pub fn icon_playlist(size: f32, color: Color) -> El {
+    line_icon(
+        size,
+        "M4 6.5 H19.5 M4 12 H14.5 M4 17.5 H12 M16.5 13.5 L20.5 16 L16.5 18.5 Z",
+        color,
+    )
+}
+
 /// 精绘水平向右跳转箭头（用于列表行与平台直达圆形液态玻璃按钮）
 pub fn arrow_right_icon(size: f32, color: Color) -> El {
     let shape = Shape::new()

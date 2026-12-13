@@ -94,6 +94,47 @@ impl AudioPlayer {
         self.last_state = Some(PlayerState::Loading);
     }
 
+    pub fn play_file(
+        &mut self,
+        platform: Platform,
+        track_index: usize,
+        track_key: String,
+        title: String,
+        path: std::path::PathBuf,
+        resume_sec: f64,
+    ) {
+        logger::info(
+            "player",
+            &format!(
+                "开始播放本地文件 [{platform:?}] #{track_index} {title} (resume={resume_sec:.1}s, rate={:.1}x)",
+                self.rate
+            ),
+        );
+        if let Some(old) = self.player.take() {
+            old.pause();
+        }
+        let clip = Player::audio(MediaSource::File(path));
+        clip.set_volume(self.volume);
+        clip.set_rate(self.rate);
+        if let Some(w) = &self.waker {
+            clip.set_waker(w.clone());
+        }
+        clip.play();
+        self.player = Some(clip);
+        self.platform = Some(platform);
+        self.track_index = Some(track_index);
+        self.track_key = track_key;
+        self.title = title;
+        self.quality = 1;
+        self.position_sec = if resume_sec > 2.0 { resume_sec } else { 0.0 };
+        self.duration_sec = 0.0;
+        self.is_playing = true;
+        self.error_message = None;
+        self.ended_track_key = None;
+        self.pending_seek = if resume_sec > 2.0 { Some(resume_sec) } else { None };
+        self.last_state = Some(PlayerState::Loading);
+    }
+
     pub fn toggle(&mut self) {
         if let Some(p) = &self.player {
             if p.is_playing() {

@@ -3,9 +3,10 @@
 
 use crate::core::settings::{BookshelfItem, BookshelfSettings, cover_cache_key};
 use crate::ui::glass::{
-    GlassTheme, glass_badge, glass_card, glass_modal_panel, glass_pill, glass_row, rgb,
+    GlassTheme, glass_badge, glass_card, glass_modal_panel, glass_pill, glass_row, icon_import,
+    rgb,
 };
-use crate::ui::scrollable_box;
+use crate::ui::{player_bar, scrollable_box};
 use crate::ui::state::AppState;
 use rune::tok::motion;
 use rune::{
@@ -143,9 +144,34 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
             el()
         })
         .child(filter_pill(g, "全部", "", filter.is_empty(), "shelf-filter-all"))
+        .child(filter_pill(g, "本地", "local", filter == "local", "shelf-filter-local"))
         .child(filter_pill(g, "懒人听书", "lrts", filter == "lrts", "shelf-filter-lrts"))
         .child(filter_pill(g, "喜马拉雅", "ximalaya", filter == "ximalaya", "shelf-filter-xm"))
         .child(filter_pill(g, "起点听书", "qidian", filter == "qidian", "shelf-filter-qd"))
+        .child(
+            glass_pill(g, true)
+                .key("shelf-import-btn")
+                .h(30.0)
+                .px(11.0)
+                .gap(5.0)
+                .on_press_tx(|_: &mut AppState, tx: &mut Tx| {
+                    let opts = FileDialogOptions {
+                        title: "选择本地有声书文件夹".into(),
+                        ..Default::default()
+                    };
+                    tx.open_folder(opts, |s: &mut AppState, res, _| {
+                        if let Ok(Some(path)) = res {
+                            s.import_local_audiobook(path);
+                        }
+                    });
+                })
+                .child(icon_import(13.5, g.accent_contrast))
+                .child(
+                    text("导入")
+                        .font(TextStyle::new(12.0, 600.0))
+                        .color(g.accent_contrast),
+                ),
+        )
         .child(
             glass_pill(g, s.bookshelf_settings_open)
                 .key("shelf-settings-btn")
@@ -153,7 +179,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                 .px(11.0)
                 .on_press(|s: &mut AppState| s.bookshelf_settings_open = true)
                 .child(
-                    text("⚙ 书架设置")
+                    text("书架设置")
                         .font(TextStyle::new(12.0, 500.0))
                         .color(if s.bookshelf_settings_open {
                             g.accent_contrast
@@ -240,9 +266,10 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
         scrollable_box("bookshelf-scroll", k, body)
     };
 
-    // 「管理书架 -> 书架设置」与「编辑书籍信息」弹出式对话框
+    // 「管理书架 -> 书架设置」、「编辑书籍信息」与「移除书籍确认」弹出式对话框
     build_bookshelf_settings_dialog(s, k, g, layer);
     build_book_editor_dialog(s, k, g, layer);
+    build_bookshelf_remove_confirm_dialog(s, k, g, layer);
 
     let mut card = glass_card(g)
         .key("page-bookshelf")
@@ -257,7 +284,146 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
         card = card.child(bar);
     }
 
-    card.child(main_area)
+    card = card.child(main_area);
+
+    if !s.player.title.is_empty() || !s.local_tracks.is_empty() {
+        let bar = player_bar(
+            s,
+            k,
+            g,
+            "",
+            |s| s.step_active_track(-1),
+            |s| {
+                if s.player.title.is_empty() && !s.local_tracks.is_empty() {
+                    s.local_play_track(s.local_current_track.unwrap_or(0));
+                } else {
+                    s.player.toggle();
+                }
+            },
+            |s| s.step_active_track(1),
+        );
+        card = card.child(bar);
+    }
+
+    card
+}
+
+fn build_bookshelf_remove_confirm_dialog(
+    s: &AppState,
+    _k: &Kit,
+    g: &GlassTheme,
+    layer: &mut Vec<El>,
+) {
+    let Some((platform, album_id, title)) = s.bookshelf_remove_confirm.clone() else {
+        return;
+    };
+    let p_keep = platform.clone();
+    let a_keep = album_id.clone();
+    let p_del = platform;
+    let a_del = album_id;
+
+    let panel = glass_modal_panel(g)
+        .key("bookshelf-remove-confirm")
+        .w(460.0)
+        .padding(20.0)
+        .gap(14.0)
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .justify_between()
+                .child(
+                    text("从书架移除")
+                        .font(TextStyle::new(15.5, 650.0))
+                        .color(g.text_primary),
+                )
+                .child(
+                    row()
+                        .key("shelf-remove-close")
+                        .role("button")
+                        .size(26.0, 26.0)
+                        .center()
+                        .radius(7.0)
+                        .fill(g.surface_pill)
+                        .hover(g.surface_row_hover)
+                        .cursor(Cursor::Pointer)
+                        .on_press(|s: &mut AppState| s.bookshelf_remove_confirm = None)
+                        .child(text("✕").font(TextStyle::new(11.5, 600.0)).color(g.text_secondary)),
+                ),
+        )
+        .child(
+            text(format!("即将从书架移除《{title}》，是否一并删除本地已下载文件？"))
+                .font(TextStyle::new(13.5, 500.0))
+                .color(g.text_primary)
+                .wrap()
+                .w_full(),
+        )
+        .child(
+            text("选择「仅移出书架」将保留本地音频文件；选择「一并删除本地文件」将永久删除对应目录，不可恢复。")
+                .font(TextStyle::new(11.5, 400.0))
+                .color(g.text_muted)
+                .wrap()
+                .w_full(),
+        )
+        .child(
+            row()
+                .w_full()
+                .justify_end()
+                .gap(8.0)
+                .child(
+                    glass_pill(g, false)
+                        .key("shelf-remove-cancel")
+                        .h(32.0)
+                        .px(14.0)
+                        .on_press(|s: &mut AppState| s.bookshelf_remove_confirm = None)
+                        .child(
+                            text("取消")
+                                .font(TextStyle::new(12.0, 500.0))
+                                .color(g.text_secondary),
+                        ),
+                )
+                .child(
+                    glass_pill(g, false)
+                        .key("shelf-remove-only")
+                        .h(32.0)
+                        .px(14.0)
+                        .on_press(move |s: &mut AppState| {
+                            s.remove_from_bookshelf_with_option(&p_keep, &a_keep, false);
+                        })
+                        .child(
+                            text("仅移出书架")
+                                .font(TextStyle::new(12.0, 600.0))
+                                .color(g.text_primary),
+                        ),
+                )
+                .child(
+                    glass_pill(g, false)
+                        .key("shelf-remove-with-files")
+                        .h(32.0)
+                        .px(14.0)
+                        .fill(g.danger.alpha(0.18))
+                        .hover(g.danger.alpha(0.30))
+                        .border(1.0, g.danger.alpha(0.55))
+                        .on_press(move |s: &mut AppState| {
+                            s.remove_from_bookshelf_with_option(&p_del, &a_del, true);
+                        })
+                        .child(
+                            text("一并删除本地文件")
+                                .font(TextStyle::new(12.0, 600.0))
+                                .color(g.danger),
+                        ),
+                ),
+        );
+
+    layer.push(
+        row()
+            .key("shelf-remove-backdrop")
+            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+            .center()
+            .fill(Color::BLACK.alpha(if g.dark { 0.36 } else { 0.18 }))
+            .on_press(|s: &mut AppState| s.bookshelf_remove_confirm = None)
+            .child(el().on_press(|_: &mut AppState| {}).child(panel)),
+    );
 }
 
 // ========================================================================= //
@@ -266,6 +432,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
 fn build_right_side_switcher(g: &GlassTheme, filter: &str) -> El {
     let items = [
         ("", "全", "全部平台"),
+        ("local", "本", "本地导入"),
         ("lrts", "懒", "懒人听书"),
         ("ximalaya", "喜", "喜马拉雅"),
         ("qidian", "起", "起点听书"),
@@ -410,7 +577,7 @@ fn build_pose_control_bar(s: &AppState, g: &GlassTheme) -> El {
                     .key("pose-remove-album")
                     .h(26.0)
                     .px(10.0)
-                    .on_press(move |s: &mut AppState| s.remove_from_bookshelf(&plat_key, &album_id))
+                    .on_press(move |s: &mut AppState| s.request_remove_from_bookshelf(&plat_key, &album_id))
                     .child(
                         text("移除")
                             .font(TextStyle::new(11.5, 500.0))
@@ -1157,10 +1324,19 @@ fn render_flat_book(
     let flat_h = base_w.clamp(24.0, 62.0);
     let font_scale = (flat_h / 40.0).clamp(0.65, 1.3);
     let (top_c, bot_c, foil) = book_jacket_palette(&item.album_id, &item.title);
-    let _cover_img = if bs.cover_spine_pattern {
-        s.book_covers.get(&cover_cache_key(&item.platform, &item.album_id))
-    } else {
-        None
+    let cache_k = cover_cache_key(&item.platform, &item.album_id);
+    let cover_img = s.book_covers.get(&cache_k);
+    let custom_spine_img = s.book_spine_images.get(&cache_k);
+    let style = resolve_spine_style(
+        item,
+        bs.cover_spine_pattern,
+        cover_img.is_some(),
+        custom_spine_img.is_some(),
+    );
+    let bg_img = match style {
+        "custom_image" => custom_spine_img.or(cover_img),
+        "cover" => cover_img,
+        _ => None,
     };
     let (plat_label, _) = platform_meta(g, &item.platform);
     let paper_bg = if g.dark { rgb(206, 202, 190) } else { rgb(232, 228, 218) };
@@ -1234,15 +1410,12 @@ fn render_flat_book(
                 .fill(paper_bg)
                 .border_sides([1.0, 1.0, 0.0, 1.0], Color::WHITE.alpha(0.22)),
         )
-        .child(
-            row()
+        .child({
+            let mut spine_box = el()
                 .w(flat_w)
                 .h(flat_h)
-                .px(8.0)
-                .gap(7.0)
-                .center_y()
                 .radius(4.0)
-                .gradient(if bs.cover_spine_pattern { foil.alpha(0.75) } else { top_c }, bot_c)
+                .gradient(top_c, bot_c)
                 .border(border_w, border_c)
                 .shadow(
                     if pulled { 9.0 } else { 4.0 },
@@ -1252,23 +1425,67 @@ fn render_flat_book(
                     } else {
                         Color { r: 0.0, g: 0.0, b: 0.0, a: if g.dark { 0.62 } else { 0.24 } }
                     },
+                );
+            if let Some(img) = bg_img {
+                spine_box = spine_box
+                    .child(
+                        el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                            .radius(4.0)
+                            .pixels_fit(img.pixels(), SurfaceFit::Fill)
+                            .inert(),
+                    )
+                    .child(
+                        el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                            .radius(4.0)
+                            .fill(Color::BLACK.alpha(if bs.hide_title_meta { 0.10 } else { 0.28 }))
+                            .inert(),
+                    );
+            }
+            // 上下两缘微光曲面高光（与竖立书脊实体感一致）
+            spine_box = spine_box
+                .child(
+                    el().pin(Some(0.0), Some(2.0), Some(0.0), None)
+                        .h(1.5)
+                        .fill(Color::WHITE.alpha(0.22))
+                        .inert(),
+                )
+                .child(
+                    el().pin(Some(0.0), None, Some(0.0), Some(2.0))
+                        .h(1.5)
+                        .fill(Color::BLACK.alpha(0.26))
+                        .inert(),
                 )
                 .child(
                     row()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .h_full()
+                        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                        .px(8.0)
                         .gap(7.0)
                         .center_y()
-                        .cursor(Cursor::Grab)
-                        .on_drag(move |s: &mut AppState, d: &mut Drag, tx: &mut Tx| {
-                            s.handle_bookshelf_drag(idx, &layout, row_stride_y, edit_mode, d, tx);
-                        })
-                        .child(el().w(2.5).h((flat_h - 12.0).max(10.0)).radius(1.5).fill(foil.alpha(0.85)))
-                        .child(title_col),
-                )
-                .child(rot_btn),
-        )
+                        .child(
+                            row()
+                                .grow(1.0)
+                                .min_w(0.0)
+                                .h_full()
+                                .gap(7.0)
+                                .center_y()
+                                .cursor(Cursor::Grab)
+                                .on_drag(move |s: &mut AppState, d: &mut Drag, tx: &mut Tx| {
+                                    s.handle_bookshelf_drag(idx, &layout, row_stride_y, edit_mode, d, tx);
+                                })
+                                .child(if bg_img.is_some() {
+                                    el()
+                                } else {
+                                    el().w(2.5)
+                                        .h((flat_h - 12.0).max(10.0))
+                                        .radius(1.5)
+                                        .fill(foil.alpha(0.85))
+                                })
+                                .child(title_col),
+                        )
+                        .child(rot_btn),
+                );
+            spine_box
+        })
 }
 
 // ========================================================================= //
@@ -1532,7 +1749,7 @@ fn shelf_book_cover_inner(
                     .cursor(Cursor::Pointer)
                     .motion(motion::SNAPPY)
                     .on_press(move |s: &mut AppState| {
-                        s.remove_from_bookshelf(&plat_key, &album_id);
+                        s.request_remove_from_bookshelf(&plat_key, &album_id);
                     })
                     .child(
                         text("×")
@@ -1793,7 +2010,7 @@ fn build_list_bookshelf(g: &GlassTheme, items: &[(usize, &BookshelfItem)]) -> El
                     .h(30.0)
                     .px(12.0)
                     .on_press(move |s: &mut AppState| {
-                        s.remove_from_bookshelf(&plat_key, &album_id);
+                        s.request_remove_from_bookshelf(&plat_key, &album_id);
                     })
                     .child(
                         text("移除")
@@ -2767,6 +2984,7 @@ fn setting_choice_row(
 
 fn platform_meta(g: &GlassTheme, platform: &str) -> (&'static str, Color) {
     match platform {
+        "local" => ("本地导入", rgb(235, 168, 72)),
         "lrts" => ("懒人听书", g.accent),
         "ximalaya" => ("喜马拉雅", rgb(70, 148, 255)),
         "qidian" => ("起点听书", rgb(47, 196, 137)),

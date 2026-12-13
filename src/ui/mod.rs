@@ -14,7 +14,7 @@ pub mod ximalaya;
 
 use crate::core::settings::cover_cache_key;
 use crate::player::format_seconds;
-use crate::ui::glass::{GlassTheme, eq_bars, glass_pill, glass_squircle};
+use crate::ui::glass::{GlassTheme, eq_bars, glass_pill, glass_squircle, icon_playlist};
 use crate::ui::state::{AppState, TrackSort, TrackSortField};
 use crate::worker::Platform;
 use rune::tok::motion;
@@ -395,6 +395,24 @@ pub fn player_bar(
                 .justify_end()
                 .center_y()
                 .gap(8.0)
+                .child(
+                    glass_pill(g, s.playlist_open)
+                        .key("player-playlist-btn")
+                        .label("打开 / 关闭播放列表")
+                        .h(28.0)
+                        .px(10.0)
+                        .gap(5.0)
+                        .on_press(|s: &mut AppState| s.playlist_open = !s.playlist_open)
+                        .child(icon_playlist(
+                            13.5,
+                            if s.playlist_open { g.accent_contrast } else { g.text_primary },
+                        ))
+                        .child(
+                            text("播放列表")
+                                .font(TextStyle::new(11.5, 500.0))
+                                .color(if s.playlist_open { g.accent_contrast } else { g.text_primary }),
+                        ),
+                )
                 .child(
                     glass_pill(g, rate_active)
                         .key("player-speed")

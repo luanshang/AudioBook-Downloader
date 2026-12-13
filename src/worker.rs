@@ -20,6 +20,7 @@ use std::thread;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Platform {
+    Local,
     Lrts,
     Ximalaya,
     Qidian,

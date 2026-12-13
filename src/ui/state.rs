@@ -1,6 +1,7 @@
 //! 应用全局状态、事件处理与后台轮询。
 
 use crate::core::converter::{QUALITY_OPTIONS, SPEED_OPTIONS};
+use crate::core::global_hotkey::{GlobalHotkeyAction, GlobalHotkeyBindings, GlobalHotkeyManager};
 use crate::core::logger;
 use crate::core::lrts_api::{LrtsSearchItem, LrtsSectionReq, LrtsTrack};
 use crate::core::qidian_api::{QidianBook, QidianChapter};
@@ -35,6 +36,7 @@ pub enum NavPage {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GuideDoc {
     QuickStart,
+    SoftwareUsage,
     BookshelfAndUi,
     LrtsManualSniff,
     XmManualSniff,
@@ -85,6 +87,9 @@ pub enum SettingsCategory {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ShortcutAction {
+    GlobalPlayPause,
+    GlobalPrevTrack,
+    GlobalNextTrack,
     NavBack,
     NavForward,
     PlayPause,
@@ -96,7 +101,13 @@ pub enum ShortcutAction {
 }
 
 impl ShortcutAction {
-    pub const ALL: [ShortcutAction; 8] = [
+    pub const GLOBAL: [ShortcutAction; 3] = [
+        ShortcutAction::GlobalPlayPause,
+        ShortcutAction::GlobalPrevTrack,
+        ShortcutAction::GlobalNextTrack,
+    ];
+
+    pub const LOCAL: [ShortcutAction; 8] = [
         ShortcutAction::NavBack,
         ShortcutAction::NavForward,
         ShortcutAction::PlayPause,
@@ -107,8 +118,32 @@ impl ShortcutAction {
         ShortcutAction::ToggleTheme,
     ];
 
+    pub const ALL: [ShortcutAction; 11] = [
+        ShortcutAction::GlobalPlayPause,
+        ShortcutAction::GlobalPrevTrack,
+        ShortcutAction::GlobalNextTrack,
+        ShortcutAction::NavBack,
+        ShortcutAction::NavForward,
+        ShortcutAction::PlayPause,
+        ShortcutAction::PrevTrack,
+        ShortcutAction::NextTrack,
+        ShortcutAction::OpenSettings,
+        ShortcutAction::GoBookshelf,
+        ShortcutAction::ToggleTheme,
+    ];
+
+    pub fn is_global(self) -> bool {
+        matches!(
+            self,
+            Self::GlobalPlayPause | Self::GlobalPrevTrack | Self::GlobalNextTrack
+        )
+    }
+
     pub fn label(self) -> &'static str {
         match self {
+            Self::GlobalPlayPause => "全局 · 播放 / 暂停",
+            Self::GlobalPrevTrack => "全局 · 上一集",
+            Self::GlobalNextTrack => "全局 · 下一集",
             Self::NavBack => "后退",
             Self::NavForward => "前进",
             Self::PlayPause => "播放 / 暂停",
@@ -122,6 +157,9 @@ impl ShortcutAction {
 
     pub fn desc(self) -> &'static str {
         match self {
+            Self::GlobalPlayPause => "系统级全局热键：最小化或后台运行也能控制播放/暂停（默认不设置，按需自定义）",
+            Self::GlobalPrevTrack => "系统级全局热键：最小化或后台运行也能切到上一集（默认不设置，按需自定义）",
+            Self::GlobalNextTrack => "系统级全局热键：最小化或后台运行也能切到下一集（默认不设置，按需自定义）",
             Self::NavBack => "关闭当前弹窗或返回上一个浏览页面（默认鼠标后退侧键）",
             Self::NavForward => "前进到刚才返回的页面（默认鼠标前进侧键）",
             Self::PlayPause => "快速切换当前有声书播放或暂停状态",
@@ -132,6 +170,12 @@ impl ShortcutAction {
             Self::ToggleTheme => "在黑曜石深色与瓷白浅色之间切换",
         }
     }
+}
+
+#[derive(Clone, Debug)]
+pub struct LocalAudioTrack {
+    pub title: String,
+    pub path: std::path::PathBuf,
 }
 
 pub fn format_shortcut_label(code: &str) -> String {
@@ -277,7 +321,15 @@ pub struct AppState {
     pub config: AppConfig,
     pub worker: Worker,
     pub player: AudioPlayer,
+    pub global_hotkeys: GlobalHotkeyManager,
     pub icons: Option<AppIcons>,
+
+    // 本地导入有声书与底部播放列表弹窗状态
+    pub local_album_title: String,
+    pub local_album_dir: String,
+    pub local_tracks: Vec<LocalAudioTrack>,
+    pub local_current_track: Option<usize>,
+    pub playlist_open: bool,
 
     // 导航与主题
     pub page: NavPage,
@@ -292,6 +344,8 @@ pub struct AppState {
     pub bookshelf_hover_t: HashMap<usize, f32>,
     pub bookshelf_drag: Option<BookshelfDrag>,
     pub bookshelf_settings_open: bool,
+    /// 待确认移除的书架条目 `(platform, album_id, title)`
+    pub bookshelf_remove_confirm: Option<(String, String, String)>,
     pub book_covers: HashMap<String, Image>,
     pub book_cover_inflight: HashSet<String>,
     pub book_spine_images: HashMap<String, Image>,
@@ -457,7 +511,14 @@ impl AppState {
             config,
             worker: Worker::new(),
             player,
+            global_hotkeys: GlobalHotkeyManager::new(),
             icons: None,
+
+            local_album_title: String::new(),
+            local_album_dir: String::new(),
+            local_tracks: Vec::new(),
+            local_current_track: None,
+            playlist_open: false,
 
             page: NavPage::Overview,
             nav_back: Vec::new(),
@@ -471,6 +532,7 @@ impl AppState {
             bookshelf_hover_t: HashMap::new(),
             bookshelf_drag: None,
             bookshelf_settings_open: false,
+            bookshelf_remove_confirm: None,
             book_covers: HashMap::new(),
             book_cover_inflight: HashSet::new(),
             book_spine_images: HashMap::new(),
@@ -593,6 +655,8 @@ impl AppState {
     pub fn setup(&mut self, waker: Waker) {
         self.worker.set_waker(waker.clone());
         self.player.set_waker(waker.clone());
+        self.global_hotkeys.set_waker(waker.clone());
+        self.sync_global_hotkeys();
         self.icons = Some(AppIcons::load(waker));
         // 启动时恢复自定义壁纸（静态图片或动态视频）
         if self.config.wallpaper_mode == "image" && !self.config.wallpaper_image_path.is_empty() {
@@ -1079,6 +1143,7 @@ impl AppState {
             Platform::Lrts => &mut self.lrts_sort,
             Platform::Ximalaya => &mut self.xm_sort,
             Platform::Qidian => &mut self.qd_sort,
+            Platform::Local => return,
         };
         if sort.field == field {
             sort.asc = !sort.asc;
@@ -1401,6 +1466,13 @@ impl AppState {
                     format!("qidian:{}:{track_index}", self.qd_current_adid)
                 }
             }
+            Platform::Local => {
+                if let Some(t) = self.local_tracks.get(track_index) {
+                    format!("local:{}", t.path.to_string_lossy())
+                } else {
+                    format!("local:{}:{track_index}", self.local_album_dir)
+                }
+            }
         }
     }
 
@@ -1472,8 +1544,16 @@ impl AppState {
             self.book_edit_index = None;
             return;
         }
+        if self.bookshelf_remove_confirm.is_some() {
+            self.bookshelf_remove_confirm = None;
+            return;
+        }
         if self.bookshelf_settings_open {
             self.bookshelf_settings_open = false;
+            return;
+        }
+        if self.playlist_open {
+            self.playlist_open = false;
             return;
         }
         if self.login_cfg_open {
@@ -1524,6 +1604,9 @@ impl AppState {
     pub fn shortcut_code(&self, action: ShortcutAction) -> &str {
         let sc = &self.config.shortcuts;
         match action {
+            ShortcutAction::GlobalPlayPause => &sc.global_play_pause,
+            ShortcutAction::GlobalPrevTrack => &sc.global_prev_track,
+            ShortcutAction::GlobalNextTrack => &sc.global_next_track,
             ShortcutAction::NavBack => &sc.nav_back,
             ShortcutAction::NavForward => &sc.nav_forward,
             ShortcutAction::PlayPause => &sc.play_pause,
@@ -1535,9 +1618,29 @@ impl AppState {
         }
     }
 
+    pub fn sync_global_hotkeys(&self) {
+        let sc = &self.config.shortcuts;
+        self.global_hotkeys.sync(GlobalHotkeyBindings {
+            play_pause: sc.global_play_pause.clone(),
+            prev_track: sc.global_prev_track.clone(),
+            next_track: sc.global_next_track.clone(),
+        });
+    }
+
     pub fn set_shortcut(&mut self, action: ShortcutAction, code: String) {
+        if action.is_global()
+            && !code.trim().is_empty()
+            && crate::core::global_hotkey::parse_win32_hotkey(&code).is_none()
+        {
+            self.recording_shortcut = None;
+            self.push_toast_now("全局快捷键不支持鼠标侧键，请按下键盘按键或组合键（如 Ctrl+Alt+Space）");
+            return;
+        }
         let sc = &mut self.config.shortcuts;
         match action {
+            ShortcutAction::GlobalPlayPause => sc.global_play_pause = code.clone(),
+            ShortcutAction::GlobalPrevTrack => sc.global_prev_track = code.clone(),
+            ShortcutAction::GlobalNextTrack => sc.global_next_track = code.clone(),
             ShortcutAction::NavBack => sc.nav_back = code.clone(),
             ShortcutAction::NavForward => sc.nav_forward = code.clone(),
             ShortcutAction::PlayPause => sc.play_pause = code.clone(),
@@ -1548,6 +1651,9 @@ impl AppState {
             ShortcutAction::ToggleTheme => sc.toggle_theme = code.clone(),
         }
         self.recording_shortcut = None;
+        if action.is_global() {
+            self.sync_global_hotkeys();
+        }
         self.worker.save_config_async(self.config.clone());
         self.push_toast_now(format!(
             "已绑定「{}」：{}",
@@ -1559,17 +1665,24 @@ impl AppState {
     pub fn reset_shortcuts(&mut self) {
         self.config.shortcuts = ShortcutSettings::default();
         self.recording_shortcut = None;
+        self.sync_global_hotkeys();
         self.worker.save_config_async(self.config.clone());
-        self.push_toast_now("已恢复全部默认快捷键");
+        self.push_toast_now("已恢复全部默认快捷键（全局快捷键默认未设置）");
     }
 
     pub fn trigger_shortcut_action(&mut self, action: ShortcutAction, tx: &mut Tx) {
         match action {
+            ShortcutAction::GlobalPlayPause | ShortcutAction::PlayPause => {
+                let was_playing = self.player.is_playing;
+                self.player.toggle();
+                if was_playing {
+                    self.save_current_playback_progress(true);
+                }
+            }
+            ShortcutAction::GlobalPrevTrack | ShortcutAction::PrevTrack => self.step_active_track(-1),
+            ShortcutAction::GlobalNextTrack | ShortcutAction::NextTrack => self.step_active_track(1),
             ShortcutAction::NavBack => self.navigate_back(),
             ShortcutAction::NavForward => self.navigate_forward(),
-            ShortcutAction::PlayPause => self.player.toggle(),
-            ShortcutAction::PrevTrack => self.step_active_track(-1),
-            ShortcutAction::NextTrack => self.step_active_track(1),
             ShortcutAction::OpenSettings => {
                 self.settings_open = !self.settings_open;
                 self.open_select = None;
@@ -1590,8 +1703,16 @@ impl AppState {
         }
     }
 
-    fn step_active_track(&mut self, delta: isize) {
+    pub fn step_active_track(&mut self, delta: isize) {
         match self.player.platform {
+            Some(Platform::Local) => {
+                if let Some(cur) = self.player.track_index {
+                    let next = cur as isize + delta;
+                    if next >= 0 && (next as usize) < self.local_tracks.len() {
+                        self.local_play_track(next as usize);
+                    }
+                }
+            }
             Some(Platform::Lrts) => {
                 if let Some(cur) = self.player.track_index {
                     let next = cur as isize + delta;
@@ -1633,7 +1754,7 @@ impl AppState {
             self.set_shortcut(target, code.to_string());
             return;
         }
-        for action in ShortcutAction::ALL {
+        for action in ShortcutAction::LOCAL {
             if self.shortcut_code(action).eq_ignore_ascii_case(code) {
                 self.trigger_shortcut_action(action, tx);
                 return;
@@ -1661,7 +1782,7 @@ impl AppState {
         if is_plain_text {
             return false;
         }
-        for action in ShortcutAction::ALL {
+        for action in ShortcutAction::LOCAL {
             if self.shortcut_code(action).eq_ignore_ascii_case(&code) {
                 self.trigger_shortcut_action(action, tx);
                 return true;
@@ -1748,7 +1869,30 @@ impl AppState {
         }
     }
 
+    pub fn request_remove_from_bookshelf(&mut self, platform: &str, album_id: &str) {
+        if let Some(item) = self
+            .config
+            .bookshelf
+            .iter()
+            .find(|b| b.platform == platform && b.album_id == album_id)
+        {
+            self.bookshelf_remove_confirm =
+                Some((item.platform.clone(), item.album_id.clone(), item.title.clone()));
+        }
+    }
+
     pub fn remove_from_bookshelf(&mut self, platform: &str, album_id: &str) {
+        let delete_local = self.config.bookshelf_settings.delete_local_on_remove;
+        self.remove_from_bookshelf_with_option(platform, album_id, delete_local);
+    }
+
+    pub fn remove_from_bookshelf_with_option(
+        &mut self,
+        platform: &str,
+        album_id: &str,
+        delete_local: bool,
+    ) {
+        self.bookshelf_remove_confirm = None;
         if let Some(pos) = self
             .config
             .bookshelf
@@ -1757,11 +1901,14 @@ impl AppState {
         {
             let removed = self.config.bookshelf.remove(pos);
             self.bookshelf_pose_target = None;
-            let delete_local = self.config.bookshelf_settings.delete_local_on_remove;
             let save_dir = self.config.save_dir.clone();
             self.worker.save_config_async(self.config.clone());
             if delete_local {
-                let target_dir = resolve_download_dir(&save_dir, &removed.title);
+                let target_dir = if removed.platform == "local" {
+                    std::path::PathBuf::from(&removed.album_id)
+                } else {
+                    resolve_download_dir(&save_dir, &removed.title)
+                };
                 let base_dir = resolve_download_dir(&save_dir, "");
                 if target_dir != base_dir && target_dir.is_dir() {
                     match std::fs::remove_dir_all(&target_dir) {
@@ -1833,7 +1980,157 @@ impl AppState {
                 self.worker
                     .load_book_qidian(self.config.clone(), item.album_id);
             }
+            "local" => {
+                let dir = std::path::PathBuf::from(&item.album_id);
+                let title = item.title.clone();
+                if self.load_local_audiobook_dir(&dir, &title) {
+                    self.local_play_track(0);
+                    self.playlist_open = true;
+                } else {
+                    self.push_toast_now(format!("未在目录中找到可播放音频：{}", item.album_id));
+                }
+            }
             _ => {}
+        }
+    }
+
+    /// 扫描本地音频文件夹并返回按自然顺序排列的曲目列表。
+    fn scan_local_audio_files(dir: &std::path::Path) -> Vec<LocalAudioTrack> {
+        let mut items: Vec<LocalAudioTrack> = Vec::new();
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return items;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let ext = path
+                .extension()
+                .and_then(|e| e.to_str())
+                .map(|s| s.to_ascii_lowercase())
+                .unwrap_or_default();
+            if matches!(
+                ext.as_str(),
+                "mp3" | "m4a" | "m4b" | "aac" | "wav" | "flac" | "ogg" | "opus" | "wma"
+            ) {
+                let title = path
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("未命名音轨")
+                    .to_string();
+                items.push(LocalAudioTrack { title, path });
+            }
+        }
+        // 自然序排序（按数字片段比较，确保 第2集 排在 第10集 之前）
+        items.sort_by(|a, b| nat_cmp(&a.title, &b.title));
+        items
+    }
+
+    pub fn load_local_audiobook_dir(&mut self, dir: &std::path::Path, title: &str) -> bool {
+        let tracks = Self::scan_local_audio_files(dir);
+        if tracks.is_empty() {
+            return false;
+        }
+        self.local_album_title = title.to_string();
+        self.local_album_dir = dir.to_string_lossy().to_string();
+        self.local_tracks = tracks;
+        self.local_current_track = None;
+        true
+    }
+
+    /// 从书架点击「导入」导入本地有声书文件夹，自动扫描音频集数与封面并加入书架。
+    pub fn import_local_audiobook(&mut self, dir: std::path::PathBuf) {
+        let tracks = Self::scan_local_audio_files(&dir);
+        if tracks.is_empty() {
+            self.push_toast_now("所选文件夹中没有可识别的音频文件（支持 mp3/m4a/m4b/flac/wav/aac/ogg）");
+            return;
+        }
+        let title = dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("本地有声书")
+            .to_string();
+        let album_id = dir.to_string_lossy().to_string();
+        let subtitle = format!("本地导入 · {} 集", tracks.len());
+
+        // 自动检测文件夹内常见封面文件
+        let cover_local_path = ["cover.jpg", "cover.png", "cover.webp", "folder.jpg", "folder.png"]
+            .iter()
+            .map(|f| dir.join(f))
+            .find(|p| p.is_file())
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_default();
+
+        if let Some(existing) = self
+            .config
+            .bookshelf
+            .iter_mut()
+            .find(|b| b.platform == "local" && b.album_id == album_id)
+        {
+            existing.title = title.clone();
+            existing.subtitle = subtitle.clone();
+            if existing.cover_local_path.is_empty() && !cover_local_path.is_empty() {
+                existing.cover_local_path = cover_local_path;
+            }
+        } else {
+            self.config.bookshelf.insert(
+                0,
+                BookshelfItem {
+                    platform: "local".into(),
+                    album_id: album_id.clone(),
+                    title: title.clone(),
+                    subtitle: subtitle.clone(),
+                    added_at: chrono::Local::now().format("%Y-%m-%d %H:%M").to_string(),
+                    pose: "upright".into(),
+                    cover_url: String::new(),
+                    cover_local_path,
+                    spine_url: String::new(),
+                    spine_local_path: String::new(),
+                    spine_style: "auto".into(),
+                    custom_width: None,
+                    custom_cover_width: None,
+                    custom_height: None,
+                },
+            );
+        }
+
+        self.local_album_title = title.clone();
+        self.local_album_dir = album_id;
+        self.local_tracks = tracks;
+        self.local_current_track = None;
+        self.ensure_bookshelf_covers();
+        self.worker.save_config_async(self.config.clone());
+        self.push_toast_now(format!(
+            "已导入本地有声书《{}》（共 {} 集），点击书本即可播放",
+            title,
+            self.local_tracks.len()
+        ));
+    }
+
+    pub fn local_play_track(&mut self, idx: usize) {
+        let Some(track) = self.local_tracks.get(idx).cloned() else {
+            return;
+        };
+        self.local_current_track = Some(idx);
+        let key = format!("local:{}", track.path.to_string_lossy());
+        let resume = self.config.playback_positions.get(&key).copied().unwrap_or(0.0);
+        self.player.play_file(
+            Platform::Local,
+            idx,
+            key,
+            track.title,
+            track.path,
+            resume,
+        );
+    }
+
+    pub fn local_play_relative(&mut self, delta: isize) {
+        let cur = self.local_current_track.unwrap_or(0) as isize;
+        let next = cur + delta;
+        if next >= 0 && (next as usize) < self.local_tracks.len() {
+            self.local_play_track(next as usize);
         }
     }
 
@@ -2436,6 +2733,26 @@ impl AppState {
         self.last_now = now;
         let mut changed = self.player.poll(tx);
 
+        // 响应 Windows 系统级全局快捷键（窗口最小化/后台同样生效）
+        for act in self.global_hotkeys.drain() {
+            changed = true;
+            match act {
+                GlobalHotkeyAction::PlayPause => {
+                    let was_playing = self.player.is_playing;
+                    self.player.toggle();
+                    if was_playing {
+                        self.save_current_playback_progress(true);
+                    }
+                }
+                GlobalHotkeyAction::PrevTrack => self.step_active_track(-1),
+                GlobalHotkeyAction::NextTrack => self.step_active_track(1),
+            }
+        }
+        if let Some(err) = self.global_hotkeys.take_error() {
+            self.push_toast_now(err);
+            changed = true;
+        }
+
         // 驱动 3D 书架悬停/选中抽书的 60fps 平滑过渡动画（静止时零唤醒开销）
         if let Some(h) = self.bookshelf_hovered {
             self.bookshelf_hover_t.entry(h).or_insert(0.0);
@@ -2482,8 +2799,17 @@ impl AppState {
             if self.config.playback_positions.remove(&ended_key).is_some() {
                 self.worker.save_config_async(self.config.clone());
             }
-            // 当前集播完自动连播下一集（全平台支持，懒人听书跨页时自动翻页）
+            // 当前集播完自动连播下一集（全平台 + 本地导入支持，懒人听书跨页时自动翻页）
             match self.player.platform {
+                Some(Platform::Local) => {
+                    if let Some(cur) = self.player.track_index {
+                        let next = cur + 1;
+                        if next < self.local_tracks.len() {
+                            self.local_play_track(next);
+                            changed = true;
+                        }
+                    }
+                }
                 Some(Platform::Lrts) => {
                     if let Some(cur) = self.player.track_index {
                         let next = cur + 1;
@@ -2710,6 +3036,7 @@ impl AppState {
                             Platform::Qidian => {
                                 self.qd_status = format!("正在播放：{title}{resume_note}");
                             }
+                            Platform::Local => {}
                         }
                     }
                     Err(err) => {
@@ -2727,6 +3054,7 @@ impl AppState {
                             Platform::Qidian => {
                                 self.qd_status = format!("获取播放地址失败：{err}");
                             }
+                            Platform::Local => {}
                         }
                     }
                 },
@@ -2826,5 +3154,52 @@ impl AppState {
         }
 
         changed
+    }
+}
+
+/// 自然顺序字符串比较（按数字片段数值大小排序，使 `第2集` 排在 `第10集` 之前）。
+fn nat_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    let mut ia = a.chars().peekable();
+    let mut ib = b.chars().peekable();
+    loop {
+        match (ia.peek(), ib.peek()) {
+            (None, None) => return std::cmp::Ordering::Equal,
+            (None, Some(_)) => return std::cmp::Ordering::Less,
+            (Some(_), None) => return std::cmp::Ordering::Greater,
+            (Some(&ca), Some(&cb)) if ca.is_ascii_digit() && cb.is_ascii_digit() => {
+                let mut na = String::new();
+                while let Some(&c) = ia.peek() {
+                    if c.is_ascii_digit() {
+                        na.push(c);
+                        ia.next();
+                    } else {
+                        break;
+                    }
+                }
+                let mut nb = String::new();
+                while let Some(&c) = ib.peek() {
+                    if c.is_ascii_digit() {
+                        nb.push(c);
+                        ib.next();
+                    } else {
+                        break;
+                    }
+                }
+                let va = na.parse::<u128>().unwrap_or(0);
+                let vb = nb.parse::<u128>().unwrap_or(0);
+                let ord = va.cmp(&vb).then_with(|| na.len().cmp(&nb.len()));
+                if ord != std::cmp::Ordering::Equal {
+                    return ord;
+                }
+            }
+            (Some(&ca), Some(&cb)) => {
+                let ord = ca.to_ascii_lowercase().cmp(&cb.to_ascii_lowercase());
+                if ord != std::cmp::Ordering::Equal {
+                    return ord;
+                }
+                ia.next();
+                ib.next();
+            }
+        }
     }
 }

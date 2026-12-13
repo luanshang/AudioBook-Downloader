@@ -1,4 +1,4 @@
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod core;
@@ -598,5 +598,76 @@ mod tests {
             LoginConfigPlatform::LrtsApp.fields()[cv_idx].display_label(),
             "ClientVersion（客户端版本）"
         );
+    }
+
+    #[test]
+    fn global_hotkeys_default_empty_and_bookshelf_remove_confirms() {
+        use crate::core::global_hotkey::parse_win32_hotkey;
+        use crate::core::settings::ShortcutSettings;
+
+        // 1. 全局快捷键默认留空供用户自定义，解析器正确解析组合键
+        let sc = ShortcutSettings::default();
+        assert!(sc.global_play_pause.is_empty());
+        assert!(sc.global_prev_track.is_empty());
+        assert!(sc.global_next_track.is_empty());
+        assert!(parse_win32_hotkey("Ctrl+Alt+Space").is_some());
+        assert!(parse_win32_hotkey("Ctrl+Shift+Left").is_some());
+        assert!(parse_win32_hotkey("MouseBack").is_none());
+
+        // 2. 书架点击移除弹出「是否一并删除本地已下载文件？」确认框，并存在导入与播放列表按钮
+        let mut state = AppState::new();
+        state.show_disclaimer_modal = false;
+        state.show_onboarding = false;
+        state.page = crate::ui::state::NavPage::Bookshelf;
+        state.config.bookshelf_settings.view_mode = "list".into();
+        state.config.bookshelf = vec![crate::core::settings::BookshelfItem {
+            platform: "local".into(),
+            album_id: "C:\\nonexistent_test_book".into(),
+            title: "本地测试有声书".into(),
+            subtitle: "本地导入 · 3 集".into(),
+            added_at: "2026-12-13".into(),
+            pose: "upright".into(),
+            cover_url: String::new(),
+            cover_local_path: String::new(),
+            spine_url: String::new(),
+            spine_local_path: String::new(),
+            spine_style: "auto".into(),
+            custom_width: None,
+            custom_cover_width: None,
+            custom_height: None,
+        }];
+        state.local_tracks.push(crate::ui::state::LocalAudioTrack {
+            title: "第01集".into(),
+            path: std::path::PathBuf::from("C:\\nonexistent_test_book\\01.mp3"),
+        });
+        let mut rt = Runtime::new(state, shell::view, (1420.0, 860.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+
+        assert!(rt.find("shelf-import-btn").is_some(), "bookshelf import button should exist");
+        let (px, py) = rt.find("player-playlist-btn").expect("playlist button should exist");
+        rt.pointer_down(px, py);
+        rt.pointer_up(px, py);
+        rt.frame(0.016);
+        assert!(rt.state.playlist_open);
+        assert!(rt.find("playlist-drawer").is_some());
+
+        // 关闭播放列表并点击真实「移除」按钮触发确认弹窗
+        let (cx, cy) = rt.find("playlist-close").expect("playlist close button");
+        rt.pointer_down(cx, cy);
+        rt.pointer_up(cx, cy);
+        rt.frame(0.032);
+        assert!(!rt.state.playlist_open);
+
+        let (rx, ry) = rt.find("shelf-remove-0").expect("bookshelf list remove button");
+        rt.pointer_down(rx, ry);
+        rt.pointer_up(rx, ry);
+        rt.frame(0.048);
+        assert!(rt.state.bookshelf_remove_confirm.is_some());
+        let (kx, ky) = rt.find("shelf-remove-only").expect("remove-only button in confirm dialog");
+        rt.pointer_down(kx, ky);
+        rt.pointer_up(kx, ky);
+        rt.frame(0.064);
+        assert!(rt.state.bookshelf_remove_confirm.is_none());
+        assert!(rt.state.config.bookshelf.is_empty());
     }
 }

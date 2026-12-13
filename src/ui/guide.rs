@@ -21,6 +21,7 @@ impl GuideDoc {
     pub fn title(self) -> &'static str {
         match self {
             Self::QuickStart => "概览与核心流程",
+            Self::SoftwareUsage => "软件使用说明（按钮详解）",
             Self::BookshelfAndUi => "界面与 3D 书架玩法",
             Self::LrtsManualSniff => "懒人听书 · 手动抓包",
             Self::XmManualSniff => "喜马拉雅 · 手动抓包",
@@ -36,6 +37,7 @@ impl GuideDoc {
     pub fn rel_path(self) -> &'static str {
         match self {
             Self::QuickStart => "docs/guide/quick_start.md",
+            Self::SoftwareUsage => "docs/guide/软件使用说明.md",
             Self::BookshelfAndUi => "docs/guide/bookshelf_and_ui.md",
             Self::LrtsManualSniff => "docs/guide/sniff_lrts_manual.md",
             Self::XmManualSniff => "docs/guide/sniff_ximalaya_manual.md",
@@ -51,6 +53,7 @@ impl GuideDoc {
     pub fn embedded_markdown(self) -> &'static str {
         match self {
             Self::QuickStart => include_str!("../../docs/guide/quick_start.md"),
+            Self::SoftwareUsage => include_str!("../../docs/guide/软件使用说明.md"),
             Self::BookshelfAndUi => include_str!("../../docs/guide/bookshelf_and_ui.md"),
             Self::LrtsManualSniff => include_str!("../../docs/guide/sniff_lrts_manual.md"),
             Self::XmManualSniff => include_str!("../../docs/guide/sniff_ximalaya_manual.md"),
@@ -93,6 +96,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
     if quick_open {
         tree = tree
             .child(doc_nav_item(s, g, "guide-doc-quick", GuideDoc::QuickStart, 14.0))
+            .child(doc_nav_item(s, g, "guide-doc-usage", GuideDoc::SoftwareUsage, 14.0))
             .child(doc_nav_item(s, g, "guide-doc-ui", GuideDoc::BookshelfAndUi, 14.0));
     }
 

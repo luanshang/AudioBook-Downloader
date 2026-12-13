@@ -92,85 +92,103 @@ fn cat_item(s: &AppState, g: &GlassTheme, cat: SettingsCategory, label: &str, ke
         )
 }
 
+fn shortcut_row_item(s: &AppState, g: &GlassTheme, action: ShortcutAction) -> El {
+    let recording = s.recording_shortcut == Some(action);
+    let cur_code = s.shortcut_code(action);
+    let display = if recording {
+        if action.is_global() {
+            "请按下键盘组合键（Esc 取消）".to_string()
+        } else {
+            "请按下按键或鼠标侧键（Esc 取消）".to_string()
+        }
+    } else {
+        format_shortcut_label(cur_code)
+    };
+    row()
+        .w_full()
+        .padding(12.0)
+        .gap(12.0)
+        .center_y()
+        .radius(10.0)
+        .fill(g.surface_sunken)
+        .border(1.0, if recording { g.accent } else { g.rim_subtle })
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(2.0)
+                .child(
+                    text(action.label())
+                        .font(TextStyle::new(13.0, 600.0))
+                        .color(g.text_primary),
+                )
+                .child(
+                    text(action.desc())
+                        .font(TextStyle::new(11.0, 400.0))
+                        .color(g.text_muted)
+                        .wrap()
+                        .w_full(),
+                ),
+        )
+        .child(
+            glass_pill(g, recording)
+                .key(format!("shortcut-bind-{action:?}"))
+                .h(30.0)
+                .px(12.0)
+                .on_press(move |s: &mut AppState| {
+                    if s.recording_shortcut == Some(action) {
+                        s.recording_shortcut = None;
+                    } else {
+                        s.recording_shortcut = Some(action);
+                    }
+                })
+                .child(
+                    text(display)
+                        .font(TextStyle::new(11.5, 600.0))
+                        .color(if recording {
+                            g.accent_contrast
+                        } else {
+                            g.text_primary
+                        }),
+                ),
+        )
+        .child(if cur_code.is_empty() {
+            el()
+        } else {
+            glass_pill(g, false)
+                .key(format!("shortcut-clear-{action:?}"))
+                .h(30.0)
+                .px(9.0)
+                .on_press(move |s: &mut AppState| {
+                    s.set_shortcut(action, String::new());
+                })
+                .child(
+                    text("清空")
+                        .font(TextStyle::new(11.0, 500.0))
+                        .color(g.text_muted),
+                )
+        })
+}
+
 fn shortcuts_view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
     let mut list = col().w_full().gap(8.0).pb(8.0);
-    for action in ShortcutAction::ALL {
-        let recording = s.recording_shortcut == Some(action);
-        let cur_code = s.shortcut_code(action);
-        let display = if recording {
-            "请按下按键或鼠标侧键（Esc 取消）".to_string()
-        } else {
-            format_shortcut_label(cur_code)
-        };
-        list = list.child(
-            row()
-                .w_full()
-                .padding(12.0)
-                .gap(12.0)
-                .center_y()
-                .radius(10.0)
-                .fill(g.surface_sunken)
-                .border(
-                    1.0,
-                    if recording { g.accent } else { g.rim_subtle },
-                )
-                .child(
-                    col()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .gap(2.0)
-                        .child(
-                            text(action.label())
-                                .font(TextStyle::new(13.0, 600.0))
-                                .color(g.text_primary),
-                        )
-                        .child(
-                            text(action.desc())
-                                .font(TextStyle::new(11.0, 400.0))
-                                .color(g.text_muted)
-                                .wrap()
-                                .w_full(),
-                        ),
-                )
-                .child(
-                    glass_pill(g, recording)
-                        .key(format!("shortcut-bind-{action:?}"))
-                        .h(30.0)
-                        .px(12.0)
-                        .on_press(move |s: &mut AppState| {
-                            if s.recording_shortcut == Some(action) {
-                                s.recording_shortcut = None;
-                            } else {
-                                s.recording_shortcut = Some(action);
-                            }
-                        })
-                        .child(
-                            text(display)
-                                .font(TextStyle::new(11.5, 600.0))
-                                .color(if recording {
-                                    g.accent_contrast
-                                } else {
-                                    g.text_primary
-                                }),
-                        ),
-                )
-                .child(if cur_code.is_empty() {
-                    el()
-                } else {
-                    glass_pill(g, false)
-                        .key(format!("shortcut-clear-{action:?}"))
-                        .h(30.0)
-                        .px(9.0)
-                        .on_press(move |s: &mut AppState| {
-                            s.set_shortcut(action, String::new());
-                        })
-                        .child(
-                            text("清空")
-                                .font(TextStyle::new(11.0, 500.0))
-                                .color(g.text_muted),
-                        )
-                }),
-        );
+    list = list.child(
+        text("全局快捷键（最小化或后台运行同样生效 · 默认未设置，按需自定义）")
+            .font(TextStyle::new(12.0, 650.0))
+            .color(g.accent)
+            .pt(2.0),
+    );
+    for action in ShortcutAction::GLOBAL {
+        list = list.child(shortcut_row_item(s, g, action));
+    }
+    list = list.child(
+        text("应用内快捷键与鼠标侧键")
+            .font(TextStyle::new(12.0, 650.0))
+            .color(g.text_secondary)
+            .pt(8.0),
+    );
+    for action in ShortcutAction::LOCAL {
+        list = list.child(shortcut_row_item(s, g, action));
     }
 
     col()

@@ -98,6 +98,12 @@ impl Default for BookshelfSettings {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ShortcutSettings {
+    /// 全局快捷键：播放 / 暂停（后台或最小化同样生效，默认留空供自定义）
+    pub global_play_pause: String,
+    /// 全局快捷键：上一集（后台或最小化同样生效，默认留空供自定义）
+    pub global_prev_track: String,
+    /// 全局快捷键：下一集（后台或最小化同样生效，默认留空供自定义）
+    pub global_next_track: String,
     /// 页面后退（默认鼠标后退侧键 MouseBack）
     pub nav_back: String,
     /// 页面前进（默认鼠标前进侧键 MouseForward）
@@ -119,6 +125,9 @@ pub struct ShortcutSettings {
 impl Default for ShortcutSettings {
     fn default() -> Self {
         Self {
+            global_play_pause: String::new(),
+            global_prev_track: String::new(),
+            global_next_track: String::new(),
             nav_back: "MouseBack".to_string(),
             nav_forward: "MouseForward".to_string(),
             play_pause: "Ctrl+Space".to_string(),

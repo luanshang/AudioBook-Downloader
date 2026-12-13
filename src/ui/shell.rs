@@ -12,7 +12,7 @@ use crate::ui::glass::{
 use crate::ui::state::{AppState, NavPage};
 use crate::ui::{
     DISCLAIMER_SHORT, bookshelf, fmt_duration, guide, login_config, lrts, overview, qidian,
-    settings, svg_icon, wallpaper, ximalaya,
+    scrollable_box, settings, svg_icon, wallpaper, ximalaya,
 };
 use rune::tok::motion;
 use rune::{
@@ -519,9 +519,14 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         layer.extend(settings_dropdowns);
     }
 
-    // 平台登录配置弹窗（从「使用说明」点击「登录配置」打开）
+    // 平台登录配置弹窗（从「使用说明」或侧栏点击「登录配置」打开）
     if s.login_cfg_open {
         layer.push(login_config::modal_overlay(s, &k, &g));
+    }
+
+    // 底部播放控件「播放列表」悬浮抽屉
+    if s.playlist_open {
+        layer.push(build_playlist_overlay(s, &k, &g));
     }
 
     // ===================================================================== //
@@ -846,6 +851,232 @@ fn build_sidebar_status_card(s: &AppState, g: &GlassTheme) -> El {
         .border(1.0, g.rim_subtle)
         .child(header)
         .child(body)
+}
+
+/// 底部播放控件「播放列表」悬浮玻璃抽屉（支持本地导入、懒人、喜马拉雅、起点四端当前队列一键切集）。
+fn build_playlist_overlay(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
+    use crate::worker::Platform;
+
+    let active_platform = s.player.platform.or_else(|| {
+        if !s.local_tracks.is_empty() {
+            Some(Platform::Local)
+        } else if !s.lrts_tracks.is_empty() {
+            Some(Platform::Lrts)
+        } else if !s.xm_tracks.is_empty() {
+            Some(Platform::Ximalaya)
+        } else if !s.qd_chapters.is_empty() {
+            Some(Platform::Qidian)
+        } else {
+            None
+        }
+    });
+
+    let (source_label, album_name, total_len): (&str, String, usize) = match active_platform {
+        Some(Platform::Local) => ("本地导入", s.local_album_title.clone(), s.local_tracks.len()),
+        Some(Platform::Lrts) => ("懒人听书", s.lrts_album_title.clone(), s.lrts_tracks.len()),
+        Some(Platform::Ximalaya) => ("喜马拉雅", s.xm_album_title.clone(), s.xm_tracks.len()),
+        Some(Platform::Qidian) => ("起点听书", s.qd_current_title.clone(), s.qd_chapters.len()),
+        None => ("暂无队列", "请先加载专辑或从书架导入本地有声书".into(), 0),
+    };
+
+    let mut list_col = col().w_full().gap(4.0).pb(6.0);
+    if total_len == 0 {
+        list_col = list_col.child(
+            row()
+                .w_full()
+                .padding(16.0)
+                .center()
+                .child(
+                    text("当前播放列表为空")
+                        .font(TextStyle::new(12.5, 400.0))
+                        .color(g.text_muted),
+                ),
+        );
+    } else {
+        let cur_idx = s.player.track_index;
+        match active_platform {
+            Some(Platform::Local) => {
+                for (i, t) in s.local_tracks.iter().enumerate() {
+                    let is_cur = s.player.platform == Some(Platform::Local) && cur_idx == Some(i);
+                    list_col = list_col.child(playlist_row(
+                        g,
+                        format!("pl-local-{i}"),
+                        i + 1,
+                        &t.title,
+                        "",
+                        is_cur,
+                        move |s| s.local_play_track(i),
+                    ));
+                }
+            }
+            Some(Platform::Lrts) => {
+                for (i, t) in s.lrts_tracks.iter().enumerate() {
+                    let is_cur = s.player.platform == Some(Platform::Lrts) && cur_idx == Some(i);
+                    let dur = fmt_duration(t.duration_sec);
+                    list_col = list_col.child(playlist_row(
+                        g,
+                        format!("pl-lrts-{i}"),
+                        t.section.max(0) as usize,
+                        &t.title,
+                        &dur,
+                        is_cur,
+                        move |s| {
+                            s.lrts_page = (i / s.lrts_page_size) + 1;
+                            s.lrts_play_track(i);
+                        },
+                    ));
+                }
+            }
+            Some(Platform::Ximalaya) => {
+                for (i, t) in s.xm_tracks.iter().enumerate() {
+                    let is_cur = s.player.platform == Some(Platform::Ximalaya) && cur_idx == Some(i);
+                    let dur = fmt_duration(t.duration_sec);
+                    list_col = list_col.child(playlist_row(
+                        g,
+                        format!("pl-xm-{i}"),
+                        i + 1,
+                        &t.title,
+                        &dur,
+                        is_cur,
+                        move |s| s.xm_play_track(i),
+                    ));
+                }
+            }
+            Some(Platform::Qidian) => {
+                for (i, ch) in s.qd_chapters.iter().enumerate() {
+                    let is_cur = s.player.platform == Some(Platform::Qidian) && cur_idx == Some(i);
+                    list_col = list_col.child(playlist_row(
+                        g,
+                        format!("pl-qd-{i}"),
+                        i + 1,
+                        &ch.title,
+                        "",
+                        is_cur,
+                        move |s| s.qd_play_chapter(i),
+                    ));
+                }
+            }
+            None => {}
+        }
+    }
+
+    let header = row()
+        .w_full()
+        .px(14.0)
+        .py(11.0)
+        .center_y()
+        .justify_between()
+        .gap(8.0)
+        .child(
+            row()
+                .grow(1.0)
+                .min_w(0.0)
+                .center_y()
+                .gap(8.0)
+                .child(
+                    text("播放列表")
+                        .font(TextStyle::new(14.0, 650.0))
+                        .color(g.text_primary),
+                )
+                .child(glass_badge(g, source_label, Some(g.accent)))
+                .child(glass_badge(g, &format!("{total_len} 集"), None)),
+        )
+        .child(
+            row()
+                .key("playlist-close")
+                .role("button")
+                .label("关闭播放列表")
+                .size(26.0, 26.0)
+                .center()
+                .radius(7.0)
+                .fill(g.surface_pill)
+                .hover(g.surface_row_hover)
+                .cursor(Cursor::Pointer)
+                .on_press(|s: &mut AppState| s.playlist_open = false)
+                .child(text("✕").font(TextStyle::new(11.5, 600.0)).color(g.text_secondary)),
+        );
+
+    let panel = glass_modal_panel(g)
+        .key("playlist-drawer")
+        .pin(None, None, Some(22.0), Some(88.0))
+        .w(420.0)
+        .h(460.0)
+        .on_press(|_: &mut AppState| {})
+        .child(header)
+        .child(
+            text(if album_name.is_empty() {
+                "当前播放队列".to_string()
+            } else {
+                album_name
+            })
+            .font(TextStyle::new(11.5, 500.0))
+            .color(g.text_muted)
+            .px(14.0)
+            .pb(6.0)
+            .w_full()
+            .truncate(),
+        )
+        .child(
+            el().w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .px(10.0)
+                .pb(10.0)
+                .child(scrollable_box("playlist-scroll", k, list_col)),
+        );
+
+    el().key("playlist-backdrop")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .on_press(|s: &mut AppState| s.playlist_open = false)
+        .child(panel)
+}
+
+fn playlist_row(
+    g: &GlassTheme,
+    key: String,
+    num: usize,
+    title: &str,
+    dur: &str,
+    active: bool,
+    on_play: impl Fn(&mut AppState) + 'static,
+) -> El {
+    let mut r = row()
+        .key(key)
+        .role("button")
+        .w_full()
+        .px(10.0)
+        .py(7.0)
+        .gap(8.0)
+        .center_y()
+        .radius(8.0)
+        .fill(if active { g.accent_soft } else { Color::TRANSPARENT })
+        .hover(if active { g.accent_solid.alpha(0.24) } else { g.surface_row_hover })
+        .border(1.0, if active { g.accent_border } else { Color::TRANSPARENT })
+        .cursor(Cursor::Pointer)
+        .motion(motion::SNAPPY)
+        .on_press(on_play)
+        .child(
+            text(format!("{num:>3}"))
+                .font(TextStyle::new(11.0, 500.0).features("'tnum' 1"))
+                .color(if active { g.accent } else { g.text_muted })
+                .w(28.0),
+        )
+        .child(
+            text(title)
+                .font(TextStyle::new(12.0, if active { 600.0 } else { 400.0 }))
+                .color(if active { g.text_primary } else { g.text_secondary })
+                .grow(1.0)
+                .min_w(0.0)
+                .truncate(),
+        );
+    if !dur.is_empty() {
+        r = r.child(
+            text(dur)
+                .font(TextStyle::new(11.0, 400.0).features("'tnum' 1"))
+                .color(g.text_muted),
+        );
+    }
+    r
 }
 
 fn win_icon_minimize(g: &GlassTheme) -> El {
