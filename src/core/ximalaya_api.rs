@@ -805,17 +805,35 @@ impl XimalayaClient {
         Err("未获取到已登录用户昵称（Cookie 可能已失效）".into())
     }
 
+    /// 解析喜马拉雅专辑（默认仅拉取第 1 页共 30 集，快速打开）。
     pub fn parse_album(&self, url_or_id: &str) -> Result<XimalayaAlbumResult, String> {
-        let album_id = Self::extract_album_id(url_or_id)?;
+        self.parse_album_with_pages(url_or_id, 1, 1)
+    }
 
-        // 1. 主接口：www.ximalaya.com/revision/play/v1/show（免费与 VIP 专辑均可完整分页返回节目列表）
+    /// 全量解析喜马拉雅专辑所有节目分页。
+    pub fn parse_album_all(&self, url_or_id: &str) -> Result<XimalayaAlbumResult, String> {
+        self.parse_album_with_pages(url_or_id, 1, 200)
+    }
+
+    /// 按起始页与最大页数分页解析喜马拉雅专辑（每页 30 集）。
+    pub fn parse_album_with_pages(
+        &self,
+        url_or_id: &str,
+        start_page: usize,
+        max_pages: usize,
+    ) -> Result<XimalayaAlbumResult, String> {
+        let album_id = Self::extract_album_id(url_or_id)?;
+        let start_page = start_page.max(1);
+        let end_page = start_page.saturating_add(max_pages.max(1)).saturating_sub(1);
+
+        // 1. 主接口：www.ximalaya.com/revision/play/v1/show（免费与 VIP 专辑均可分页返回节目列表）
         let show_url = format!("{WWW_BASE}/revision/play/v1/show");
         let mut title = String::new();
         let mut intro = String::new();
         let mut cover = String::new();
         let mut tracks: Vec<XimalayaTrack> = Vec::new();
 
-        for page in 1usize..=20 {
+        for page in start_page..=end_page {
             let page_str = page.to_string();
             let Ok(resp) = self
                 .client
@@ -947,12 +965,13 @@ impl XimalayaClient {
 
         // 2. 备用接口：pc.ximalaya.com/simple-revision-for-pc/album/v1/getTracksList（兼容 ret=200 与 ret=0）
         let url = format!("{PC_BASE}/simple-revision-for-pc/album/v1/getTracksList");
+        let first_page_str = start_page.to_string();
         let resp = self
             .client
             .get(&url)
             .query(&[
                 ("albumId", album_id.as_str()),
-                ("pageNum", "1"),
+                ("pageNum", first_page_str.as_str()),
                 ("pageSize", "30"),
                 ("sort", "0"),
             ])
@@ -996,8 +1015,8 @@ impl XimalayaClient {
 
         Self::collect_tracks(&data, &mut tracks);
 
-        let mut page = 2usize;
-        while tracks.len() < 300 && page <= 10 {
+        let mut page = start_page + 1;
+        while page <= end_page {
             let page_str = page.to_string();
             let Ok(resp2) = self
                 .client
@@ -1113,7 +1132,7 @@ impl XimalayaClient {
             .map(|d| d.as_millis())
             .unwrap_or(0);
         let ts_str = ts.to_string();
-        let mpay_url = format!("https://mpay.ximalaya.com/mobile/track/pay/{track_id}");
+        let mpay_url = format!("https://mpay.ximalaya.com/mobile/track/pay/{track_id}/{ts}");
         if let Ok(resp) = self
             .client
             .get(&mpay_url)
@@ -1128,7 +1147,14 @@ impl XimalayaClient {
             if resp.status().is_success() {
                 if let Ok(data) = resp.json::<Value>() {
                     if data.get("ret").and_then(Value::as_i64) == Some(0) {
-                        let domain = data.get("domain").and_then(Value::as_str).unwrap_or("");
+                        let raw_domain = data.get("domain").and_then(Value::as_str).unwrap_or("");
+                        let domain = if raw_domain == "http://audiopay.cos.xmcdn.com" {
+                            "https://audiopay.cos.xmcdn.com"
+                        } else if raw_domain.contains("audio.pay.xmcdn.com") {
+                            "https://vod.xmcdn.com"
+                        } else {
+                            raw_domain
+                        };
                         let api_ver = data
                             .get("apiVersion")
                             .and_then(Value::as_str)
@@ -1140,11 +1166,7 @@ impl XimalayaClient {
                         if let Some(url) =
                             build_mpay_audio_url(domain, api_ver, seed, file_id, ep, duration)
                         {
-                            let lower = url.to_ascii_lowercase();
-                            let is_encrypted = lower.contains(".xm")
-                                || lower.contains(".mgg")
-                                || lower.contains(".qmc");
-                            if !is_encrypted {
+                            if !is_encrypted_audio_url(&url) {
                                 return Ok(url);
                             }
                         }
@@ -1219,8 +1241,7 @@ impl XimalayaClient {
             if resolved.is_empty() {
                 continue;
             }
-            let lower = resolved.to_ascii_lowercase();
-            let is_encrypted = lower.contains(".xm") || lower.contains(".mgg") || lower.contains(".qmc");
+            let is_encrypted = is_encrypted_audio_url(&resolved);
             if is_encrypted {
                 if auto_downgrade {
                     continue;
@@ -1231,6 +1252,21 @@ impl XimalayaClient {
         }
         Err("音频链接解密失败或均为加密音频".into())
     }
+}
+
+fn is_encrypted_audio_url(url: &str) -> bool {
+    let path = url
+        .split('?')
+        .next()
+        .unwrap_or(url)
+        .split('#')
+        .next()
+        .unwrap_or(url)
+        .to_ascii_lowercase();
+    path.ends_with(".xm")
+        || path.ends_with(".x2m")
+        || path.ends_with(".mgg")
+        || path.ends_with(".qmc")
 }
 
 fn normalize_xima_cover(raw: &str) -> String {
@@ -1496,5 +1532,16 @@ mod tests {
             parse_wechat_qr_poll("window.wx_errcode=405;window.wx_code='abc123XYZ';"),
             (405, Some("abc123XYZ".to_string()))
         );
+    }
+
+    #[test]
+    fn is_encrypted_audio_url_does_not_flag_xmcdn_domain() {
+        assert!(!is_encrypted_audio_url(
+            "http://audiopay.cos.tx.xmcdn.com/download/1.0.0/storages/foo.m4a?sign=abc"
+        ));
+        assert!(is_encrypted_audio_url(
+            "https://aod.cos.tx.xmcdn.com/group1/foo.xm?sign=abc"
+        ));
+        assert!(is_encrypted_audio_url("https://cdn.example.com/track.mgg?k=1"));
     }
 }

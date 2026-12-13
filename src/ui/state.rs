@@ -17,7 +17,7 @@ use crate::core::ximalaya_api::{
 };
 use crate::player::AudioPlayer;
 use crate::ui::login_config::{LoginConfigPlatform, smart_parse_login_input};
-use crate::worker::{LrtsLoadMode, Platform, Worker, WorkerEvent};
+use crate::worker::{LrtsLoadMode, Platform, Worker, WorkerEvent, XimalayaLoadMode};
 use rune::{
     ColorScheme, Drag, Image, ImageCache, Key, KeyEvent, Phase, Player, PointerButton, TextEdit,
     Tx, Waker,
@@ -2492,9 +2492,16 @@ impl AppState {
         }
         if XimalayaClient::extract_album_id(&input).is_ok() {
             self.xm_loading = true;
-            self.xm_status = if force_refresh { "刷新分析中..." } else { "分析中..." }.into();
-            self.worker
-                .parse_ximalaya_album(self.config.clone(), input, force_refresh);
+            self.xm_status = if force_refresh { "全量重新获取中..." } else { "分析中..." }.into();
+            self.worker.parse_ximalaya_album(
+                self.config.clone(),
+                input,
+                if force_refresh {
+                    XimalayaLoadMode::RefetchAll
+                } else {
+                    XimalayaLoadMode::Cached
+                },
+            );
         } else {
             let has_cookie = !self.config.ximalaya_cookie.trim().is_empty();
             self.xm_searching = true;
@@ -2606,7 +2613,21 @@ impl AppState {
         self.xm_loading = true;
         self.xm_status = format!("正在加载专辑：{}...", self.xm_album_title);
         self.worker
-            .parse_ximalaya_album(self.config.clone(), item.album_id, false);
+            .parse_ximalaya_album(self.config.clone(), item.album_id, XimalayaLoadMode::Cached);
+    }
+
+    pub fn xm_update_episodes(&mut self) {
+        if self.xm_album_id.is_empty() {
+            self.xm_status = "请先搜索并选择专辑".into();
+            return;
+        }
+        self.xm_loading = true;
+        self.xm_status = "正在基于缓存更新集数...".into();
+        self.worker.parse_ximalaya_album(
+            self.config.clone(),
+            self.xm_album_id.clone(),
+            XimalayaLoadMode::UpdateEpisodes,
+        );
     }
 
     pub fn xm_refetch_album(&mut self) {
@@ -2615,9 +2636,12 @@ impl AppState {
             return;
         }
         self.xm_loading = true;
-        self.xm_status = "正在重新获取全部节目...".into();
-        self.worker
-            .parse_ximalaya_album(self.config.clone(), self.xm_album_id.clone(), true);
+        self.xm_status = "正在全量重新获取全部节目...".into();
+        self.worker.parse_ximalaya_album(
+            self.config.clone(),
+            self.xm_album_id.clone(),
+            XimalayaLoadMode::RefetchAll,
+        );
     }
 
     pub fn xm_total_pages(&self) -> usize {
@@ -3582,7 +3606,8 @@ impl AppState {
                 WorkerEvent::XimalayaAlbumLoaded(res) => {
                     self.xm_loading = false;
                     match res {
-                        Ok((album, cached)) => {
+                        Ok((album, tag)) => {
+                            let cached = tag == "（缓存）";
                             let cover_pair = [(album.album_id.clone(), album.cover.clone())];
                             self.xm_album_id = album.album_id;
                             self.xm_album_title = album.title;
@@ -3594,9 +3619,8 @@ impl AppState {
                             self.xm_show_all = false;
                             self.ensure_search_covers("ximalaya", &cover_pair, !cached);
                             self.xm_status = format!(
-                                "分析完成：{} 共 {count} 集{}",
-                                self.xm_album_title,
-                                if cached { "（缓存）" } else { "" }
+                                "加载完成：{} 共 {count} 集{tag}",
+                                self.xm_album_title
                             );
                         }
                         Err(e) => self.xm_status = format!("解析失败：{e}"),

@@ -540,6 +540,22 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                 )
                 .child(
                     glass_pill(g, false)
+                        .key("xm-update-episodes")
+                        .h(30.0)
+                        .px(12.0)
+                        .on_press(|s: &mut AppState| {
+                            if !s.xm_loading {
+                                s.xm_update_episodes();
+                            }
+                        })
+                        .child(
+                            text(if s.xm_loading { "更新中..." } else { "更新集数" })
+                                .font(TextStyle::new(12.0, 500.0))
+                                .color(g.text_primary),
+                        ),
+                )
+                .child(
+                    glass_pill(g, false)
                         .key("xm-refetch-all")
                         .h(30.0)
                         .px(12.0)

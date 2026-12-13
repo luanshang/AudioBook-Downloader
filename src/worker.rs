@@ -40,6 +40,16 @@ pub enum LrtsLoadMode {
     RefetchAll,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum XimalayaLoadMode {
+    /// 优先使用缓存（无缓存则仅加载第 1 页 30 集）
+    Cached,
+    /// 基于上次缓存增量更新新增集数
+    UpdateEpisodes,
+    /// 忽略缓存，全量重新获取全部集数
+    RefetchAll,
+}
+
 #[derive(Debug)]
 pub enum WorkerEvent {
     LrtsSearchDone(Result<(Vec<LrtsSearchItem>, bool), String>),
@@ -53,7 +63,7 @@ pub enum WorkerEvent {
     XimalayaQrPolled(Result<XimalayaQrStatus, String>),
     XimalayaThirdPartyUrlReady(Result<(String, String), String>),
     XimalayaNicknameVerified(Result<String, String>),
-    XimalayaAlbumLoaded(Result<(XimalayaAlbumResult, bool), String>),
+    XimalayaAlbumLoaded(Result<(XimalayaAlbumResult, String), String>),
     XimalayaTrackStatus { track_id: String, status: String },
     XimalayaDownloadFinished(String),
 
@@ -752,20 +762,24 @@ impl Worker {
         });
     }
 
-    pub fn parse_ximalaya_album(&self, cfg: AppConfig, url_or_id: String, force_refresh: bool) {
-        let cache_key = format!("ximalaya_v2\x1f{}", url_or_id.trim().to_lowercase());
+    pub fn parse_ximalaya_album(&self, cfg: AppConfig, url_or_id: String, mode: XimalayaLoadMode) {
+        let cache_key = format!("ximalaya_v3\x1f{}", url_or_id.trim().to_lowercase());
         self.spawn(move |tx, waker, cache| {
-            if force_refresh {
-                if let Ok(mut c) = cache.lock() {
-                    c.remove(&cache_key);
-                    save_search_cache(&c);
-                }
-            } else if let Ok(c) = cache.lock() {
-                if let Some(val) = c.get(&cache_key) {
-                    if let Ok(album) = serde_json::from_value::<XimalayaAlbumResult>(val.clone()) {
-                        Self::emit(&tx, &waker, WorkerEvent::XimalayaAlbumLoaded(Ok((album, true))));
-                        return;
-                    }
+            let cached_album = if let Ok(c) = cache.lock() {
+                c.get(&cache_key)
+                    .and_then(|v| serde_json::from_value::<XimalayaAlbumResult>(v.clone()).ok())
+            } else {
+                None
+            };
+
+            if mode == XimalayaLoadMode::Cached {
+                if let Some(album) = cached_album {
+                    Self::emit(
+                        &tx,
+                        &waker,
+                        WorkerEvent::XimalayaAlbumLoaded(Ok((album, "（缓存）".into()))),
+                    );
+                    return;
                 }
             }
 
@@ -774,14 +788,68 @@ impl Worker {
                 &cfg.ximalaya_mode,
                 &cfg.ximalaya_auth,
             );
-            let res = client.parse_album(&url_or_id);
-            if let Ok(ref album) = res {
+
+            let res: Result<(XimalayaAlbumResult, String), String> = match mode {
+                XimalayaLoadMode::Cached => {
+                    // 默认首次点开只读取第 1 页（30 集）
+                    client.parse_album(&url_or_id).map(|a| (a, String::new()))
+                }
+                XimalayaLoadMode::UpdateEpisodes => {
+                    if let Some(mut base) = cached_album {
+                        let start_page = (base.tracks.len() / 30).max(1);
+                        let mut existing_ids: std::collections::HashSet<String> =
+                            base.tracks.iter().map(|t| t.id.clone()).collect();
+                        match client.parse_album_with_pages(&url_or_id, start_page, 200) {
+                            Ok(more) => {
+                                let mut added = 0usize;
+                                for t in more.tracks {
+                                    if existing_ids.insert(t.id.clone()) {
+                                        base.tracks.push(t);
+                                        added += 1;
+                                    }
+                                }
+                                if base.title.is_empty() {
+                                    base.title = more.title;
+                                }
+                                if base.cover.is_empty() {
+                                    base.cover = more.cover;
+                                }
+                                if base.intro.is_empty() {
+                                    base.intro = more.intro;
+                                }
+                                let tag = if added > 0 {
+                                    format!("（已更新 +{added} 集）")
+                                } else {
+                                    "（已是最新）".to_string()
+                                };
+                                Ok((base, tag))
+                            }
+                            Err(e) => Err(e),
+                        }
+                    } else {
+                        client
+                            .parse_album_all(&url_or_id)
+                            .map(|a| (a, "（已更新全部）".into()))
+                    }
+                }
+                XimalayaLoadMode::RefetchAll => {
+                    if let Ok(mut c) = cache.lock() {
+                        c.remove(&cache_key);
+                        save_search_cache(&c);
+                    }
+                    client
+                        .parse_album_all(&url_or_id)
+                        .map(|a| (a, "（已全量重新获取）".into()))
+                }
+            };
+
+            if let Ok((ref album, _)) = res {
                 if let (Ok(mut c), Ok(v)) = (cache.lock(), serde_json::to_value(album)) {
                     c.insert(cache_key, v);
                     save_search_cache(&c);
                 }
             }
-            Self::emit(&tx, &waker, WorkerEvent::XimalayaAlbumLoaded(res.map(|a| (a, false))));
+            Self::emit(&tx, &waker, WorkerEvent::XimalayaAlbumLoaded(res));
         });
     }
 
