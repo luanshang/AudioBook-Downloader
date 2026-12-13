@@ -2,7 +2,7 @@
 
 use crate::core::logger;
 use reqwest::blocking::Client;
-use reqwest::header::{HeaderMap, HeaderName, HeaderValue, RANGE};
+use reqwest::header::{ACCEPT_ENCODING, HeaderMap, HeaderName, HeaderValue, RANGE};
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -31,31 +31,52 @@ pub fn download_file(
     part_os.push(".part");
     let part = PathBuf::from(part_os);
 
-    let offset = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
+    let mut offset = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
 
+    // 音频大文件下载使用连接超时 + 单次读取空闲超时（不设短总超时，避免 15~25MB 无损文件 60s 被强行掐断）；
+    // 同时使用 HTTP/1.1 + identity 避免 CDN HTTP/2 RST_STREAM 与二进制解压异常。
     let client = Client::builder()
-        .timeout(Duration::from_secs(60))
         .connect_timeout(Duration::from_secs(15))
+        .timeout(Duration::from_secs(300))
+        .tcp_keepalive(Duration::from_secs(20))
+        .http1_only()
+        .no_gzip()
+        .no_deflate()
         .build()
         .map_err(|e| format!("初始化 HTTP 客户端失败：{e}"))?;
 
-    let mut headers = HeaderMap::new();
-    for (k, v) in extra_headers {
-        if let (Ok(name), Ok(val)) = (HeaderName::from_bytes(k.as_bytes()), HeaderValue::from_str(v)) {
-            headers.insert(name, val);
+    let build_headers = |cur_offset: u64| -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert(ACCEPT_ENCODING, HeaderValue::from_static("identity"));
+        for (k, v) in extra_headers {
+            if let (Ok(name), Ok(val)) = (HeaderName::from_bytes(k.as_bytes()), HeaderValue::from_str(v)) {
+                headers.insert(name, val);
+            }
         }
-    }
-    if offset > 0 {
-        if let Ok(val) = HeaderValue::from_str(&format!("bytes={offset}-")) {
-            headers.insert(RANGE, val);
+        if cur_offset > 0 {
+            if let Ok(val) = HeaderValue::from_str(&format!("bytes={cur_offset}-")) {
+                headers.insert(RANGE, val);
+            }
         }
-    }
+        headers
+    };
 
     let mut resp = client
         .get(url)
-        .headers(headers)
+        .headers(build_headers(offset))
         .send()
         .map_err(|e| format!("请求失败：{e}"))?;
+
+    // 若旧 .part 偏移超出文件大小导致 416，自动清理 .part 并从头重新下载
+    if offset > 0 && resp.status().as_u16() == 416 {
+        let _ = std::fs::remove_file(&part);
+        offset = 0;
+        resp = client
+            .get(url)
+            .headers(build_headers(0))
+            .send()
+            .map_err(|e| format!("请求失败：{e}"))?;
+    }
 
     if !resp.status().is_success() {
         return Err(format!("HTTP {}", resp.status()));
@@ -89,7 +110,13 @@ pub fn download_file(
                 return Err("已取消".to_string());
             }
         }
-        let n = resp.read(&mut buf).map_err(|e| format!("读取响应流失败：{e}"))?;
+        let n = match resp.read(&mut buf) {
+            Ok(n) => n,
+            Err(e) => {
+                let _ = file.flush();
+                return Err(format!("读取响应流失败：{e}"));
+            }
+        };
         if n == 0 {
             break;
         }
