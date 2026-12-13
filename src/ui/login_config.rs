@@ -33,10 +33,9 @@ pub enum LoginConfigPlatform {
 }
 
 impl LoginConfigPlatform {
-    pub const ALL: [LoginConfigPlatform; 6] = [
+    pub const ALL: [LoginConfigPlatform; 5] = [
         Self::LrtsApp,
         Self::LrtsWechat,
-        Self::Ximalaya,
         Self::XimalayaClient,
         Self::Qidian,
         Self::QidianApp,

@@ -53,6 +53,7 @@ pub enum XimalayaLoadMode {
 #[derive(Clone, Debug)]
 pub struct DownloadTaskRecord {
     pub key: String,
+    pub album_key: String,
     pub platform: Platform,
     pub album_title: String,
     pub track_title: String,
@@ -61,6 +62,25 @@ pub struct DownloadTaskRecord {
     pub downloaded_bytes: u64,
     pub total_bytes: u64,
     pub error_msg: String,
+}
+
+#[derive(Clone)]
+pub struct DownloadControl {
+    pub paused: Arc<AtomicBool>,
+    pub cancelled: Arc<AtomicBool>,
+}
+
+impl DownloadControl {
+    pub fn new() -> Self {
+        Self {
+            paused: Arc::new(AtomicBool::new(false)),
+            cancelled: Arc::new(AtomicBool::new(false)),
+        }
+    }
+}
+
+pub fn album_download_key(platform: Platform, album_title: &str) -> String {
+    format!("{platform:?}::{}", album_title.trim())
 }
 
 #[derive(Debug)]
@@ -122,6 +142,7 @@ pub struct Worker {
     rx: Receiver<WorkerEvent>,
     waker: Arc<Mutex<Option<Waker>>>,
     cache: Arc<Mutex<HashMap<String, Value>>>,
+    download_controls: Arc<Mutex<HashMap<String, DownloadControl>>>,
 }
 
 impl Worker {
@@ -133,7 +154,45 @@ impl Worker {
             rx,
             waker: Arc::new(Mutex::new(None)),
             cache,
+            download_controls: Arc::new(Mutex::new(HashMap::new())),
         }
+    }
+
+    fn register_album_control(&self, album_key: &str) -> DownloadControl {
+        let ctrl = DownloadControl::new();
+        if let Ok(mut map) = self.download_controls.lock() {
+            map.insert(album_key.to_string(), ctrl.clone());
+        }
+        ctrl
+    }
+
+    pub fn toggle_album_download_pause(&self, album_key: &str) -> bool {
+        if let Ok(map) = self.download_controls.lock() {
+            if let Some(ctrl) = map.get(album_key) {
+                let next = !ctrl.paused.load(Ordering::Relaxed);
+                ctrl.paused.store(next, Ordering::Relaxed);
+                return next;
+            }
+        }
+        false
+    }
+
+    pub fn stop_album_download(&self, album_key: &str) {
+        if let Ok(map) = self.download_controls.lock() {
+            if let Some(ctrl) = map.get(album_key) {
+                ctrl.paused.store(false, Ordering::Relaxed);
+                ctrl.cancelled.store(true, Ordering::Relaxed);
+            }
+        }
+    }
+
+    pub fn is_album_download_paused(&self, album_key: &str) -> bool {
+        if let Ok(map) = self.download_controls.lock() {
+            if let Some(ctrl) = map.get(album_key) {
+                return ctrl.paused.load(Ordering::Relaxed);
+            }
+        }
+        false
     }
 
     pub fn set_waker(&self, waker: Waker) {
@@ -368,6 +427,13 @@ impl Worker {
         sections: Vec<LrtsSectionReq>,
         quality: i32,
     ) {
+        let pre_folder = if album_title.trim().is_empty() {
+            album_id.clone()
+        } else {
+            album_title.clone()
+        };
+        let pre_album_key = album_download_key(Platform::Lrts, &pre_folder);
+        let self_ctrl = self.register_album_control(&pre_album_key);
         self.spawn(move |tx, waker, _| {
             if sections.is_empty() {
                 Self::emit(&tx, &waker, WorkerEvent::LrtsDownloadFinished("章节列表为空".into()));
@@ -383,6 +449,8 @@ impl Worker {
             } else {
                 album_title.clone()
             };
+            let album_key = album_download_key(Platform::Lrts, &folder_title);
+            let ctrl = self_ctrl;
             let download_dir = resolve_download_dir(&cfg.save_dir, &folder_title);
             let _ = std::fs::create_dir_all(&download_dir);
 
@@ -395,6 +463,15 @@ impl Worker {
             let chunk_size = if mode != "app" && has_delay { 1 } else { 5 };
 
             for chunk in sections.chunks(chunk_size) {
+                if ctrl.cancelled.load(Ordering::Relaxed) {
+                    break;
+                }
+                while ctrl.paused.load(Ordering::Relaxed) && !ctrl.cancelled.load(Ordering::Relaxed) {
+                    thread::sleep(std::time::Duration::from_millis(200));
+                }
+                if ctrl.cancelled.load(Ordering::Relaxed) {
+                    break;
+                }
                 let mut pending = Vec::new();
                 for s in chunk {
                     let prefix = format!("{:04}", s.section);
@@ -513,6 +590,15 @@ impl Worker {
                         continue;
                     }
 
+                    if ctrl.cancelled.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    while ctrl.paused.load(Ordering::Relaxed) && !ctrl.cancelled.load(Ordering::Relaxed) {
+                        thread::sleep(std::time::Duration::from_millis(200));
+                    }
+                    if ctrl.cancelled.load(Ordering::Relaxed) {
+                        break;
+                    }
                     if idx_in_chunk > 0 && mode == "app" && has_delay {
                         sleep_download_delay(&delay_mode, attempted);
                     }
@@ -533,6 +619,7 @@ impl Worker {
                         &waker,
                         WorkerEvent::DownloadTaskUpdate(DownloadTaskRecord {
                             key: lrts_task_key.clone(),
+                            album_key: album_key.clone(),
                             platform: Platform::Lrts,
                             album_title: folder_title.clone(),
                             track_title: lrts_track_title.clone(),
@@ -547,6 +634,7 @@ impl Worker {
                     let tx_p = tx.clone();
                     let waker_p = Arc::clone(&waker);
                     let key_p = lrts_task_key.clone();
+                    let akey_p = album_key.clone();
                     let album_p = folder_title.clone();
                     let title_p = lrts_track_title.clone();
                     let mut progress = |dl: u64, tot: u64| {
@@ -557,6 +645,7 @@ impl Worker {
                                 &waker_p,
                                 WorkerEvent::DownloadTaskUpdate(DownloadTaskRecord {
                                     key: key_p.clone(),
+                                    album_key: akey_p.clone(),
                                     platform: Platform::Lrts,
                                     album_title: album_p.clone(),
                                     track_title: title_p.clone(),
@@ -569,7 +658,7 @@ impl Worker {
                             );
                         }
                     };
-                    match download_file(&p.path, &dest, &[], None, Some(&mut progress)) {
+                    match download_file(&p.path, &dest, &[], Some(&ctrl.cancelled), Some(&mut progress)) {
                         Ok(bytes) => {
                             let mut final_status = "已完成".to_string();
                             let mut warn_msg = String::new();
@@ -610,6 +699,7 @@ impl Worker {
                                 &waker,
                                 WorkerEvent::DownloadTaskUpdate(DownloadTaskRecord {
                                     key: lrts_task_key,
+                                    album_key: album_key.clone(),
                                     platform: Platform::Lrts,
                                     album_title: folder_title.clone(),
                                     track_title: lrts_track_title,
@@ -622,14 +712,17 @@ impl Worker {
                             );
                         }
                         Err(e) => {
-                            logger::warn("worker", &format!("下载第 {} 集失败：{e}", p.section));
-                            failed_sections.push(p.section);
+                            let is_stopped = e == "已取消" || ctrl.cancelled.load(Ordering::Relaxed);
+                            if !is_stopped {
+                                logger::warn("worker", &format!("下载第 {} 集失败：{e}", p.section));
+                                failed_sections.push(p.section);
+                            }
                             Self::emit(
                                 &tx,
                                 &waker,
                                 WorkerEvent::LrtsTrackStatus {
                                     section: p.section,
-                                    status: "无权限".into(),
+                                    status: if is_stopped { "已停止".into() } else { "无权限".into() },
                                 },
                             );
                             Self::emit(
@@ -637,16 +730,20 @@ impl Worker {
                                 &waker,
                                 WorkerEvent::DownloadTaskUpdate(DownloadTaskRecord {
                                     key: lrts_task_key,
+                                    album_key: album_key.clone(),
                                     platform: Platform::Lrts,
                                     album_title: folder_title.clone(),
                                     track_title: lrts_track_title,
                                     quality_label: lrts_q_label.into(),
-                                    status: "失败".into(),
+                                    status: if is_stopped { "已停止".into() } else { "失败".into() },
                                     downloaded_bytes: 0,
                                     total_bytes: 0,
-                                    error_msg: e,
+                                    error_msg: if is_stopped { String::new() } else { e },
                                 }),
                             );
+                            if is_stopped {
+                                break;
+                            }
                         }
                     }
                 }
@@ -989,6 +1086,8 @@ impl Worker {
         tracks: Vec<(usize, String, String)>, // (index_1based, track_id, title)
         quality: i32,
     ) {
+        let album_key = album_download_key(Platform::Ximalaya, &album_title);
+        let ctrl = self.register_album_control(&album_key);
         self.spawn(move |tx, waker, _| {
             let delay_mode = cfg.download_delay.clone();
             let auto_downgrade = cfg.ximalaya_auto_downgrade;
@@ -1020,6 +1119,15 @@ impl Worker {
             let mut fail_reasons: Vec<String> = Vec::new();
 
             for (idx, track_id, title) in tracks {
+                if ctrl.cancelled.load(Ordering::Relaxed) {
+                    break;
+                }
+                while ctrl.paused.load(Ordering::Relaxed) && !ctrl.cancelled.load(Ordering::Relaxed) {
+                    thread::sleep(std::time::Duration::from_millis(200));
+                }
+                if ctrl.cancelled.load(Ordering::Relaxed) {
+                    break;
+                }
                 let task_key = format!("xm:{track_id}");
                 if attempted > 0 && has_delay {
                     sleep_download_delay(&delay_mode, attempted);
@@ -1037,6 +1145,7 @@ impl Worker {
                     &waker,
                     WorkerEvent::DownloadTaskUpdate(DownloadTaskRecord {
                         key: task_key.clone(),
+                        album_key: album_key.clone(),
                         platform: Platform::Ximalaya,
                         album_title: album_title.clone(),
                         track_title: title.clone(),
@@ -1067,6 +1176,7 @@ impl Worker {
                             &waker,
                             WorkerEvent::DownloadTaskUpdate(DownloadTaskRecord {
                                 key: task_key,
+                                album_key: album_key.clone(),
                                 platform: Platform::Ximalaya,
                                 album_title: album_title.clone(),
                                 track_title: title,
@@ -1117,6 +1227,7 @@ impl Worker {
                         &waker,
                         WorkerEvent::DownloadTaskUpdate(DownloadTaskRecord {
                             key: task_key,
+                            album_key: album_key.clone(),
                             platform: Platform::Ximalaya,
                             album_title: album_title.clone(),
                             track_title: title,
@@ -1134,6 +1245,7 @@ impl Worker {
                 let tx_p = tx.clone();
                 let waker_p = Arc::clone(&waker);
                 let key_p = task_key.clone();
+                let akey_p = album_key.clone();
                 let album_p = album_title.clone();
                 let title_p = title.clone();
                 let mut progress = |dl: u64, tot: u64| {
@@ -1144,6 +1256,7 @@ impl Worker {
                             &waker_p,
                             WorkerEvent::DownloadTaskUpdate(DownloadTaskRecord {
                                 key: key_p.clone(),
+                                album_key: akey_p.clone(),
                                 platform: Platform::Ximalaya,
                                 album_title: album_p.clone(),
                                 track_title: title_p.clone(),
@@ -1156,7 +1269,7 @@ impl Worker {
                         );
                     }
                 };
-                match download_file(&url, &dest, &dl_headers, None, Some(&mut progress)) {
+                match download_file(&url, &dest, &dl_headers, Some(&ctrl.cancelled), Some(&mut progress)) {
                     Ok(bytes) => {
                         let mut final_status = "已完成".to_string();
                         let mut warn_msg = String::new();
@@ -1180,6 +1293,7 @@ impl Worker {
                                     &waker,
                                     WorkerEvent::DownloadTaskUpdate(DownloadTaskRecord {
                                         key: task_key.clone(),
+                                        album_key: album_key.clone(),
                                         platform: Platform::Ximalaya,
                                         album_title: album_title.clone(),
                                         track_title: title.clone(),
@@ -1212,6 +1326,7 @@ impl Worker {
                             &waker,
                             WorkerEvent::DownloadTaskUpdate(DownloadTaskRecord {
                                 key: task_key,
+                                album_key: album_key.clone(),
                                 platform: Platform::Ximalaya,
                                 album_title: album_title.clone(),
                                 track_title: title,
@@ -1224,16 +1339,19 @@ impl Worker {
                         );
                     }
                     Err(e) => {
-                        logger::warn("worker", &format!("喜马拉雅下载失败 {track_id}：{e}"));
-                        if fail_reasons.len() < 3 {
-                            fail_reasons.push(format!("{title}（{e}）"));
+                        let is_stopped = e == "已取消" || ctrl.cancelled.load(Ordering::Relaxed);
+                        if !is_stopped {
+                            logger::warn("worker", &format!("喜马拉雅下载失败 {track_id}：{e}"));
+                            if fail_reasons.len() < 3 {
+                                fail_reasons.push(format!("{title}（{e}）"));
+                            }
                         }
                         Self::emit(
                             &tx,
                             &waker,
                             WorkerEvent::XimalayaTrackStatus {
                                 track_id,
-                                status: "失败".into(),
+                                status: if is_stopped { "已停止".into() } else { "失败".into() },
                             },
                         );
                         Self::emit(
@@ -1241,20 +1359,26 @@ impl Worker {
                             &waker,
                             WorkerEvent::DownloadTaskUpdate(DownloadTaskRecord {
                                 key: task_key,
+                                album_key: album_key.clone(),
                                 platform: Platform::Ximalaya,
                                 album_title: album_title.clone(),
                                 track_title: title,
                                 quality_label: q_label.into(),
-                                status: "失败".into(),
+                                status: if is_stopped { "已停止".into() } else { "失败".into() },
                                 downloaded_bytes: 0,
                                 total_bytes: 0,
-                                error_msg: e,
+                                error_msg: if is_stopped { String::new() } else { e },
                             }),
                         );
+                        if is_stopped {
+                            break;
+                        }
                     }
                 }
             }
-            let summary = if fail_reasons.is_empty() {
+            let summary = if ctrl.cancelled.load(Ordering::Relaxed) {
+                format!("喜马拉雅下载已停止：已完成 {ok}/{total} 集")
+            } else if fail_reasons.is_empty() {
                 format!("喜马拉雅下载完成：{ok}/{total} 集")
             } else {
                 format!(

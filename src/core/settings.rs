@@ -184,6 +184,8 @@ pub struct AppConfig {
     pub ximalaya_auto_downgrade: bool,
     /// 起点听书：加密音频自动降级（默认开启）
     pub qidian_auto_downgrade: bool,
+    /// 下载进度页是否按专辑分组展示（默认开启）
+    pub downloads_group_by_album: bool,
 
     // 液态玻璃与壁纸个性化配置
     /// "dynamic" | "image" | "video"
@@ -240,6 +242,7 @@ impl Default for AppConfig {
             lrts_auto_downgrade: true,
             ximalaya_auto_downgrade: false,
             qidian_auto_downgrade: true,
+            downloads_group_by_album: true,
             wallpaper_mode: "dynamic".to_string(),
             wallpaper_preset: 0,
             wallpaper_image_path: String::new(),

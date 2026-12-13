@@ -37,6 +37,7 @@ pub enum NavPage {
     Lrts,
     Ximalaya,
     Qidian,
+    Convert,
     Downloads,
     Guide,
     Settings,
@@ -270,12 +271,10 @@ pub enum QidianLoginMode {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum XimalayaLoginTab {
+    /// PC 客户端抓包 / JSON 智能解析登录（默认，支持 VIP 四档音质）
+    ClientCapture,
     /// 喜马拉雅 PC 客户端扫码（source=喜马拉雅电脑版）
     PcQr,
-    /// 微信扫码 + QQ / 微博 第三方授权登录
-    ThirdParty,
-    /// PC 客户端抓包 / Cookie 智能解析登录
-    ClientCapture,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -695,7 +694,7 @@ impl AppState {
             xm_current_track: None,
             xm_status: "就绪".into(),
             xm_login_open: false,
-            xm_login_tab: XimalayaLoginTab::PcQr,
+            xm_login_tab: XimalayaLoginTab::ClientCapture,
             xm_cookie_edit: TextEdit::new(&xm_cookie),
             xm_capture_edit: TextEdit::new(""),
             xm_qr_image: None,
@@ -2480,6 +2479,34 @@ impl AppState {
         let _ = tx.open_path(&dir);
     }
 
+    pub fn toggle_album_download_pause(&mut self, album_key: &str) {
+        let paused = self.worker.toggle_album_download_pause(album_key);
+        for t in &mut self.download_tasks {
+            if t.album_key == album_key {
+                if paused && t.status == "下载中" {
+                    t.status = "已暂停".into();
+                } else if !paused && t.status == "已暂停" {
+                    t.status = "下载中".into();
+                }
+            }
+        }
+        self.push_toast_now(if paused {
+            "已暂停该专辑下载（当前分片完成后生效）"
+        } else {
+            "已继续该专辑下载"
+        });
+    }
+
+    pub fn stop_album_download(&mut self, album_key: &str) {
+        self.worker.stop_album_download(album_key);
+        for t in &mut self.download_tasks {
+            if t.album_key == album_key && (t.status == "下载中" || t.status == "已暂停") {
+                t.status = "已停止".into();
+            }
+        }
+        self.push_toast_now("已停止该专辑下载任务");
+    }
+
     // ------------------------------------------------------------------ //
     // 喜马拉雅操作（支持免登录搜索 + 账号登录搜索 + 专辑网址/ID 直解析）
     // ------------------------------------------------------------------ //
@@ -2532,8 +2559,9 @@ impl AppState {
 
     pub fn xm_open_login(&mut self) {
         self.xm_login_open = true;
-        self.xm_login_tab = XimalayaLoginTab::PcQr;
-        self.xm_refresh_qr();
+        self.xm_login_tab = XimalayaLoginTab::ClientCapture;
+        self.xm_qr_cancel.store(true, Ordering::Relaxed);
+        self.xm_qr_loading = false;
     }
 
     pub fn xm_switch_login_tab(&mut self, tab: XimalayaLoginTab) {
@@ -2544,7 +2572,6 @@ impl AppState {
         self.xm_qr_cancel.store(true, Ordering::Relaxed);
         match tab {
             XimalayaLoginTab::PcQr => self.xm_refresh_qr(),
-            XimalayaLoginTab::ThirdParty => self.xm_refresh_wechat_qr(),
             XimalayaLoginTab::ClientCapture => {
                 self.xm_qr_loading = false;
                 self.xm_qr_status.clear();
@@ -3542,30 +3569,8 @@ impl AppState {
                         }
                     }
                 }
-                WorkerEvent::XimalayaWeChatQrReady(res) => {
+                WorkerEvent::XimalayaWeChatQrReady(_) => {
                     self.xm_qr_loading = false;
-                    match res {
-                        Ok(wx) => {
-                            if let Some(icons) = &self.icons {
-                                self.xm_qr_image = Some(icons.cache.load(wx.png_bytes));
-                            }
-                            self.xm_qr_id = wx.uuid.clone();
-                            self.xm_qr_status = "请使用手机「微信」扫一扫授权登录喜马拉雅".into();
-                            if self.xm_login_open && self.xm_login_tab == XimalayaLoginTab::ThirdParty {
-                                let cancel = Arc::new(AtomicBool::new(false));
-                                self.xm_qr_cancel = Arc::clone(&cancel);
-                                self.worker.ximalaya_wechat_qr_poll(
-                                    wx.uuid,
-                                    wx.redirect_uri,
-                                    wx.state,
-                                    cancel,
-                                );
-                            }
-                        }
-                        Err(e) => {
-                            self.xm_qr_status = format!("微信二维码获取失败：{e}");
-                        }
-                    }
                 }
                 WorkerEvent::XimalayaThirdPartyUrlReady(res) => match res {
                     Ok((label, url)) => {
@@ -3594,11 +3599,7 @@ impl AppState {
                 },
                 WorkerEvent::XimalayaQrPolled(res) => match res {
                     Ok(XimalayaQrStatus::Waiting) => {
-                        self.xm_qr_status = if self.xm_login_tab == XimalayaLoginTab::ThirdParty {
-                            "请使用手机「微信」扫一扫授权登录喜马拉雅".into()
-                        } else {
-                            "请使用手机「喜马拉雅」App 扫码登录（PC 客户端模式）".into()
-                        };
+                        self.xm_qr_status = "请使用手机「喜马拉雅」App 扫码登录（PC 客户端模式）".into();
                     }
                     Ok(XimalayaQrStatus::Scanned) => {
                         self.xm_qr_status = "已扫码，请在手机端点击「确认登录」...".into();

@@ -7,12 +7,12 @@
 
 use crate::ui::glass::{
     GlassTheme, equalizer_bars, glass_badge, glass_modal_panel, glass_squircle, icon_book,
-    icon_guide, icon_home, icon_import, icon_key, icon_moon, icon_sun,
+    icon_convert, icon_guide, icon_home, icon_import, icon_key, icon_moon, icon_sun,
 };
 use crate::ui::state::{AppState, NavPage};
 use crate::ui::{
-    DISCLAIMER_SHORT, bookshelf, downloads, fmt_duration, guide, login_config, lrts, overview,
-    qidian, scrollable_box, settings, svg_icon, wallpaper, ximalaya,
+    DISCLAIMER_SHORT, bookshelf, convert, downloads, fmt_duration, guide, login_config, lrts,
+    overview, qidian, scrollable_box, settings, svg_icon, wallpaper, ximalaya,
 };
 use rune::tok::motion;
 use rune::{
@@ -141,6 +141,49 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
 
     // Prism 侧栏底部实时状态卡（.speedcard 风格）
     let status_card = build_sidebar_status_card(s, &g);
+
+    // 侧栏左下角（「下载进度」正上方）：「音频转码」独立页面入口
+    let convert_active = s.page == NavPage::Convert;
+    let side_convert = row()
+        .w_full()
+        .px(8.0)
+        .pb(6.0)
+        .child(
+            row()
+                .key("nav-convert")
+                .role("tab")
+                .label("音频转码")
+                .w_full()
+                .h(32.0)
+                .px(10.0)
+                .gap(8.0)
+                .center_y()
+                .radius(if g.is_liquid { 10.0 } else { 8.0 })
+                .fill(if convert_active { g.accent_soft } else { g.surface_pill })
+                .hover(g.surface_row_hover)
+                .border(1.0, if convert_active { g.accent_border } else { g.rim_subtle })
+                .cursor(Cursor::Pointer)
+                .motion(motion::SNAPPY)
+                .on_press(|s: &mut AppState| {
+                    s.settings_open = false;
+                    s.navigate_to(NavPage::Convert);
+                })
+                .child(icon_convert(
+                    15.0,
+                    if convert_active { g.accent } else { g.text_secondary },
+                ))
+                .child(
+                    text("音频转码")
+                        .font(TextStyle::new(12.5, if convert_active { 600.0 } else { 500.0 }))
+                        .color(g.text_primary)
+                        .grow(1.0),
+                )
+                .child(
+                    text(if s.convert_running { "转换中" } else { "多格式" })
+                        .font(TextStyle::new(10.0, 500.0))
+                        .color(if s.convert_running { g.warning } else { g.text_muted }),
+                ),
+        );
 
     // 侧栏左下角（「登录配置」正上方）：「下载进度」独立页面入口
     let downloads_active = s.page == NavPage::Downloads;
@@ -362,6 +405,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let sidebar = sidebar
         .child(brand)
         .child(nav_col)
+        .child(side_convert)
         .child(side_downloads)
         .child(side_login_cfg)
         .child(side_guide)
@@ -410,6 +454,10 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             } else {
                 format!("已加载 {} 章", s.qd_chapters.len())
             },
+        ),
+        NavPage::Convert => (
+            "音频转码".to_string(),
+            "MP3 / M4A / FLAC / WAV / WMA / AAC / OGG / OPUS 批量转换".to_string(),
         ),
         NavPage::Downloads => (
             "下载进度".to_string(),
@@ -489,6 +537,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         NavPage::Lrts => lrts::view(s, &k, &g, &mut layer),
         NavPage::Ximalaya => ximalaya::view(s, &k, &g, &mut layer),
         NavPage::Qidian => qidian::view(s, &k, &g, &mut layer),
+        NavPage::Convert => convert::view(s, &k, &g, &mut layer),
         NavPage::Downloads => downloads::view(s, &k, &g),
         NavPage::Guide => guide::view(s, &k, &g),
         NavPage::Settings => overview::view(s, &k, &g),

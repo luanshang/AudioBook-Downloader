@@ -577,6 +577,14 @@ pub fn icon_playlist(size: f32, color: Color) -> El {
     )
 }
 
+pub fn icon_convert(size: f32, color: Color) -> El {
+    line_icon(
+        size,
+        "M4 8.5 H18.5 M14.5 4.5 L18.5 8.5 L14.5 12.5 M20 15.5 H5.5 M9.5 11.5 L5.5 15.5 L9.5 19.5",
+        color,
+    )
+}
+
 /// 精绘水平向右跳转箭头（用于列表行与平台直达圆形液态玻璃按钮）
 pub fn arrow_right_icon(size: f32, color: Color) -> El {
     let shape = Shape::new()
