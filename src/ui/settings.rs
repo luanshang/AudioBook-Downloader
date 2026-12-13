@@ -487,21 +487,21 @@ fn general_view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> E
                         .center_y()
                         .gap(8.0)
                         .child(
-                            text("加密音频降级")
+                            text("懒人听书降级")
                                 .font(TextStyle::new(13.0, 500.0))
                                 .color(g.text_primary)
                                 .w(110.0),
                         )
                         .child({
-                            let active = s.config.auto_downgrade_encrypted;
+                            let active = s.config.lrts_auto_downgrade;
                             glass_pill(g, active)
-                                .key("settings-auto-downgrade-on")
+                                .key("settings-lrts-downgrade-on")
                                 .h(30.0)
                                 .px(14.0)
                                 .on_press(|s: &mut AppState| {
-                                    s.config.auto_downgrade_encrypted = true;
+                                    s.config.lrts_auto_downgrade = true;
                                     s.worker.save_config_async(s.config.clone());
-                                    s.settings_status = "已开启加密音频自动降级".into();
+                                    s.settings_status = "已开启懒人听书音质自动降级".into();
                                 })
                                 .child(
                                     text("自动降级")
@@ -510,15 +510,15 @@ fn general_view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> E
                                 )
                         })
                         .child({
-                            let active = !s.config.auto_downgrade_encrypted;
+                            let active = !s.config.lrts_auto_downgrade;
                             glass_pill(g, active)
-                                .key("settings-auto-downgrade-off")
+                                .key("settings-lrts-downgrade-off")
                                 .h(30.0)
                                 .px(14.0)
                                 .on_press(|s: &mut AppState| {
-                                    s.config.auto_downgrade_encrypted = false;
+                                    s.config.lrts_auto_downgrade = false;
                                     s.worker.save_config_async(s.config.clone());
-                                    s.settings_status = "已关闭加密音频自动降级".into();
+                                    s.settings_status = "已关闭懒人听书音质自动降级".into();
                                 })
                                 .child(
                                     text("不降级")
@@ -528,7 +528,99 @@ fn general_view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> E
                         }),
                 )
                 .child(
-                    text("当高清/极致等音质返回加密音频（如 .mgg/.xm）或无权限时，自动降级获取低一档普通音质（懒人听书 / 喜马拉雅 / 起点听书通用）")
+                    row()
+                        .w_full()
+                        .center_y()
+                        .gap(8.0)
+                        .child(
+                            text("喜马拉雅降级")
+                                .font(TextStyle::new(13.0, 500.0))
+                                .color(g.text_primary)
+                                .w(110.0),
+                        )
+                        .child({
+                            let active = s.config.ximalaya_auto_downgrade;
+                            glass_pill(g, active)
+                                .key("settings-xm-downgrade-on")
+                                .h(30.0)
+                                .px(14.0)
+                                .on_press(|s: &mut AppState| {
+                                    s.config.ximalaya_auto_downgrade = true;
+                                    s.worker.save_config_async(s.config.clone());
+                                    s.settings_status = "已开启喜马拉雅音质自动降级".into();
+                                })
+                                .child(
+                                    text("自动降级")
+                                        .font(TextStyle::new(12.0, if active { 600.0 } else { 500.0 }))
+                                        .color(if active { g.accent_contrast } else { g.text_primary }),
+                                )
+                        })
+                        .child({
+                            let active = !s.config.ximalaya_auto_downgrade;
+                            glass_pill(g, active)
+                                .key("settings-xm-downgrade-off")
+                                .h(30.0)
+                                .px(14.0)
+                                .on_press(|s: &mut AppState| {
+                                    s.config.ximalaya_auto_downgrade = false;
+                                    s.worker.save_config_async(s.config.clone());
+                                    s.settings_status = "已关闭喜马拉雅音质自动降级（保留最高音质/XM）".into();
+                                })
+                                .child(
+                                    text("不降级（默认）")
+                                        .font(TextStyle::new(12.0, if active { 600.0 } else { 500.0 }))
+                                        .color(if active { g.accent_contrast } else { g.text_primary }),
+                                )
+                        }),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .center_y()
+                        .gap(8.0)
+                        .child(
+                            text("起点听书降级")
+                                .font(TextStyle::new(13.0, 500.0))
+                                .color(g.text_primary)
+                                .w(110.0),
+                        )
+                        .child({
+                            let active = s.config.qidian_auto_downgrade;
+                            glass_pill(g, active)
+                                .key("settings-qd-downgrade-on")
+                                .h(30.0)
+                                .px(14.0)
+                                .on_press(|s: &mut AppState| {
+                                    s.config.qidian_auto_downgrade = true;
+                                    s.worker.save_config_async(s.config.clone());
+                                    s.settings_status = "已开启起点听书音质自动降级".into();
+                                })
+                                .child(
+                                    text("自动降级")
+                                        .font(TextStyle::new(12.0, if active { 600.0 } else { 500.0 }))
+                                        .color(if active { g.accent_contrast } else { g.text_primary }),
+                                )
+                        })
+                        .child({
+                            let active = !s.config.qidian_auto_downgrade;
+                            glass_pill(g, active)
+                                .key("settings-qd-downgrade-off")
+                                .h(30.0)
+                                .px(14.0)
+                                .on_press(|s: &mut AppState| {
+                                    s.config.qidian_auto_downgrade = false;
+                                    s.worker.save_config_async(s.config.clone());
+                                    s.settings_status = "已关闭起点听书音质自动降级".into();
+                                })
+                                .child(
+                                    text("不降级")
+                                        .font(TextStyle::new(12.0, if active { 600.0 } else { 500.0 }))
+                                        .color(if active { g.accent_contrast } else { g.text_primary }),
+                                )
+                        }),
+                )
+                .child(
+                    text("各平台独立控制：开启「自动降级」时遇到加密音频（如 .mgg/.xm）或无权限音质会自动降级到普通音质；喜马拉雅默认关闭降级并优先下载最高音质（支持后续转换 XM 文件）。")
                         .font(TextStyle::new(11.5, 400.0))
                         .color(g.text_muted)
                         .wrap()

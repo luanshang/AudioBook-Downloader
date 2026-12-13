@@ -723,10 +723,10 @@ fn build_login_dialog(s: &AppState, k: &Kit, layer: &mut Vec<El>) {
 }
 
 fn build_download_all_dialog(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) {
-    let downgrade_note = if s.config.auto_downgrade_encrypted {
-        "当前已开启「加密音频自动降级」：若所选音质返回加密音频，将自动降级获取普通音质。"
+    let downgrade_note = if s.config.lrts_auto_downgrade {
+        "当前已开启「懒人听书音质自动降级」：若所选音质返回加密音频，将自动降级获取普通音质。"
     } else {
-        "当前已关闭「加密音频自动降级」：若所选音质为加密格式将按原样保留（可在设置中修改）。"
+        "当前已关闭「懒人听书音质自动降级」：若所选音质为加密格式将按原样保留（可在设置中修改）。"
     };
 
     let body = col()

@@ -455,7 +455,9 @@ pub struct AppState {
 
     // 喜马拉雅状态
     pub xm_url_input: TextEdit,
-    pub xm_quality: i32, // 1=标准 2=高清
+    pub xm_quality: i32, // 1=标准 2=高清 3=超高 4=无损（默认最高音质）
+    pub xm_download_all_open: bool,
+    pub xm_download_all_quality: i32,
     pub xm_searching: bool,
     pub xm_last_search_guest: bool,
     pub xm_results: Vec<XimalayaSearchItem>,
@@ -664,7 +666,9 @@ impl AppState {
             lrts_download_all_quality: 1,
 
             xm_url_input: TextEdit::new(""),
-            xm_quality: 1,
+            xm_quality: 4,
+            xm_download_all_open: false,
+            xm_download_all_quality: 4,
             xm_searching: false,
             xm_last_search_guest: false,
             xm_results: Vec::new(),
@@ -2709,6 +2713,15 @@ impl AppState {
         self.xm_status = format!("准备分区下载 {} 集（{} - {}）...", selected.len(), start, end);
         self.worker
             .download_ximalaya_tracks(self.config.clone(), title, selected, self.xm_quality);
+    }
+
+    pub fn xm_open_download_all_dialog(&mut self) {
+        if self.xm_tracks.is_empty() {
+            self.xm_status = "当前没有可下载的节目".into();
+            return;
+        }
+        self.xm_download_all_quality = self.xm_quality.clamp(1, 4);
+        self.xm_download_all_open = true;
     }
 
     pub fn xm_download_all(&mut self) {

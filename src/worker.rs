@@ -289,7 +289,7 @@ impl Worker {
     ) {
         self.spawn(move |tx, waker, _| {
             let mode = cfg.lrts_mode.clone();
-            let auto_downgrade = cfg.auto_downgrade_encrypted;
+            let auto_downgrade = cfg.lrts_auto_downgrade;
             let client = LrtsClient::new(cfg.lrts_cookie, cfg.lrts_mode, cfg.lrts_auth);
             let (result, resolved_q) = if mode == "app" {
                 let req = LrtsSectionReq {
@@ -361,7 +361,7 @@ impl Worker {
 
             let mode = cfg.lrts_mode.clone();
             let delay_mode = cfg.download_delay.clone();
-            let auto_downgrade = cfg.auto_downgrade_encrypted;
+            let auto_downgrade = cfg.lrts_auto_downgrade;
             let target_fmt = normalize_download_format(&cfg.default_download_format);
             let folder_title = if album_title.trim().is_empty() {
                 album_id.clone()
@@ -867,7 +867,7 @@ impl Worker {
                 &cfg.ximalaya_mode,
                 &cfg.ximalaya_auth,
             );
-            let result = client.get_track_url(&track_id, quality, cfg.auto_downgrade_encrypted);
+            let result = client.get_track_url(&track_id, quality, cfg.ximalaya_auto_downgrade);
             Self::emit(
                 &tx,
                 &waker,
@@ -891,7 +891,7 @@ impl Worker {
     ) {
         self.spawn(move |tx, waker, _| {
             let delay_mode = cfg.download_delay.clone();
-            let auto_downgrade = cfg.auto_downgrade_encrypted;
+            let auto_downgrade = cfg.ximalaya_auto_downgrade;
             let target_fmt = normalize_download_format(&cfg.default_download_format);
             let has_delay = !delay_mode.is_empty() && delay_mode != "0";
             let download_dir = resolve_download_dir(&cfg.save_dir, &album_title);
@@ -932,7 +932,16 @@ impl Worker {
                         continue;
                     }
                 };
-                let ext = if url.contains(".mp3") { ".mp3" } else { ".m4a" };
+                let url_path = url.split('?').next().unwrap_or(&url).to_ascii_lowercase();
+                let ext = if url_path.ends_with(".xm") {
+                    ".xm"
+                } else if url_path.ends_with(".flac") {
+                    ".flac"
+                } else if url_path.ends_with(".mp3") {
+                    ".mp3"
+                } else {
+                    ".m4a"
+                };
                 let clean = sanitize_name(&title, &track_id);
                 let final_ext = if target_fmt != "original" {
                     format!(".{target_fmt}")
@@ -1076,7 +1085,7 @@ impl Worker {
     ) {
         self.spawn(move |tx, waker, _| {
             let client = QidianClient::with_auth(cfg.qidian_cookie, cfg.qidian_mode, cfg.qidian_auth);
-            let result = client.play_url(&adid, &acid, cfg.auto_downgrade_encrypted);
+            let result = client.play_url(&adid, &acid, cfg.qidian_auto_downgrade);
             Self::emit(
                 &tx,
                 &waker,

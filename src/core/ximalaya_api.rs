@@ -1166,7 +1166,7 @@ impl XimalayaClient {
                         if let Some(url) =
                             build_mpay_audio_url(domain, api_ver, seed, file_id, ep, duration)
                         {
-                            if !is_encrypted_audio_url(&url) {
+                            if !auto_downgrade || !is_encrypted_audio_url(&url) {
                                 return Ok(url);
                             }
                         }
@@ -1175,12 +1175,17 @@ impl XimalayaClient {
             }
         }
 
-        // 3. 备用接口：mobile-playpage/track/v3/baseInfo/{ts}?device=web&trackId={track_id}
+        // 3. 备用接口：mobile-playpage/track/v3/baseInfo/{ts}?device=web&trackId={track_id}&trackQualityLevel={q}
+        let q_level = quality.clamp(1, 4).to_string();
         let url = format!("{WWW_BASE}/mobile-playpage/track/v3/baseInfo/{ts}");
         let resp = self
             .client
             .get(&url)
-            .query(&[("device", "web"), ("trackId", track_id)])
+            .query(&[
+                ("device", "web"),
+                ("trackId", track_id),
+                ("trackQualityLevel", q_level.as_str()),
+            ])
             .headers(self.headers())
             .send()
             .map_err(|e| format!("网络请求失败：{e}"))?;
@@ -1242,11 +1247,8 @@ impl XimalayaClient {
                 continue;
             }
             let is_encrypted = is_encrypted_audio_url(&resolved);
-            if is_encrypted {
-                if auto_downgrade {
-                    continue;
-                }
-                return Err("该音质为加密音频（可在设置中开启自动降级）".into());
+            if is_encrypted && auto_downgrade {
+                continue;
             }
             return Ok(resolved);
         }

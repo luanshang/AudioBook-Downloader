@@ -9,18 +9,23 @@ use crate::ui::{
 };
 use rune::{Color, Cursor, El, TextStyle, Tx, col, el, row, text};
 use rune_kit::{
-    Button, ButtonVariant, Checkbox, ControlSize, Kit, Select, SelectAppearance, Spinner, TextArea,
-    TextInput,
+    Button, ButtonVariant, Checkbox, ControlSize, Dialog, Kit, RadioItem, Select,
+    SelectAppearance, Spinner, TextArea, TextInput,
 };
 
-const XM_QUALITIES: [&str; 2] = ["标准音质", "高清音质"];
+const XM_QUALITIES: [&str; 4] = [
+    "标准音质（每条声音约1-5M）",
+    "高清音质（每条声音约2-10M）",
+    "超高音质（每条约4-20M）【VIP专享】",
+    "无损音质（每条约5-25M）【VIP专享】",
+];
 
 pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
-    let q_idx = if s.xm_quality >= 2 { 1 } else { 0 };
+    let q_idx = (s.xm_quality.clamp(1, 4) - 1) as usize;
     let quality_select = Select::new("xm-quality", &XM_QUALITIES)
         .label("音质选择")
         .appearance(SelectAppearance::Field)
-        .width(120.0)
+        .width(235.0)
         .current(Some(XM_QUALITIES[q_idx]))
         .open(s.open_select == Some(OpenSelect::XimalayaQuality))
         .on_toggle(|s: &mut AppState| {
@@ -32,7 +37,9 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
         })
         .on_close(|s: &mut AppState| s.open_select = None)
         .on_choose(|s: &mut AppState, val: &str, _: &mut Tx| {
-            s.xm_quality = if val == XM_QUALITIES[1] { 2 } else { 1 };
+            if let Some(pos) = XM_QUALITIES.iter().position(|&x| x == val) {
+                s.xm_quality = (pos + 1) as i32;
+            }
             s.open_select = None;
         })
         .build(k, layer);
@@ -131,7 +138,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                         .key("xm-download-all")
                         .h(30.0)
                         .px(12.0)
-                        .on_press(|s: &mut AppState| s.xm_download_all())
+                        .on_press(|s: &mut AppState| s.xm_open_download_all_dialog())
                         .child(text("全部下载").font(TextStyle::new(12.0, 600.0)).color(g.accent_contrast)),
                 ),
         )
@@ -954,6 +961,8 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
         );
     }
 
+    build_download_all_dialog(s, k, g, layer);
+
     let bar = player_bar(
         s,
         k,
@@ -995,4 +1004,76 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                 .child(right_panel),
         )
         .child(bar)
+}
+
+fn build_download_all_dialog(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) {
+    let downgrade_note = if s.config.ximalaya_auto_downgrade {
+        "当前已开启「喜马拉雅音质自动降级」：若所选音质返回加密音频（.xm）或无权限，将自动降级获取普通音质。"
+    } else {
+        "当前已关闭「喜马拉雅音质自动降级」（默认）：将优先按所选最高音质下载，支持保留与转换 XM 文件（可在设置中修改）。"
+    };
+
+    let body = col()
+        .w_full()
+        .px(20.0)
+        .pb(20.0)
+        .gap(14.0)
+        .child(
+            text(format!(
+                "即将下载当前专辑全部 {} 集，请选择下载音质（默认最高音质）：",
+                s.xm_tracks.len()
+            ))
+            .font(TextStyle::new(13.0, 500.0))
+            .color(g.text_primary)
+            .wrap()
+            .w_full(),
+        )
+        .child(
+            col()
+                .w_full()
+                .gap(8.0)
+                .children(XM_QUALITIES.iter().enumerate().map(|(i, label)| {
+                    let q = (i + 1) as i32;
+                    RadioItem::new(*label, s.xm_download_all_quality == q)
+                        .on_select(move |s: &mut AppState| s.xm_download_all_quality = q)
+                        .build(k)
+                })),
+        )
+        .child(
+            text(downgrade_note)
+                .font(TextStyle::new(11.5, 400.0))
+                .color(g.text_muted)
+                .wrap()
+                .w_full(),
+        )
+        .child(
+            row()
+                .w_full()
+                .justify_end()
+                .gap(8.0)
+                .child(
+                    Button::new("取消")
+                        .variant(ButtonVariant::Outline)
+                        .on_press(|s: &mut AppState| s.xm_download_all_open = false)
+                        .build(k),
+                )
+                .child(
+                    Button::new("开始全部下载")
+                        .variant(ButtonVariant::Contrast)
+                        .on_press(|s: &mut AppState| {
+                            s.xm_quality = s.xm_download_all_quality.clamp(1, 4);
+                            s.xm_download_all_open = false;
+                            s.xm_download_all();
+                        })
+                        .build(k),
+                ),
+        );
+
+    Dialog::new("xm-download-all-dialog", "喜马拉雅全部下载 — 选择音质")
+        .open(s.xm_download_all_open)
+        .width(460.0)
+        .fit()
+        .on_close(|s: &mut AppState| s.xm_download_all_open = false)
+        .child(body)
+        .build(k, layer);
 }

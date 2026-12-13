@@ -176,8 +176,14 @@ pub struct AppConfig {
     pub download_delay: String,
     /// 默认下载音频格式："original"(原格式) | "mp3" | "m4a" | "flac" | "wav" | "wma" | "aac" | "ogg" | "opus"
     pub default_download_format: String,
-    /// 获取到加密音频时是否自动降级到低一档普通音质（全平台生效，默认开启）
+    /// 兼容旧配置字段（已拆分为各平台独立开关）
     pub auto_downgrade_encrypted: bool,
+    /// 懒人听书：加密音频自动降级（默认开启）
+    pub lrts_auto_downgrade: bool,
+    /// 喜马拉雅：加密音频自动降级（默认关闭，保留最高音质/可转换 XM 文件）
+    pub ximalaya_auto_downgrade: bool,
+    /// 起点听书：加密音频自动降级（默认开启）
+    pub qidian_auto_downgrade: bool,
 
     // 液态玻璃与壁纸个性化配置
     /// "dynamic" | "image" | "video"
@@ -231,6 +237,9 @@ impl Default for AppConfig {
             download_delay: "0".to_string(),
             default_download_format: "original".to_string(),
             auto_downgrade_encrypted: true,
+            lrts_auto_downgrade: true,
+            ximalaya_auto_downgrade: false,
+            qidian_auto_downgrade: true,
             wallpaper_mode: "dynamic".to_string(),
             wallpaper_preset: 0,
             wallpaper_image_path: String::new(),
