@@ -15,9 +15,9 @@ use crate::core::ximalaya_api::{
 };
 use rune::Waker;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -482,11 +482,16 @@ impl Worker {
 
             let client = LrtsClient::new(cfg.lrts_cookie, cfg.lrts_mode, cfg.lrts_auth);
             let total = sections.len();
-            let mut ok_count = 0usize;
-            let mut attempted = 0usize;
-            let mut failed_sections = Vec::new();
+            let ok_count = AtomicUsize::new(0);
+            let attempted = AtomicUsize::new(0);
+            let failed_sections: Mutex<Vec<i64>> = Mutex::new(Vec::new());
             let has_delay = !delay_mode.is_empty() && delay_mode != "0";
-            let chunk_size = if mode != "app" && has_delay { 1 } else { 5 };
+            let concurrency = cfg.lrts_download_concurrency.clamp(1, 8);
+            let chunk_size = if mode != "app" && has_delay && concurrency == 1 {
+                1
+            } else {
+                concurrency.max(5)
+            };
 
             for chunk in sections.chunks(chunk_size) {
                 if ctrl.cancelled.load(Ordering::Relaxed) {
@@ -511,7 +516,7 @@ impl Worker {
                                 status: "已完成".into(),
                             },
                         );
-                        ok_count += 1;
+                        ok_count.fetch_add(1, Ordering::Relaxed);
                     } else {
                         Self::emit(
                             &tx,
@@ -527,8 +532,9 @@ impl Worker {
                 if pending.is_empty() {
                     continue;
                 }
-                if attempted > 0 && has_delay {
-                    sleep_download_delay(&delay_mode, attempted, &ctrl);
+                let cur_attempted = attempted.load(Ordering::Relaxed);
+                if cur_attempted > 0 && has_delay {
+                    sleep_download_delay(&delay_mode, cur_attempted, &ctrl);
                 }
 
                 let paths = if mode == "app" {
@@ -545,7 +551,9 @@ impl Worker {
                                         status: "无权限".into(),
                                     },
                                 );
-                                failed_sections.push(s.section);
+                                if let Ok(mut fs) = failed_sections.lock() {
+                                    fs.push(s.section);
+                                }
                             }
                             continue;
                         }
@@ -574,6 +582,8 @@ impl Worker {
                     resolved
                 };
 
+                let mut jobs: VecDeque<(usize, LrtsSectionReq, crate::core::lrts_api::LrtsListenPath)> =
+                    VecDeque::new();
                 for (idx_in_chunk, s) in pending.iter().enumerate() {
                     let Some(p) = paths.iter().find(|item| item.section == s.section) else {
                         Self::emit(
@@ -584,196 +594,269 @@ impl Worker {
                                 status: "无权限".into(),
                             },
                         );
-                        failed_sections.push(s.section);
-                        attempted += 1;
-                        continue;
-                    };
-
-                    let ext = if !p.ekey.is_empty() {
-                        ".mgg"
-                    } else if p.path.contains(".m4a") {
-                        ".m4a"
-                    } else {
-                        ".mp3"
-                    };
-                    let clean_name = sanitize_name(&s.name, "");
-                    let fname = if clean_name.is_empty() {
-                        format!("{:04}{ext}", p.section)
-                    } else {
-                        format!("{:04} {clean_name}{ext}", p.section)
-                    };
-                    let dest = download_dir.join(fname);
-                    if file_exists_non_empty(&dest) {
-                        Self::emit(
-                            &tx,
-                            &waker,
-                            WorkerEvent::LrtsTrackStatus {
-                                section: p.section,
-                                status: "已完成".into(),
-                            },
-                        );
-                        ok_count += 1;
-                        continue;
-                    }
-
-                    if ctrl.cancelled.load(Ordering::Relaxed) {
-                        break;
-                    }
-                    while ctrl.paused.load(Ordering::Relaxed) && !ctrl.cancelled.load(Ordering::Relaxed) {
-                        thread::sleep(std::time::Duration::from_millis(200));
-                    }
-                    if ctrl.cancelled.load(Ordering::Relaxed) {
-                        break;
-                    }
-                    if idx_in_chunk > 0 && mode == "app" && has_delay {
-                        sleep_download_delay(&delay_mode, attempted, &ctrl);
-                    }
-                    attempted += 1;
-                    let lrts_q_label = match quality {
-                        2 => "高清音质",
-                        3 => "极致音质",
-                        _ => "标准音质",
-                    };
-                    let lrts_task_key = format!("lrts:{}:{}", album_id, p.section);
-                    let lrts_track_title = if s.name.trim().is_empty() {
-                        format!("第 {:04} 集", p.section)
-                    } else {
-                        s.name.clone()
-                    };
-                    Self::emit(
-                        &tx,
-                        &waker,
-                        WorkerEvent::DownloadTaskUpdate(DownloadTaskRecord {
-                            key: lrts_task_key.clone(),
-                            album_key: album_key.clone(),
-                            platform: Platform::Lrts,
-                            album_title: folder_title.clone(),
-                            track_title: lrts_track_title.clone(),
-                            quality_label: lrts_q_label.into(),
-                            status: "下载中".into(),
-                            downloaded_bytes: 0,
-                            total_bytes: 0,
-                            error_msg: String::new(),
-                        }),
-                    );
-                    let mut last_reported = 0u64;
-                    let tx_p = tx.clone();
-                    let waker_p = Arc::clone(&waker);
-                    let key_p = lrts_task_key.clone();
-                    let akey_p = album_key.clone();
-                    let album_p = folder_title.clone();
-                    let title_p = lrts_track_title.clone();
-                    let mut progress = |dl: u64, tot: u64| {
-                        if dl.saturating_sub(last_reported) >= 128 * 1024 || (tot > 0 && dl >= tot) {
-                            last_reported = dl;
-                            Self::emit(
-                                &tx_p,
-                                &waker_p,
-                                WorkerEvent::DownloadTaskUpdate(DownloadTaskRecord {
-                                    key: key_p.clone(),
-                                    album_key: akey_p.clone(),
-                                    platform: Platform::Lrts,
-                                    album_title: album_p.clone(),
-                                    track_title: title_p.clone(),
-                                    quality_label: lrts_q_label.into(),
-                                    status: "下载中".into(),
-                                    downloaded_bytes: dl,
-                                    total_bytes: tot,
-                                    error_msg: String::new(),
-                                }),
-                            );
+                        if let Ok(mut fs) = failed_sections.lock() {
+                            fs.push(s.section);
                         }
+                        attempted.fetch_add(1, Ordering::Relaxed);
+                        continue;
                     };
-                    match download_file(&p.path, &dest, &[], Some(&ctrl.cancelled), Some(&mut progress)) {
-                        Ok(bytes) => {
-                            let mut final_status = "已完成".to_string();
-                            let mut warn_msg = String::new();
-                            if target_fmt != "original" {
-                                let src_ext = dest
-                                    .extension()
-                                    .and_then(|e| e.to_str())
-                                    .map(|s| s.to_ascii_lowercase())
-                                    .unwrap_or_default();
-                                if src_ext != target_fmt {
+                    jobs.push_back((idx_in_chunk, s.clone(), p.clone()));
+                }
+                if jobs.is_empty() {
+                    continue;
+                }
+
+                let worker_count = concurrency.min(jobs.len()).max(1);
+                let jobs_q = Mutex::new(jobs);
+                thread::scope(|scope| {
+                    for _ in 0..worker_count {
+                        scope.spawn(|| {
+                            loop {
+                                if ctrl.cancelled.load(Ordering::Relaxed) {
+                                    break;
+                                }
+                                while ctrl.paused.load(Ordering::Relaxed)
+                                    && !ctrl.cancelled.load(Ordering::Relaxed)
+                                {
+                                    thread::sleep(std::time::Duration::from_millis(200));
+                                }
+                                if ctrl.cancelled.load(Ordering::Relaxed) {
+                                    break;
+                                }
+                                let next_job = jobs_q.lock().ok().and_then(|mut q| q.pop_front());
+                                let Some((idx_in_chunk, s, p)) = next_job else {
+                                    break;
+                                };
+
+                                let ext = if !p.ekey.is_empty() {
+                                    ".mgg"
+                                } else if p.path.contains(".m4a") {
+                                    ".m4a"
+                                } else {
+                                    ".mp3"
+                                };
+                                let clean_name = sanitize_name(&s.name, "");
+                                let fname = if clean_name.is_empty() {
+                                    format!("{:04}{ext}", p.section)
+                                } else {
+                                    format!("{:04} {clean_name}{ext}", p.section)
+                                };
+                                let dest = download_dir.join(fname);
+                                if file_exists_non_empty(&dest) {
                                     Self::emit(
                                         &tx,
                                         &waker,
                                         WorkerEvent::LrtsTrackStatus {
                                             section: p.section,
-                                            status: format!("转码 .{target_fmt}"),
+                                            status: "已完成".into(),
                                         },
                                     );
-                                    let conv = Converter::with_format("192k", "1.0", target_fmt);
-                                    if let Err(e) = conv.convert_file_with_options::<fn(&str)>(&dest, None, true, None) {
-                                        logger::warn("worker", &format!("懒人听书第 {} 集自动转码失败（已保留原文件）：{e}", p.section));
-                                        final_status = "已完成(原格式)".into();
-                                        warn_msg = format!("已保存原文件，但转码 .{target_fmt} 失败：{e}");
+                                    ok_count.fetch_add(1, Ordering::Relaxed);
+                                    continue;
+                                }
+
+                                let step = attempted.fetch_add(1, Ordering::Relaxed);
+                                if idx_in_chunk > 0 && mode == "app" && has_delay {
+                                    sleep_download_delay(&delay_mode, step, &ctrl);
+                                }
+                                if ctrl.cancelled.load(Ordering::Relaxed) {
+                                    break;
+                                }
+                                let lrts_q_label = match quality {
+                                    2 => "高清音质",
+                                    3 => "极致音质",
+                                    _ => "标准音质",
+                                };
+                                let lrts_task_key = format!("lrts:{}:{}", album_id, p.section);
+                                let lrts_track_title = if s.name.trim().is_empty() {
+                                    format!("第 {:04} 集", p.section)
+                                } else {
+                                    s.name.clone()
+                                };
+                                Self::emit(
+                                    &tx,
+                                    &waker,
+                                    WorkerEvent::DownloadTaskUpdate(DownloadTaskRecord {
+                                        key: lrts_task_key.clone(),
+                                        album_key: album_key.clone(),
+                                        platform: Platform::Lrts,
+                                        album_title: folder_title.clone(),
+                                        track_title: lrts_track_title.clone(),
+                                        quality_label: lrts_q_label.into(),
+                                        status: "下载中".into(),
+                                        downloaded_bytes: 0,
+                                        total_bytes: 0,
+                                        error_msg: String::new(),
+                                    }),
+                                );
+                                let mut last_reported = 0u64;
+                                let tx_p = tx.clone();
+                                let waker_p = Arc::clone(&waker);
+                                let key_p = lrts_task_key.clone();
+                                let akey_p = album_key.clone();
+                                let album_p = folder_title.clone();
+                                let title_p = lrts_track_title.clone();
+                                let mut progress = |dl: u64, tot: u64| {
+                                    if dl.saturating_sub(last_reported) >= 128 * 1024
+                                        || (tot > 0 && dl >= tot)
+                                    {
+                                        last_reported = dl;
+                                        Self::emit(
+                                            &tx_p,
+                                            &waker_p,
+                                            WorkerEvent::DownloadTaskUpdate(DownloadTaskRecord {
+                                                key: key_p.clone(),
+                                                album_key: akey_p.clone(),
+                                                platform: Platform::Lrts,
+                                                album_title: album_p.clone(),
+                                                track_title: title_p.clone(),
+                                                quality_label: lrts_q_label.into(),
+                                                status: "下载中".into(),
+                                                downloaded_bytes: dl,
+                                                total_bytes: tot,
+                                                error_msg: String::new(),
+                                            }),
+                                        );
+                                    }
+                                };
+                                match download_file(
+                                    &p.path,
+                                    &dest,
+                                    &[],
+                                    Some(&ctrl.cancelled),
+                                    Some(&mut progress),
+                                ) {
+                                    Ok(bytes) => {
+                                        let mut final_status = "已完成".to_string();
+                                        let mut warn_msg = String::new();
+                                        if target_fmt != "original" {
+                                            let src_ext = dest
+                                                .extension()
+                                                .and_then(|e| e.to_str())
+                                                .map(|s| s.to_ascii_lowercase())
+                                                .unwrap_or_default();
+                                            if src_ext != target_fmt {
+                                                Self::emit(
+                                                    &tx,
+                                                    &waker,
+                                                    WorkerEvent::LrtsTrackStatus {
+                                                        section: p.section,
+                                                        status: format!("转码 .{target_fmt}"),
+                                                    },
+                                                );
+                                                let conv = Converter::with_format(
+                                                    "192k",
+                                                    "1.0",
+                                                    target_fmt,
+                                                );
+                                                if let Err(e) = conv
+                                                    .convert_file_with_options::<fn(&str)>(
+                                                        &dest, None, true, None,
+                                                    )
+                                                {
+                                                    logger::warn(
+                                                        "worker",
+                                                        &format!(
+                                                            "懒人听书第 {} 集自动转码失败（已保留原文件）：{e}",
+                                                            p.section
+                                                        ),
+                                                    );
+                                                    final_status = "已完成(原格式)".into();
+                                                    warn_msg = format!(
+                                                        "已保存原文件，但转码 .{target_fmt} 失败：{e}"
+                                                    );
+                                                }
+                                            }
+                                        }
+                                        ok_count.fetch_add(1, Ordering::Relaxed);
+                                        Self::emit(
+                                            &tx,
+                                            &waker,
+                                            WorkerEvent::LrtsTrackStatus {
+                                                section: p.section,
+                                                status: final_status.clone(),
+                                            },
+                                        );
+                                        Self::emit(
+                                            &tx,
+                                            &waker,
+                                            WorkerEvent::DownloadTaskUpdate(DownloadTaskRecord {
+                                                key: lrts_task_key,
+                                                album_key: album_key.clone(),
+                                                platform: Platform::Lrts,
+                                                album_title: folder_title.clone(),
+                                                track_title: lrts_track_title,
+                                                quality_label: lrts_q_label.into(),
+                                                status: final_status,
+                                                downloaded_bytes: bytes,
+                                                total_bytes: bytes,
+                                                error_msg: warn_msg,
+                                            }),
+                                        );
+                                    }
+                                    Err(e) => {
+                                        let is_stopped =
+                                            e == "已取消" || ctrl.cancelled.load(Ordering::Relaxed);
+                                        if !is_stopped {
+                                            logger::warn(
+                                                "worker",
+                                                &format!("下载第 {} 集失败：{e}", p.section),
+                                            );
+                                            if let Ok(mut fs) = failed_sections.lock() {
+                                                fs.push(p.section);
+                                            }
+                                        }
+                                        Self::emit(
+                                            &tx,
+                                            &waker,
+                                            WorkerEvent::LrtsTrackStatus {
+                                                section: p.section,
+                                                status: if is_stopped {
+                                                    "已停止".into()
+                                                } else {
+                                                    "无权限".into()
+                                                },
+                                            },
+                                        );
+                                        Self::emit(
+                                            &tx,
+                                            &waker,
+                                            WorkerEvent::DownloadTaskUpdate(DownloadTaskRecord {
+                                                key: lrts_task_key,
+                                                album_key: album_key.clone(),
+                                                platform: Platform::Lrts,
+                                                album_title: folder_title.clone(),
+                                                track_title: lrts_track_title,
+                                                quality_label: lrts_q_label.into(),
+                                                status: if is_stopped {
+                                                    "已停止".into()
+                                                } else {
+                                                    "失败".into()
+                                                },
+                                                downloaded_bytes: 0,
+                                                total_bytes: 0,
+                                                error_msg: if is_stopped {
+                                                    String::new()
+                                                } else {
+                                                    e
+                                                },
+                                            }),
+                                        );
+                                        if is_stopped {
+                                            break;
+                                        }
                                     }
                                 }
                             }
-                            ok_count += 1;
-                            Self::emit(
-                                &tx,
-                                &waker,
-                                WorkerEvent::LrtsTrackStatus {
-                                    section: p.section,
-                                    status: final_status.clone(),
-                                },
-                            );
-                            Self::emit(
-                                &tx,
-                                &waker,
-                                WorkerEvent::DownloadTaskUpdate(DownloadTaskRecord {
-                                    key: lrts_task_key,
-                                    album_key: album_key.clone(),
-                                    platform: Platform::Lrts,
-                                    album_title: folder_title.clone(),
-                                    track_title: lrts_track_title,
-                                    quality_label: lrts_q_label.into(),
-                                    status: final_status,
-                                    downloaded_bytes: bytes,
-                                    total_bytes: bytes,
-                                    error_msg: warn_msg,
-                                }),
-                            );
-                        }
-                        Err(e) => {
-                            let is_stopped = e == "已取消" || ctrl.cancelled.load(Ordering::Relaxed);
-                            if !is_stopped {
-                                logger::warn("worker", &format!("下载第 {} 集失败：{e}", p.section));
-                                failed_sections.push(p.section);
-                            }
-                            Self::emit(
-                                &tx,
-                                &waker,
-                                WorkerEvent::LrtsTrackStatus {
-                                    section: p.section,
-                                    status: if is_stopped { "已停止".into() } else { "无权限".into() },
-                                },
-                            );
-                            Self::emit(
-                                &tx,
-                                &waker,
-                                WorkerEvent::DownloadTaskUpdate(DownloadTaskRecord {
-                                    key: lrts_task_key,
-                                    album_key: album_key.clone(),
-                                    platform: Platform::Lrts,
-                                    album_title: folder_title.clone(),
-                                    track_title: lrts_track_title,
-                                    quality_label: lrts_q_label.into(),
-                                    status: if is_stopped { "已停止".into() } else { "失败".into() },
-                                    downloaded_bytes: 0,
-                                    total_bytes: 0,
-                                    error_msg: if is_stopped { String::new() } else { e },
-                                }),
-                            );
-                            if is_stopped {
-                                break;
-                            }
-                        }
+                        });
                     }
-                }
+                });
             }
+
+            let ok_count = ok_count.load(Ordering::Relaxed);
+            let failed_sections = failed_sections
+                .into_inner()
+                .unwrap_or_default();
 
             let q_name = match quality {
                 2 => "高清",
@@ -1122,11 +1205,6 @@ impl Worker {
             let has_delay = !delay_mode.is_empty() && delay_mode != "0";
             let download_dir = resolve_download_dir(&cfg.save_dir, &album_title);
             let _ = std::fs::create_dir_all(&download_dir);
-            let client = XimalayaClient::from_config(
-                &cfg.ximalaya_cookie,
-                &cfg.ximalaya_mode,
-                &cfg.ximalaya_auth,
-            );
             let q_label = match quality {
                 1 => "标准音质",
                 2 => "高清音质",
@@ -1141,268 +1219,339 @@ impl Worker {
                 ("Referer".to_string(), "https://www.ximalaya.com/".to_string()),
             ];
             let total = tracks.len();
-            let mut ok = 0usize;
-            let mut attempted = 0usize;
-            let mut fail_reasons: Vec<String> = Vec::new();
+            let concurrency = cfg
+                .ximalaya_download_concurrency
+                .clamp(1, 8)
+                .min(total.max(1));
+            let ok = AtomicUsize::new(0);
+            let attempted = AtomicUsize::new(0);
+            let fail_reasons: Mutex<Vec<String>> = Mutex::new(Vec::new());
+            let queue = Mutex::new(VecDeque::from(tracks));
+            let xm_cookie = cfg.ximalaya_cookie.clone();
+            let xm_mode = cfg.ximalaya_mode.clone();
+            let xm_auth = cfg.ximalaya_auth.clone();
 
-            for (idx, track_id, title) in tracks {
-                if ctrl.cancelled.load(Ordering::Relaxed) {
-                    break;
-                }
-                while ctrl.paused.load(Ordering::Relaxed) && !ctrl.cancelled.load(Ordering::Relaxed) {
-                    thread::sleep(std::time::Duration::from_millis(200));
-                }
-                if ctrl.cancelled.load(Ordering::Relaxed) {
-                    break;
-                }
-                let task_key = format!("xm:{track_id}");
-                if attempted > 0 && has_delay {
-                    sleep_download_delay(&delay_mode, attempted, &ctrl);
-                }
-                Self::emit(
-                    &tx,
-                    &waker,
-                    WorkerEvent::XimalayaTrackStatus {
-                        track_id: track_id.clone(),
-                        status: "下载中".into(),
-                    },
-                );
-                Self::emit(
-                    &tx,
-                    &waker,
-                    WorkerEvent::DownloadTaskUpdate(DownloadTaskRecord {
-                        key: task_key.clone(),
-                        album_key: album_key.clone(),
-                        platform: Platform::Ximalaya,
-                        album_title: album_title.clone(),
-                        track_title: title.clone(),
-                        quality_label: q_label.into(),
-                        status: "下载中".into(),
-                        downloaded_bytes: 0,
-                        total_bytes: 0,
-                        error_msg: String::new(),
-                    }),
-                );
-                let url = match client.get_track_url(&track_id, quality, auto_downgrade) {
-                    Ok(u) => u,
-                    Err(e) => {
-                        logger::warn("worker", &format!("喜马拉雅获取链接失败 {track_id}：{e}"));
-                        if fail_reasons.len() < 3 {
-                            fail_reasons.push(format!("{title}（{e}）"));
-                        }
-                        Self::emit(
-                            &tx,
-                            &waker,
-                            WorkerEvent::XimalayaTrackStatus {
-                                track_id,
-                                status: "失败".into(),
-                            },
-                        );
-                        Self::emit(
-                            &tx,
-                            &waker,
-                            WorkerEvent::DownloadTaskUpdate(DownloadTaskRecord {
-                                key: task_key,
-                                album_key: album_key.clone(),
-                                platform: Platform::Ximalaya,
-                                album_title: album_title.clone(),
-                                track_title: title,
-                                quality_label: q_label.into(),
-                                status: "失败".into(),
-                                downloaded_bytes: 0,
-                                total_bytes: 0,
-                                error_msg: e,
-                            }),
-                        );
-                        continue;
-                    }
-                };
-                let url_path = url.split('?').next().unwrap_or(&url).to_ascii_lowercase();
-                let ext = if url_path.ends_with(".xm") {
-                    ".xm"
-                } else if url_path.ends_with(".flac") {
-                    ".flac"
-                } else if url_path.ends_with(".mp3") {
-                    ".mp3"
-                } else {
-                    ".m4a"
-                };
-                let clean = sanitize_name(&title, &track_id);
-                let final_ext = if target_fmt != "original" {
-                    format!(".{target_fmt}")
-                } else {
-                    ext.to_string()
-                };
-                let final_dest = download_dir.join(format!("{idx:04} {clean}{final_ext}"));
-                let dest = download_dir.join(format!("{idx:04} {clean}{ext}"));
-                if file_exists_non_empty(&final_dest) || (target_fmt == "original" && file_exists_non_empty(&dest)) {
-                    let existing_len = std::fs::metadata(&final_dest)
-                        .or_else(|_| std::fs::metadata(&dest))
-                        .map(|m| m.len())
-                        .unwrap_or(0);
-                    ok += 1;
-                    Self::emit(
-                        &tx,
-                        &waker,
-                        WorkerEvent::XimalayaTrackStatus {
-                            track_id,
-                            status: "已完成".into(),
-                        },
-                    );
-                    Self::emit(
-                        &tx,
-                        &waker,
-                        WorkerEvent::DownloadTaskUpdate(DownloadTaskRecord {
-                            key: task_key,
-                            album_key: album_key.clone(),
-                            platform: Platform::Ximalaya,
-                            album_title: album_title.clone(),
-                            track_title: title,
-                            quality_label: q_label.into(),
-                            status: "已完成（已存在）".into(),
-                            downloaded_bytes: existing_len,
-                            total_bytes: existing_len,
-                            error_msg: String::new(),
-                        }),
-                    );
-                    continue;
-                }
-                attempted += 1;
-                let mut last_reported = 0u64;
-                let tx_p = tx.clone();
-                let waker_p = Arc::clone(&waker);
-                let key_p = task_key.clone();
-                let akey_p = album_key.clone();
-                let album_p = album_title.clone();
-                let title_p = title.clone();
-                let mut progress = |dl: u64, tot: u64| {
-                    if dl.saturating_sub(last_reported) >= 128 * 1024 || (tot > 0 && dl >= tot) {
-                        last_reported = dl;
-                        Self::emit(
-                            &tx_p,
-                            &waker_p,
-                            WorkerEvent::DownloadTaskUpdate(DownloadTaskRecord {
-                                key: key_p.clone(),
-                                album_key: akey_p.clone(),
-                                platform: Platform::Ximalaya,
-                                album_title: album_p.clone(),
-                                track_title: title_p.clone(),
-                                quality_label: q_label.into(),
-                                status: "下载中".into(),
-                                downloaded_bytes: dl,
-                                total_bytes: tot,
-                                error_msg: String::new(),
-                            }),
-                        );
-                    }
-                };
-                match download_file(&url, &dest, &dl_headers, Some(&ctrl.cancelled), Some(&mut progress)) {
-                    Ok(bytes) => {
-                        let mut final_status = "已完成".to_string();
-                        let mut warn_msg = String::new();
-                        if target_fmt != "original" {
-                            let src_ext = dest
-                                .extension()
-                                .and_then(|e| e.to_str())
-                                .map(|s| s.to_ascii_lowercase())
-                                .unwrap_or_default();
-                            if src_ext != target_fmt && src_ext != "xm" {
+            thread::scope(|scope| {
+                for _ in 0..concurrency {
+                    scope.spawn(|| {
+                        let client = XimalayaClient::from_config(&xm_cookie, &xm_mode, &xm_auth);
+                        loop {
+                            if ctrl.cancelled.load(Ordering::Relaxed) {
+                                break;
+                            }
+                            while ctrl.paused.load(Ordering::Relaxed)
+                                && !ctrl.cancelled.load(Ordering::Relaxed)
+                            {
+                                thread::sleep(std::time::Duration::from_millis(200));
+                            }
+                            if ctrl.cancelled.load(Ordering::Relaxed) {
+                                break;
+                            }
+                            let next_item = queue.lock().ok().and_then(|mut q| q.pop_front());
+                            let Some((idx, track_id, title)) = next_item else {
+                                break;
+                            };
+                            let task_key = format!("xm:{track_id}");
+                            let step = attempted.fetch_add(1, Ordering::Relaxed);
+                            if step > 0 && has_delay {
+                                sleep_download_delay(&delay_mode, step, &ctrl);
+                            }
+                            if ctrl.cancelled.load(Ordering::Relaxed) {
+                                break;
+                            }
+                            Self::emit(
+                                &tx,
+                                &waker,
+                                WorkerEvent::XimalayaTrackStatus {
+                                    track_id: track_id.clone(),
+                                    status: "下载中".into(),
+                                },
+                            );
+                            Self::emit(
+                                &tx,
+                                &waker,
+                                WorkerEvent::DownloadTaskUpdate(DownloadTaskRecord {
+                                    key: task_key.clone(),
+                                    album_key: album_key.clone(),
+                                    platform: Platform::Ximalaya,
+                                    album_title: album_title.clone(),
+                                    track_title: title.clone(),
+                                    quality_label: q_label.into(),
+                                    status: "下载中".into(),
+                                    downloaded_bytes: 0,
+                                    total_bytes: 0,
+                                    error_msg: String::new(),
+                                }),
+                            );
+                            let url = match client.get_track_url(&track_id, quality, auto_downgrade) {
+                                Ok(u) => u,
+                                Err(e) => {
+                                    logger::warn(
+                                        "worker",
+                                        &format!("喜马拉雅获取链接失败 {track_id}：{e}"),
+                                    );
+                                    if let Ok(mut fr) = fail_reasons.lock() {
+                                        if fr.len() < 3 {
+                                            fr.push(format!("{title}（{e}）"));
+                                        }
+                                    }
+                                    Self::emit(
+                                        &tx,
+                                        &waker,
+                                        WorkerEvent::XimalayaTrackStatus {
+                                            track_id,
+                                            status: "失败".into(),
+                                        },
+                                    );
+                                    Self::emit(
+                                        &tx,
+                                        &waker,
+                                        WorkerEvent::DownloadTaskUpdate(DownloadTaskRecord {
+                                            key: task_key,
+                                            album_key: album_key.clone(),
+                                            platform: Platform::Ximalaya,
+                                            album_title: album_title.clone(),
+                                            track_title: title,
+                                            quality_label: q_label.into(),
+                                            status: "失败".into(),
+                                            downloaded_bytes: 0,
+                                            total_bytes: 0,
+                                            error_msg: e,
+                                        }),
+                                    );
+                                    continue;
+                                }
+                            };
+                            let url_path = url.split('?').next().unwrap_or(&url).to_ascii_lowercase();
+                            let ext = if url_path.ends_with(".xm") {
+                                ".xm"
+                            } else if url_path.ends_with(".flac") {
+                                ".flac"
+                            } else if url_path.ends_with(".mp3") {
+                                ".mp3"
+                            } else {
+                                ".m4a"
+                            };
+                            let clean = sanitize_name(&title, &track_id);
+                            let final_ext = if target_fmt != "original" {
+                                format!(".{target_fmt}")
+                            } else {
+                                ext.to_string()
+                            };
+                            let final_dest = download_dir.join(format!("{idx:04} {clean}{final_ext}"));
+                            let dest = download_dir.join(format!("{idx:04} {clean}{ext}"));
+                            if file_exists_non_empty(&final_dest)
+                                || (target_fmt == "original" && file_exists_non_empty(&dest))
+                            {
+                                let existing_len = std::fs::metadata(&final_dest)
+                                    .or_else(|_| std::fs::metadata(&dest))
+                                    .map(|m| m.len())
+                                    .unwrap_or(0);
+                                ok.fetch_add(1, Ordering::Relaxed);
                                 Self::emit(
                                     &tx,
                                     &waker,
                                     WorkerEvent::XimalayaTrackStatus {
-                                        track_id: track_id.clone(),
-                                        status: format!("转码 .{target_fmt}"),
+                                        track_id,
+                                        status: "已完成".into(),
                                     },
                                 );
                                 Self::emit(
                                     &tx,
                                     &waker,
                                     WorkerEvent::DownloadTaskUpdate(DownloadTaskRecord {
-                                        key: task_key.clone(),
+                                        key: task_key,
                                         album_key: album_key.clone(),
                                         platform: Platform::Ximalaya,
                                         album_title: album_title.clone(),
-                                        track_title: title.clone(),
+                                        track_title: title,
                                         quality_label: q_label.into(),
-                                        status: format!("转码 .{target_fmt}"),
-                                        downloaded_bytes: bytes,
-                                        total_bytes: bytes,
+                                        status: "已完成（已存在）".into(),
+                                        downloaded_bytes: existing_len,
+                                        total_bytes: existing_len,
                                         error_msg: String::new(),
                                     }),
                                 );
-                                let conv = Converter::with_format("192k", "1.0", target_fmt);
-                                if let Err(e) = conv.convert_file_with_options::<fn(&str)>(&dest, None, true, None) {
-                                    logger::warn("worker", &format!("喜马拉雅自动转码失败 {track_id}（已保留原文件）：{e}"));
-                                    final_status = "已完成(原格式)".into();
-                                    warn_msg = format!("已保存原文件，但转码 .{target_fmt} 失败：{e}");
+                                continue;
+                            }
+                            let mut last_reported = 0u64;
+                            let tx_p = tx.clone();
+                            let waker_p = Arc::clone(&waker);
+                            let key_p = task_key.clone();
+                            let akey_p = album_key.clone();
+                            let album_p = album_title.clone();
+                            let title_p = title.clone();
+                            let mut progress = |dl: u64, tot: u64| {
+                                if dl.saturating_sub(last_reported) >= 128 * 1024
+                                    || (tot > 0 && dl >= tot)
+                                {
+                                    last_reported = dl;
+                                    Self::emit(
+                                        &tx_p,
+                                        &waker_p,
+                                        WorkerEvent::DownloadTaskUpdate(DownloadTaskRecord {
+                                            key: key_p.clone(),
+                                            album_key: akey_p.clone(),
+                                            platform: Platform::Ximalaya,
+                                            album_title: album_p.clone(),
+                                            track_title: title_p.clone(),
+                                            quality_label: q_label.into(),
+                                            status: "下载中".into(),
+                                            downloaded_bytes: dl,
+                                            total_bytes: tot,
+                                            error_msg: String::new(),
+                                        }),
+                                    );
+                                }
+                            };
+                            match download_file(
+                                &url,
+                                &dest,
+                                &dl_headers,
+                                Some(&ctrl.cancelled),
+                                Some(&mut progress),
+                            ) {
+                                Ok(bytes) => {
+                                    let mut final_status = "已完成".to_string();
+                                    let mut warn_msg = String::new();
+                                    if target_fmt != "original" {
+                                        let src_ext = dest
+                                            .extension()
+                                            .and_then(|e| e.to_str())
+                                            .map(|s| s.to_ascii_lowercase())
+                                            .unwrap_or_default();
+                                        if src_ext != target_fmt && src_ext != "xm" {
+                                            Self::emit(
+                                                &tx,
+                                                &waker,
+                                                WorkerEvent::XimalayaTrackStatus {
+                                                    track_id: track_id.clone(),
+                                                    status: format!("转码 .{target_fmt}"),
+                                                },
+                                            );
+                                            Self::emit(
+                                                &tx,
+                                                &waker,
+                                                WorkerEvent::DownloadTaskUpdate(DownloadTaskRecord {
+                                                    key: task_key.clone(),
+                                                    album_key: album_key.clone(),
+                                                    platform: Platform::Ximalaya,
+                                                    album_title: album_title.clone(),
+                                                    track_title: title.clone(),
+                                                    quality_label: q_label.into(),
+                                                    status: format!("转码 .{target_fmt}"),
+                                                    downloaded_bytes: bytes,
+                                                    total_bytes: bytes,
+                                                    error_msg: String::new(),
+                                                }),
+                                            );
+                                            let conv =
+                                                Converter::with_format("192k", "1.0", target_fmt);
+                                            if let Err(e) = conv
+                                                .convert_file_with_options::<fn(&str)>(
+                                                    &dest, None, true, None,
+                                                )
+                                            {
+                                                logger::warn(
+                                                    "worker",
+                                                    &format!(
+                                                        "喜马拉雅自动转码失败 {track_id}（已保留原文件）：{e}"
+                                                    ),
+                                                );
+                                                final_status = "已完成(原格式)".into();
+                                                warn_msg = format!(
+                                                    "已保存原文件，但转码 .{target_fmt} 失败：{e}"
+                                                );
+                                            }
+                                        }
+                                    }
+                                    ok.fetch_add(1, Ordering::Relaxed);
+                                    Self::emit(
+                                        &tx,
+                                        &waker,
+                                        WorkerEvent::XimalayaTrackStatus {
+                                            track_id,
+                                            status: final_status.clone(),
+                                        },
+                                    );
+                                    Self::emit(
+                                        &tx,
+                                        &waker,
+                                        WorkerEvent::DownloadTaskUpdate(DownloadTaskRecord {
+                                            key: task_key,
+                                            album_key: album_key.clone(),
+                                            platform: Platform::Ximalaya,
+                                            album_title: album_title.clone(),
+                                            track_title: title,
+                                            quality_label: q_label.into(),
+                                            status: final_status,
+                                            downloaded_bytes: bytes,
+                                            total_bytes: bytes,
+                                            error_msg: warn_msg,
+                                        }),
+                                    );
+                                }
+                                Err(e) => {
+                                    let is_stopped =
+                                        e == "已取消" || ctrl.cancelled.load(Ordering::Relaxed);
+                                    if !is_stopped {
+                                        logger::warn(
+                                            "worker",
+                                            &format!("喜马拉雅下载失败 {track_id}：{e}"),
+                                        );
+                                        if let Ok(mut fr) = fail_reasons.lock() {
+                                            if fr.len() < 3 {
+                                                fr.push(format!("{title}（{e}）"));
+                                            }
+                                        }
+                                    }
+                                    Self::emit(
+                                        &tx,
+                                        &waker,
+                                        WorkerEvent::XimalayaTrackStatus {
+                                            track_id,
+                                            status: if is_stopped {
+                                                "已停止".into()
+                                            } else {
+                                                "失败".into()
+                                            },
+                                        },
+                                    );
+                                    Self::emit(
+                                        &tx,
+                                        &waker,
+                                        WorkerEvent::DownloadTaskUpdate(DownloadTaskRecord {
+                                            key: task_key,
+                                            album_key: album_key.clone(),
+                                            platform: Platform::Ximalaya,
+                                            album_title: album_title.clone(),
+                                            track_title: title,
+                                            quality_label: q_label.into(),
+                                            status: if is_stopped {
+                                                "已停止".into()
+                                            } else {
+                                                "失败".into()
+                                            },
+                                            downloaded_bytes: 0,
+                                            total_bytes: 0,
+                                            error_msg: if is_stopped {
+                                                String::new()
+                                            } else {
+                                                e
+                                            },
+                                        }),
+                                    );
+                                    if is_stopped {
+                                        break;
+                                    }
                                 }
                             }
                         }
-                        ok += 1;
-                        Self::emit(
-                            &tx,
-                            &waker,
-                            WorkerEvent::XimalayaTrackStatus {
-                                track_id,
-                                status: final_status.clone(),
-                            },
-                        );
-                        Self::emit(
-                            &tx,
-                            &waker,
-                            WorkerEvent::DownloadTaskUpdate(DownloadTaskRecord {
-                                key: task_key,
-                                album_key: album_key.clone(),
-                                platform: Platform::Ximalaya,
-                                album_title: album_title.clone(),
-                                track_title: title,
-                                quality_label: q_label.into(),
-                                status: final_status,
-                                downloaded_bytes: bytes,
-                                total_bytes: bytes,
-                                error_msg: warn_msg,
-                            }),
-                        );
-                    }
-                    Err(e) => {
-                        let is_stopped = e == "已取消" || ctrl.cancelled.load(Ordering::Relaxed);
-                        if !is_stopped {
-                            logger::warn("worker", &format!("喜马拉雅下载失败 {track_id}：{e}"));
-                            if fail_reasons.len() < 3 {
-                                fail_reasons.push(format!("{title}（{e}）"));
-                            }
-                        }
-                        Self::emit(
-                            &tx,
-                            &waker,
-                            WorkerEvent::XimalayaTrackStatus {
-                                track_id,
-                                status: if is_stopped { "已停止".into() } else { "失败".into() },
-                            },
-                        );
-                        Self::emit(
-                            &tx,
-                            &waker,
-                            WorkerEvent::DownloadTaskUpdate(DownloadTaskRecord {
-                                key: task_key,
-                                album_key: album_key.clone(),
-                                platform: Platform::Ximalaya,
-                                album_title: album_title.clone(),
-                                track_title: title,
-                                quality_label: q_label.into(),
-                                status: if is_stopped { "已停止".into() } else { "失败".into() },
-                                downloaded_bytes: 0,
-                                total_bytes: 0,
-                                error_msg: if is_stopped { String::new() } else { e },
-                            }),
-                        );
-                        if is_stopped {
-                            break;
-                        }
-                    }
+                    });
                 }
-            }
+            });
+            let ok = ok.load(Ordering::Relaxed);
+            let fail_reasons = fail_reasons.into_inner().unwrap_or_default();
             let summary = if ctrl.cancelled.load(Ordering::Relaxed) {
                 format!("喜马拉雅下载已停止：已完成 {ok}/{total} 集")
             } else if fail_reasons.is_empty() {

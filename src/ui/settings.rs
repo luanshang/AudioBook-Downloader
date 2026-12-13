@@ -498,6 +498,131 @@ fn general_view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> E
                         .center_y()
                         .gap(8.0)
                         .child(
+                            text("懒人听书并发")
+                                .font(TextStyle::new(13.0, 500.0))
+                                .color(g.text_primary)
+                                .w(110.0),
+                        )
+                        .children([1usize, 2, 3, 4, 6, 8].into_iter().map(|n| {
+                            let cur = s.config.lrts_download_concurrency.clamp(1, 8);
+                            let active = cur == n;
+                            let label = if n == 1 {
+                                "1（串行）".to_string()
+                            } else if n == 2 {
+                                "2（默认）".to_string()
+                            } else {
+                                format!("{n} 并发")
+                            };
+                            let label_owned = label.clone();
+                            glass_pill(g, active)
+                                .key(format!("settings-lrts-conc-{n}"))
+                                .h(30.0)
+                                .px(12.0)
+                                .on_press(move |s: &mut AppState| {
+                                    s.config.lrts_download_concurrency = n;
+                                    s.worker.save_config_async(s.config.clone());
+                                    s.settings_status = format!("懒人听书同时下载数已设为：{label_owned}");
+                                })
+                                .child(
+                                    text(label)
+                                        .font(TextStyle::new(12.0, if active { 600.0 } else { 500.0 }))
+                                        .color(if active { g.accent_contrast } else { g.text_primary }),
+                                )
+                        })),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .center_y()
+                        .gap(8.0)
+                        .child(
+                            text("喜马拉雅并发")
+                                .font(TextStyle::new(13.0, 500.0))
+                                .color(g.text_primary)
+                                .w(110.0),
+                        )
+                        .children([1usize, 2, 3, 4, 6, 8].into_iter().map(|n| {
+                            let cur = s.config.ximalaya_download_concurrency.clamp(1, 8);
+                            let active = cur == n;
+                            let label = if n == 1 {
+                                "1（串行）".to_string()
+                            } else if n == 4 {
+                                "4（默认）".to_string()
+                            } else {
+                                format!("{n} 并发")
+                            };
+                            let label_owned = label.clone();
+                            glass_pill(g, active)
+                                .key(format!("settings-xm-conc-{n}"))
+                                .h(30.0)
+                                .px(12.0)
+                                .on_press(move |s: &mut AppState| {
+                                    s.config.ximalaya_download_concurrency = n;
+                                    s.worker.save_config_async(s.config.clone());
+                                    s.settings_status = format!("喜马拉雅同时下载数已设为：{label_owned}");
+                                })
+                                .child(
+                                    text(label)
+                                        .font(TextStyle::new(12.0, if active { 600.0 } else { 500.0 }))
+                                        .color(if active { g.accent_contrast } else { g.text_primary }),
+                                )
+                        })),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .center_y()
+                        .gap(8.0)
+                        .child(
+                            text("起点听书并发")
+                                .font(TextStyle::new(13.0, 500.0))
+                                .color(g.text_primary)
+                                .w(110.0),
+                        )
+                        .children([1usize, 2, 3, 4, 6, 8].into_iter().map(|n| {
+                            let cur = s.config.qidian_download_concurrency.clamp(1, 8);
+                            let active = cur == n;
+                            let label = if n == 1 {
+                                "1（串行）".to_string()
+                            } else if n == 2 {
+                                "2（默认）".to_string()
+                            } else {
+                                format!("{n} 并发")
+                            };
+                            let label_owned = label.clone();
+                            glass_pill(g, active)
+                                .key(format!("settings-qd-conc-{n}"))
+                                .h(30.0)
+                                .px(12.0)
+                                .on_press(move |s: &mut AppState| {
+                                    s.config.qidian_download_concurrency = n;
+                                    s.worker.save_config_async(s.config.clone());
+                                    s.settings_status = format!("起点听书同时下载数已设为：{label_owned}");
+                                })
+                                .child(
+                                    text(label)
+                                        .font(TextStyle::new(12.0, if active { 600.0 } else { 500.0 }))
+                                        .color(if active { g.accent_contrast } else { g.text_primary }),
+                                )
+                        })),
+                )
+                .child(
+                    text("各平台独立配置同时下载数量（1~8）：喜马拉雅默认 4 并发以充分利用短效凭据；若触发平台频控可调低至 1~2 并发")
+                        .font(TextStyle::new(11.5, 400.0))
+                        .color(g.text_muted)
+                        .pl(118.0),
+                ),
+        )
+        .child(
+            col()
+                .w_full()
+                .gap(6.0)
+                .child(
+                    row()
+                        .w_full()
+                        .center_y()
+                        .gap(8.0)
+                        .child(
                             text("懒人听书降级")
                                 .font(TextStyle::new(13.0, 500.0))
                                 .color(g.text_primary)

@@ -180,6 +180,12 @@ pub struct AppConfig {
     pub ximalaya_download_delay: String,
     /// 起点听书批量下载每集间隔："0" | "1" | "2" | "3" | "random"(默认 1~3 秒)
     pub qidian_download_delay: String,
+    /// 懒人听书同时下载并发数（1..=8，默认 2）
+    pub lrts_download_concurrency: usize,
+    /// 喜马拉雅同时下载并发数（1..=8，默认 4）
+    pub ximalaya_download_concurrency: usize,
+    /// 起点听书同时下载并发数（1..=8，默认 2）
+    pub qidian_download_concurrency: usize,
     /// 默认下载音频格式："original"(原格式) | "mp3" | "m4a" | "flac" | "wav" | "wma" | "aac" | "ogg" | "opus"
     pub default_download_format: String,
     /// 兼容旧配置字段（已拆分为各平台独立开关）
@@ -246,6 +252,9 @@ impl Default for AppConfig {
             lrts_download_delay: "random".to_string(),
             ximalaya_download_delay: "0".to_string(),
             qidian_download_delay: "random".to_string(),
+            lrts_download_concurrency: 2,
+            ximalaya_download_concurrency: 4,
+            qidian_download_concurrency: 2,
             default_download_format: "original".to_string(),
             auto_downgrade_encrypted: true,
             lrts_auto_downgrade: true,
