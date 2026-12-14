@@ -19,8 +19,6 @@ use std::rc::Rc;
 
 const GRID_COLS: usize = 5;
 const BOOK_SLOT_W: f32 = 160.0;
-const BOOK_COVER_W: f32 = 144.0;
-const BOOK_COVER_H: f32 = 204.0;
 const SPINE_ROW_MAX_W: f32 = 960.0;
 
 const POSE_OPTIONS: [(&str, &str); 5] = [

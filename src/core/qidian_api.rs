@@ -44,6 +44,7 @@ pub struct QidianClient {
 }
 
 impl QidianClient {
+    #[allow(dead_code)]
     pub fn new(cookie: String) -> Self {
         Self::with_auth(cookie, "web".into(), Map::new())
     }

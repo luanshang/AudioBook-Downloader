@@ -160,8 +160,11 @@ pub enum WorkerEvent {
 
     XimalayaSearchDone(Result<(Vec<XimalayaSearchItem>, bool), String>),
     XimalayaQrReady(Result<XimalayaQrGen, String>),
+    #[allow(dead_code)]
     XimalayaWeChatQrReady(Result<XimalayaWeChatQrGen, String>),
+    #[allow(dead_code)]
     XimalayaQrPolled(Result<XimalayaQrStatus, String>),
+    #[allow(dead_code)]
     XimalayaThirdPartyUrlReady(Result<(String, String), String>),
     XimalayaNicknameVerified(Result<String, String>),
     XimalayaAlbumLoaded(Result<(XimalayaAlbumResult, String), String>),
@@ -205,6 +208,7 @@ pub enum WorkerEvent {
     SpineImageReady {
         platform: String,
         album_id: String,
+        #[allow(dead_code)]
         spine_url: String,
         local_path: PathBuf,
     },
@@ -1120,6 +1124,7 @@ impl Worker {
         });
     }
 
+    #[allow(dead_code)]
     pub fn ximalaya_wechat_qr_generate(&self) {
         self.spawn(move |tx, waker, _| {
             let client = XimalayaClient::new(String::new());
@@ -1128,6 +1133,7 @@ impl Worker {
         });
     }
 
+    #[allow(dead_code)]
     pub fn ximalaya_wechat_qr_poll(
         &self,
         uuid: String,
@@ -1178,6 +1184,7 @@ impl Worker {
         });
     }
 
+    #[allow(dead_code)]
     pub fn ximalaya_fetch_thirdparty_url(&self, provider: XimalayaThirdParty) {
         self.spawn(move |tx, waker, _| {
             let client = XimalayaClient::new(String::new());
@@ -2337,6 +2344,7 @@ impl Worker {
         &self,
         platform: String,
         album_id: String,
+        #[allow(dead_code)]
         spine_url: String,
         force: bool,
     ) {

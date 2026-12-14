@@ -380,6 +380,7 @@ pub fn tmp_play_dir_with_custom(custom: &str) -> PathBuf {
     fallback
 }
 
+#[allow(dead_code)]
 pub fn tmp_play_dir() -> PathBuf {
     tmp_play_dir_with_custom("")
 }

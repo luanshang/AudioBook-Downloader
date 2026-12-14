@@ -149,7 +149,9 @@ pub struct GlassTheme {
     /// 主内容玻璃画布与卡片（受 page_opacity 与液态玻璃 / 亚克力材质控制）
     #[allow(dead_code)]
     pub sheet_bg: Color,
+    #[allow(dead_code)]
     pub sheet_top: Color,
+    #[allow(dead_code)]
     pub sheet_bot: Color,
     pub modal_top: Color,
     pub modal_bot: Color,
@@ -164,6 +166,7 @@ pub struct GlassTheme {
     pub rim_top: Color,
     pub rim_bottom: Color,
     pub rim_subtle: Color,
+    #[allow(dead_code)]
     pub divider: Color,
     pub text_primary: Color,
     pub text_secondary: Color,

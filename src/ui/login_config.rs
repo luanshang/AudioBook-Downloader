@@ -11,12 +11,11 @@ use crate::core::settings::{
 };
 use crate::core::ximalaya_api::parse_ximalaya_capture;
 use crate::ui::glass::{
-    GlassTheme, glass_badge, glass_card, glass_modal_panel, glass_pill, icon_sparkle,
+    GlassTheme, glass_badge, glass_card, glass_pill, icon_sparkle,
 };
 use crate::ui::scrollable_box;
 use crate::ui::state::{AppState, GuideDoc};
-use rune::tok::motion;
-use rune::{Color, Cursor, El, TextStyle, Tx, col, el, row, text};
+use rune::{El, TextStyle, Tx, col, el, row, text};
 use rune_kit::{Kit, TextArea, TextInput};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -26,6 +25,7 @@ use std::path::PathBuf;
 pub enum LoginConfigPlatform {
     LrtsApp,
     LrtsWechat,
+    #[allow(dead_code)]
     Ximalaya,
     XimalayaClient,
     Qidian,

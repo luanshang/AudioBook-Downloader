@@ -6,7 +6,7 @@ use crate::ui::{
     album_cover_thumb, fmt_duration, player_bar, scrollable_box, scrollable_box_xy,
     track_table_header,
 };
-use rune::{Color, Cursor, El, TextStyle, Tx, col, el, row, text};
+use rune::{Cursor, El, TextStyle, Tx, col, el, row, text};
 use rune_kit::{
     Button, ButtonVariant, Checkbox, ControlSize, Dialog, Kit, RadioItem, Select,
     SelectAppearance, Spinner, TextArea, TextInput,

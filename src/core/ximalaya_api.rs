@@ -20,6 +20,7 @@ const PASSPORT_BASE: &str = "https://passport.ximalaya.com";
 const PC_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 pub const PC_CLIENT_UA: &str = "Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) ximalaya/4.0.15 Chrome/102.0.5005.167 Electron/19.1.1 Safari/537.36 4.0.15";
 
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum XimalayaThirdParty {
     /// QQ 第三方登录（official thirdparty id = 2）
@@ -30,6 +31,7 @@ pub enum XimalayaThirdParty {
     Weibo,
 }
 
+#[allow(dead_code)]
 impl XimalayaThirdParty {
     pub fn id(self) -> u32 {
         match self {
@@ -56,6 +58,7 @@ pub struct XimalayaQrGen {
     pub device_cookie: String,
 }
 
+#[allow(dead_code)]
 #[derive(Clone, Debug)]
 pub struct XimalayaWeChatQrGen {
     pub uuid: String,
@@ -335,6 +338,7 @@ impl XimalayaClient {
     }
 
     /// 生成喜马拉雅官方扫码登录二维码（支持网页版与 PC 客户端版 `source=喜马拉雅电脑版`）。
+    #[allow(dead_code)]
     pub fn qr_generate(&self) -> Result<XimalayaQrGen, String> {
         self.qr_generate_with_mode(true)
     }
@@ -425,6 +429,7 @@ impl XimalayaClient {
     }
 
     /// 轮询喜马拉雅扫码状态；登录成功时自动提取 `Set-Cookie` 与昵称。
+    #[allow(dead_code)]
     pub fn qr_check(&self, qr_id: &str) -> Result<XimalayaQrStatus, String> {
         self.qr_check_with_mode(qr_id, false, "")
     }
@@ -537,6 +542,7 @@ impl XimalayaClient {
     }
 
     /// 获取喜马拉雅官方第三方登录授权页地址（QQ=2、微信=12、微博=1）。
+    #[allow(dead_code)]
     pub fn thirdparty_authorize_url(&self, provider: XimalayaThirdParty) -> Result<String, String> {
         let url = format!(
             "{PASSPORT_BASE}/thirdparty-web/v1/auth/{}/authorize?next=login",
@@ -577,6 +583,7 @@ impl XimalayaClient {
     }
 
     /// 生成喜马拉雅微信第三方登录二维码（直接拉取微信开放平台 `qrconnect` 官方二维码）。
+    #[allow(dead_code)]
     pub fn wechat_qr_generate(&self) -> Result<XimalayaWeChatQrGen, String> {
         let wx_url = self.thirdparty_authorize_url(XimalayaThirdParty::WeChat)?;
         let redirect_uri = extract_query_param(&wx_url, "redirect_uri")
@@ -624,6 +631,7 @@ impl XimalayaClient {
     }
 
     /// 轮询微信 OAuth2 扫码状态；扫码确认后自动回调喜马拉雅换取 `1&_token` Cookie 与昵称。
+    #[allow(dead_code)]
     pub fn wechat_qr_check(
         &self,
         uuid: &str,
@@ -665,6 +673,7 @@ impl XimalayaClient {
     }
 
     /// 跟踪第三方 OAuth 回调链，提取喜马拉雅 `1&_token` Cookie，并在需要时调用 `/web/login/thirdparty/v1`。
+    #[allow(dead_code)]
     fn complete_thirdparty_callback(
         &self,
         redirect_uri: &str,
@@ -1588,6 +1597,7 @@ fn generate_device_uuid() -> String {
     format!("{a:08x}-{b:04x}-{c:04x}-{d:04x}-{e:012x}")
 }
 
+#[allow(dead_code)]
 fn extract_query_param(url: &str, key: &str) -> Option<String> {
     let query = url.split_once('?')?.1.split('#').next().unwrap_or("");
     for pair in query.split('&') {
@@ -1600,6 +1610,7 @@ fn extract_query_param(url: &str, key: &str) -> Option<String> {
     None
 }
 
+#[allow(dead_code)]
 fn percent_decode(s: &str) -> String {
     let bytes = s.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -1624,6 +1635,7 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+#[allow(dead_code)]
 fn parse_wechat_qr_poll(body: &str) -> (i64, Option<String>) {
     let errcode = Regex::new(r"wx_errcode\s*=\s*(\d+)")
         .ok()

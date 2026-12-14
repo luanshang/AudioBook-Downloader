@@ -223,6 +223,7 @@ pub struct Converter {
 }
 
 impl Converter {
+    #[allow(dead_code)]
     pub fn new(bitrate: &str, speed: &str) -> Self {
         Self::with_format(bitrate, speed, "mp3")
     }
@@ -237,6 +238,7 @@ impl Converter {
         }
     }
 
+    #[allow(dead_code)]
     pub fn find_audio_files(folder: &Path, exclude_ext: &str) -> Vec<PathBuf> {
         Self::find_convertible_files(folder, exclude_ext, "all")
     }
@@ -387,6 +389,7 @@ impl Converter {
         Ok(target)
     }
 
+    #[allow(dead_code)]
     pub fn convert_folder<F: FnMut(&str)>(
         &self,
         folder: &Path,

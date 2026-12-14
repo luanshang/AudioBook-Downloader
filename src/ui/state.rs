@@ -42,6 +42,7 @@ pub enum NavPage {
     Downloads,
     LoginConfig,
     Guide,
+    #[allow(dead_code)]
     Settings,
 }
 
@@ -152,6 +153,7 @@ impl ShortcutAction {
         ShortcutAction::ToggleTheme,
     ];
 
+    #[allow(dead_code)]
     pub const ALL: [ShortcutAction; 11] = [
         ShortcutAction::GlobalPlayPause,
         ShortcutAction::GlobalPrevTrack,
@@ -330,6 +332,7 @@ pub struct ToastItem {
     pub message: String,
     pub is_error: bool,
     pub expires_at: f64,
+    #[allow(dead_code)]
     pub copied: bool,
 }
 
@@ -1587,6 +1590,7 @@ impl AppState {
         });
     }
 
+    #[allow(dead_code)]
     pub fn copy_toast(&mut self, tx: &mut Tx) {
         if let Some(t) = self.toast.as_mut() {
             tx.copy(t.message.clone());
@@ -2044,6 +2048,7 @@ impl AppState {
         }
     }
 
+    #[allow(dead_code)]
     pub fn remove_from_bookshelf(&mut self, platform: &str, album_id: &str) {
         let delete_local = self.config.bookshelf_settings.delete_local_on_remove;
         self.remove_from_bookshelf_with_option(platform, album_id, delete_local);
@@ -2303,6 +2308,7 @@ impl AppState {
         );
     }
 
+    #[allow(dead_code)]
     pub fn local_play_relative(&mut self, delta: isize) {
         let cur = self.local_current_track.unwrap_or(0) as isize;
         let next = cur + delta;
@@ -2869,6 +2875,7 @@ impl AppState {
         self.worker.ximalaya_qr_generate(true);
     }
 
+    #[allow(dead_code)]
     pub fn xm_refresh_wechat_qr(&mut self) {
         self.xm_qr_cancel.store(true, Ordering::Relaxed);
         self.xm_qr_image = None;
@@ -2878,6 +2885,7 @@ impl AppState {
         self.worker.ximalaya_wechat_qr_generate();
     }
 
+    #[allow(dead_code)]
     pub fn xm_open_thirdparty_browser(&mut self, provider: XimalayaThirdParty) {
         self.xm_qr_status = format!("正在获取喜马拉雅 {} 官方授权页...", provider.label());
         self.worker.ximalaya_fetch_thirdparty_url(provider);

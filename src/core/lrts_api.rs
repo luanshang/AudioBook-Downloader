@@ -246,6 +246,7 @@ impl LrtsClient {
         h
     }
 
+    #[allow(dead_code)]
     fn app_get(&self, path: &str, params: &[(&str, String)]) -> Result<Value, String> {
         let url = format!("{}{}", self.app_base(), path);
         let resp = self
@@ -665,6 +666,7 @@ impl LrtsClient {
         })
     }
 
+    #[allow(dead_code)]
     pub fn app_chapter_list(&self, book_id: &str, page: usize, page_size: usize) -> Result<Value, String> {
         self.app_get(
             "/bookclient/ClientGetBookResource.action",
