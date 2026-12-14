@@ -561,6 +561,7 @@ pub struct AppState {
     pub convert_speed_idx: usize,
     pub convert_running: bool,
     pub convert_status: String,
+    pub convert_logs: Vec<String>,
     // 环境检测与依赖自动下载
     pub env_ffmpeg_edit: TextEdit,
     pub env_checking: bool,
@@ -794,6 +795,7 @@ impl AppState {
             convert_speed_idx: 2,   // 1.0倍
             convert_running: false,
             convert_status: String::new(),
+            convert_logs: Vec::new(),
             env_ffmpeg_edit: TextEdit::new(&ffmpeg_path),
             env_checking: false,
             env_report: None,
@@ -3600,6 +3602,7 @@ impl AppState {
         let platform_filter = self.convert_platform_filter.clone();
         let manual_ekey = self.convert_qmc_ekey_edit.text.trim().to_string();
         self.convert_running = true;
+        self.convert_logs.clear();
         self.convert_status = if target_format == "original" {
             "正在批量解密加密音频（保持原容器无损直出）...".into()
         } else {
@@ -4191,10 +4194,18 @@ impl AppState {
                     }
                 },
                 WorkerEvent::ConvertProgress(msg) => {
+                    if self.convert_logs.len() >= 500 {
+                        self.convert_logs.remove(0);
+                    }
+                    self.convert_logs.push(msg.clone());
                     self.convert_status = msg;
                 }
                 WorkerEvent::ConvertFinished(msg) => {
                     self.convert_running = false;
+                    if self.convert_logs.len() >= 500 {
+                        self.convert_logs.remove(0);
+                    }
+                    self.convert_logs.push(msg.clone());
                     self.convert_status = msg;
                     self.worker.scan_local_library(self.config.save_dir.clone());
                 }

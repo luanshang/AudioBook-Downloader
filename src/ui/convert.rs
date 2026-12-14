@@ -375,14 +375,37 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
         .child(
             glass_row(g, false)
                 .padding(14.0)
-                .child(
-                    col()
+                .child({
+                    let mut log_col = col()
                         .w_full()
                         .gap(6.0)
                         .child(
-                            text("转换状态与输出日志")
-                                .font(TextStyle::new(12.5, 600.0))
-                                .color(g.text_primary),
+                            row()
+                                .w_full()
+                                .center_y()
+                                .justify_between()
+                                .child(
+                                    text("转换状态与输出日志")
+                                        .font(TextStyle::new(12.5, 600.0))
+                                        .color(g.text_primary),
+                                )
+                                .child(if !s.convert_logs.is_empty() {
+                                    glass_pill(g, false)
+                                        .key("convert-clear-logs")
+                                        .h(24.0)
+                                        .px(10.0)
+                                        .on_press(|s: &mut AppState| {
+                                            s.convert_logs.clear();
+                                            s.convert_status.clear();
+                                        })
+                                        .child(
+                                            text("清空日志")
+                                                .font(TextStyle::new(11.0, 500.0))
+                                                .color(g.text_secondary),
+                                        )
+                                } else {
+                                    el()
+                                }),
                         )
                         .child(
                             text(if s.convert_status.trim().is_empty() {
@@ -390,12 +413,43 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                             } else {
                                 s.convert_status.clone()
                             })
-                            .font(TextStyle::new(12.0, 400.0))
-                            .color(g.text_secondary)
+                            .font(TextStyle::new(12.0, 550.0))
+                            .color(if s.convert_status.contains("失败") && !s.convert_status.contains("失败 0") {
+                                g.danger
+                            } else {
+                                g.text_primary
+                            })
                             .wrap()
                             .w_full(),
-                        ),
-                ),
+                        );
+
+                    if !s.convert_logs.is_empty() {
+                        let mut lines = col()
+                            .w_full()
+                            .padding(10.0)
+                            .gap(4.0)
+                            .radius(8.0)
+                            .fill(g.surface_sunken);
+                        for line in &s.convert_logs {
+                            let c = if line.contains("失败") && !line.contains("失败 0") {
+                                g.danger
+                            } else if line.contains("完成") {
+                                g.success
+                            } else {
+                                g.text_secondary
+                            };
+                            lines = lines.child(
+                                text(line)
+                                    .font(TextStyle::new(11.5, 400.0))
+                                    .color(c)
+                                    .wrap()
+                                    .w_full(),
+                            );
+                        }
+                        log_col = log_col.child(lines);
+                    }
+                    log_col
+                }),
         );
 
     let main_card = glass_card(g)
