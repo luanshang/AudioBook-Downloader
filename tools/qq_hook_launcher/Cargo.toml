@@ -1,0 +1,20 @@
+[package]
+name = "qq-hook-launcher"
+version = "0.1.0"
+edition = "2021"
+description = "QQ 音乐加密音频 hook 解码器（Frida 注入运行中的 QQ 音乐进程）"
+license = "MIT"
+publish = false
+
+# 独立 workspace：避免把 frida 及其 devkit 构建依赖带进主程序
+[workspace]
+
+[dependencies]
+frida = { version = "0.17.2", features = ["auto-download"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+[profile.release]
+opt-level = 3
+lto = true
+strip = true

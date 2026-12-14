@@ -69,7 +69,33 @@ def stage_portable(exe_path: Path, ffmpeg_path: Path | None = None, include_ffmp
             assets_dir.mkdir(parents=True, exist_ok=True)
             shutil.copy2(selected_ffmpeg, assets_dir / "ffmpeg.exe")
 
+    stage_qq_music_tools()
+
     return STAGING_DIR
+
+
+# QQ 音乐 hook 解码器（自研 Frida launcher）。源码与 hook 脚本入库，二进制不入库。
+# 打包时从本地已构建产物复制；缺失时仅告警，不中断打包。
+QQ_HOOK_LAUNCHER_EXE = "qq-hook-launcher.exe"
+QQ_HOOK_LAUNCHER_BUILD = ROOT / "tools" / "qq_hook_launcher" / "target" / "release" / QQ_HOOK_LAUNCHER_EXE
+
+
+def stage_qq_music_tools() -> None:
+    """把自研 QQ 音乐 hook launcher 复制到暂存目录的 tools/qqmusic 下。"""
+    if not QQ_HOOK_LAUNCHER_BUILD.is_file():
+        print(
+            "[QQ 音乐解码器] 未找到已构建的 "
+            f"{QQ_HOOK_LAUNCHER_EXE}（{QQ_HOOK_LAUNCHER_BUILD}）。\n"
+            "  本次安装包将不含 QQ 音乐 hook 兜底能力。\n"
+            "  构建方法：cd tools/qq_hook_launcher && cargo build --release\n"
+            "  （需要 libclang 与 Frida devkit，详见 README「QQ 音乐加密音频」一节）"
+        )
+        return
+    dst_dir = STAGING_DIR / "tools" / "qqmusic"
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(QQ_HOOK_LAUNCHER_BUILD, dst_dir / QQ_HOOK_LAUNCHER_EXE)
+    size = (dst_dir / QQ_HOOK_LAUNCHER_EXE).stat().st_size / (1024 * 1024)
+    print(f"[QQ 音乐解码器] 已复制 {QQ_HOOK_LAUNCHER_EXE}（{size:.1f} MB）")
 
 
 def main() -> int:

@@ -158,7 +158,24 @@ pub fn decrypt_music_file(
                 .unwrap_or(false);
             decrypt_kgm_bytes(&raw, is_vpr)?
         }
-        EncryptedPlatform::QqMusic => decrypt_qmc_bytes(&raw, &ext_hint, manual_ekey)?,
+        EncryptedPlatform::QqMusic => match decrypt_qmc_bytes(&raw, &ext_hint, manual_ekey) {
+            Ok(res) => res,
+            Err(pure_err) => {
+                // 纯 Rust 失败（新版 mgg / 缺 EKey 等）→ 走 parse_musicfile 的外部兜底链
+                // （um / um1 离线解密 → hook_qq_music.exe 注入 QQ 音乐进程）。
+                if crate::core::qq_hook::needs_external_fallback(src) {
+                    match crate::core::qq_hook::decrypt_qq_music_via_tools(src, out_dir) {
+                        Ok((path, ext)) => {
+                            return Ok((path, ext, platform.label()));
+                        }
+                        Err(hook_err) => {
+                            return Err(format!("{pure_err}；外部解码器亦失败：{hook_err}"));
+                        }
+                    }
+                }
+                return Err(pure_err);
+            }
+        },
     };
 
     std::fs::create_dir_all(out_dir).map_err(|e| format!("创建输出目录失败：{e}"))?;

@@ -32,6 +32,12 @@ tmp/
 archive/
 unlock-music/
 
+# QQ 音乐外部解码器二进制（体积约 58MB，不入库；由打包脚本从 parse_musicfile 复制进 staging）
+tools/qqmusic/
+
+# 自研 Frida launcher 的构建产物（源码与 hook 脚本入库，二进制由打包流程产出）
+tools/qq_hook_launcher/target/
+
 # Build and packaging output
 Release/
 build/output/

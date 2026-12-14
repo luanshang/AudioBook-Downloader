@@ -86,6 +86,53 @@
   - 独立「音频转码」页面默认 **M4A (.m4a) + 超高音质 (320k)**，支持 8 种音频格式批量互转、码率/倍速调节与自定义输出目录（留空默认同输入目录）；也支持在设置中配置下载后自动转码格式。
   - 内置 `0.5x ~ 3.0x` 实时 WSOLA 变速不变调引擎，自动记忆播放倍速与单集断点进度，支持播完自动连播与悬浮「播放列表」；支持 Windows 原生系统级全局热键（**全局 · 播放/暂停 / 上一集 / 下一集**，默认留空供自定义）与鼠标侧键前进/后退。
 
+## QQ 音乐加密音频（.mgg / .mflac）
+
+「音频转码」页面支持解密 QQ 音乐下载的加密音频（`.mgg` / `.mgg0` / `.mgg1` / `.mggl` /
+`.mflac` / `.mflac0` / `.tkm` / `.mmp4` 等）。处理分两级：
+
+1. **纯 Rust 解密（零外部依赖）** —— 完整实现 QMC v1 静态表、v2 RC4、v2 Map 三套算法，
+   并从文件尾部 `QTag` 读取内嵌 ekey。该路径已用 unlock-music 官方测试向量逐字节校验通过。
+2. **hook 兜底** —— 新版客户端下载的文件尾部是 `musicex` / `cex` 标记，**不含 ekey**，
+   纯算法无法还原。此时调用随包分发的 `tools/qqmusic/qq-hook-launcher.exe`。
+
+### hook 兜底的工作方式
+
+launcher 是一个独立的小型 Rust 程序，源码位于 `tools/qq_hook_launcher/`：
+
+- 用 **Frida** 附加到**正在运行的 QQ 音乐客户端进程**；
+- 在其中加载 `hook_qq_music.js`，调用 `QQMusicCommon.dll` 导出的
+  `EncAndDesMediaFile::Open / GetSize / Read`，把明文音频分块读出并写盘；
+- 解密完全由 QQ 音乐客户端自身完成，本项目只负责「搭桥」，不破解任何密钥。
+
+> ⚠️ **使用前提**：必须先启动 QQ 音乐客户端并保持登录（且为 32 位客户端），否则 hook 阶段会失败。
+> hook 阶段是串行的（并发 = 1），避免多个注入互相干扰。
+
+### ⚠️ 杀毒软件误报提醒
+
+`qq-hook-launcher.exe` 内嵌了 **Frida** 运行时，会执行**进程注入与跨进程内存读写**——
+这与木马的行为特征高度重合，因此**极易被 Windows Defender、火绒、360 等安全软件误报或直接拦截**。
+
+- 这是**预期内的误报**，不是本项目携带恶意代码：launcher 的全部源码（`src/main.rs` 与
+  `hook_qq_music.js`）均随项目开源，你可以自行审阅，也可以自行编译验证。
+- 被拦截时请将 `有声书下载器.exe` 与 `tools/qqmusic/qq-hook-launcher.exe` 加入杀软白名单。
+- 若你不接受注入类行为，可以删除 `tools/qqmusic/` 目录——其余功能与纯 Rust 解密不受影响，
+  只是无法处理无 ekey 的新版 QQ 音乐文件。
+
+### 从源码构建 launcher
+
+launcher 不随仓库提交二进制，需要自行构建一次（已随安装包分发成品）：
+
+```powershell
+cd tools/qq_hook_launcher
+# bindgen 需要 libclang；若系统没有 LLVM，可从 pip 包提取：
+#   pip download libclang ; 解压其中的 libclang.dll 后设置 LIBCLANG_PATH
+# Frida devkit 由 auto-download feature 自动下载（需要能访问 GitHub）
+cargo build --release
+```
+
+产物 `target/release/qq-hook-launcher.exe` 会被 `build/scripts/build_release.py` 自动复制进安装包。
+
 ## 运行环境
 
 - Windows 10/11（64 位）
@@ -93,6 +140,7 @@
 - 内置 Rune 依赖目录：`third_party/rune/`（已随项目内嵌，无需额外外部路径）
 - 打包安装程序需安装 Inno Setup 6 或 7（`ISCC.exe`）
 - 音频格式转换可选依赖 `ffmpeg.exe`（放入 `assets/`、系统 `PATH`，或在「设置 → 环境检测」中一键自动下载）
+- QQ 音乐 hook 兜底（可选）需本机已安装并**正在运行** QQ 音乐客户端（32 位）；详见上文「QQ 音乐加密音频」
 
 ## 构建、测试与打包
 

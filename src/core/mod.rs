@@ -5,6 +5,7 @@ pub mod global_hotkey;
 pub mod logger;
 pub mod lrts_api;
 pub mod music_decrypt;
+pub mod qq_hook;
 pub mod qidian_api;
 pub mod settings;
 pub mod ximalaya_api;
