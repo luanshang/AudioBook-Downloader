@@ -7,7 +7,7 @@ r"""编译并打包双版本 Windows 安装程序（Inno Setup EXE）到 Release
    Release\AudioBook Downloader_v{version}-Full-FFmpeg_{ffmpeg_ver}-Setup.exe
 
 用法:
-    python build\packaging\build_all.py [--version 0.0.7] [--skip-cargo] [--offline] [--lite-only]
+    python build\packaging\build_all.py [--version 0.0.8] [--skip-cargo] [--offline] [--lite-only]
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ FFMPEG_CACHE_DIR = ROOT / "build" / "packaging" / "ffmpeg_cache"
 ISS_FILE = ROOT / "build" / "packaging" / "installer.iss"
 
 APP_SLUG = "AudioBook Downloader"
-APP_VERSION = "0.0.7"
+APP_VERSION = "0.0.8"
 
 GYAN_RELEASE_VERSION_URL = "https://www.gyan.dev/ffmpeg/builds/release-version"
 FFMPEG_DOWNLOAD_URLS = [
@@ -254,7 +254,7 @@ def build_installer(iscc: str, version: str, base_name: str, tag: str) -> Path:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="编译并打包轻装版与内置 FFmpeg 完整版 Windows 安装程序")
-    parser.add_argument("--version", default=APP_VERSION, help="发行版本号（默认 0.0.7）")
+    parser.add_argument("--version", default=APP_VERSION, help="发行版本号（默认 0.0.8）")
     parser.add_argument("--skip-cargo", action="store_true", help="跳过 cargo build --release，直接使用已有产物")
     parser.add_argument("--offline", action="store_true", help="以 --offline 模式运行 cargo（FFmpeg 检测仍会校验最新）")
     parser.add_argument("--lite-only", action="store_true", help="仅打包轻装版（跳过内置 FFmpeg 完整版）")

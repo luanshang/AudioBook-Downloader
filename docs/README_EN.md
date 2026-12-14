@@ -76,7 +76,7 @@ cargo build --release --offline
 python build\packaging\build_all.py --offline
 ```
 
-The installer is written to `Release/AudioBook Downloader-v0.0.7-setup.exe` (`Release/` is gitignored; official binaries are published on [GitHub Releases](https://github.com/luanshang/AudioBook-Downloader/releases/latest)).
+The installers are written to `Release/AudioBook Downloader_v0.0.8-Lite-Setup.exe` and `Release/AudioBook Downloader_v0.0.8-Full-FFmpeg_<ver>-Setup.exe` (`Release/` is gitignored; official binaries are published on [GitHub Releases](https://github.com/luanshang/AudioBook-Downloader/releases/latest)).
 
 ## Authentication & Secrets
 
