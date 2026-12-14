@@ -146,6 +146,8 @@ pub struct AppConfig {
     /// 0 = 跟随系统, 1 = 亮色, 2 = 暗色
     pub dark_mode: i32,
     pub save_dir: String,
+    /// 临时试听缓存与格式转换目录（留空默认使用软件根目录下的 `tmp/`）
+    pub cache_dir: String,
     pub disclaimer_acked: bool,
     /// 是否已完成首次新手引导
     pub onboarding_done: bool,
@@ -233,6 +235,7 @@ impl Default for AppConfig {
         Self {
             dark_mode: 0, // 默认跟随系统浅色/深色主题，用户可在设置或侧栏左下角手动切换
             save_dir: String::new(),
+            cache_dir: String::new(),
             disclaimer_acked: false,
             onboarding_done: false,
             lrts_mode: "wechat".to_string(),
@@ -352,8 +355,15 @@ pub fn ffmpeg_tools_dir() -> PathBuf {
         .unwrap_or_else(|| app_root_dir().join("tools").join("ffmpeg"))
 }
 
-/// 临时试听缓冲与格式转换目录：优先使用软件根目录下的 `tmp/`，若安装目录只读则自动回退到用户数据目录 `tmp/`。
-pub fn tmp_play_dir() -> PathBuf {
+/// 临时试听缓冲与格式转换目录：若用户指定了 `cache_dir` 且可写则优先使用；否则优先使用软件根目录下的 `tmp/`，只读时回退到用户数据目录 `tmp/`。
+pub fn tmp_play_dir_with_custom(custom: &str) -> PathBuf {
+    let trimmed = custom.trim();
+    if !trimmed.is_empty() {
+        let custom_path = PathBuf::from(trimmed);
+        if std::fs::create_dir_all(&custom_path).is_ok() {
+            return custom_path;
+        }
+    }
     let root_tmp = app_root_dir().join("tmp");
     if std::fs::create_dir_all(&root_tmp).is_ok() {
         let probe = root_tmp.join(".write_probe.tmp");
@@ -368,6 +378,10 @@ pub fn tmp_play_dir() -> PathBuf {
         .unwrap_or(root_tmp);
     let _ = std::fs::create_dir_all(&fallback);
     fallback
+}
+
+pub fn tmp_play_dir() -> PathBuf {
+    tmp_play_dir_with_custom("")
 }
 
 pub fn covers_dir() -> PathBuf {

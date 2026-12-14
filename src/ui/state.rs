@@ -543,6 +543,7 @@ pub struct AppState {
     pub settings_open: bool,
     pub settings_cat: SettingsCategory,
     pub save_dir_edit: TextEdit,
+    pub cache_dir_edit: TextEdit,
     pub settings_status: String,
     // 音频转码工具
     pub convert_dir_edit: TextEdit,
@@ -581,6 +582,7 @@ impl AppState {
             _ => LrtsLoginMode::Wechat,
         };
         let save_dir = config.save_dir.clone();
+        let cache_dir = config.cache_dir.clone();
         let ffmpeg_path = config.ffmpeg_path.clone();
         let lrts_cookie = config.lrts_cookie.clone();
         let xm_cookie = config.ximalaya_cookie.clone();
@@ -768,6 +770,7 @@ impl AppState {
             settings_open: false,
             settings_cat: SettingsCategory::General,
             save_dir_edit: TextEdit::new(&save_dir),
+            cache_dir_edit: TextEdit::new(&cache_dir),
             settings_status: String::new(),
             convert_dir_edit: TextEdit::new(&save_dir),
             convert_out_dir_edit: TextEdit::new(""),
@@ -2549,6 +2552,28 @@ impl AppState {
         let dir_clone = dir.clone();
         std::thread::spawn(move || ensure_dir(&dir_clone));
         let _ = tx.open_path(&dir);
+    }
+
+    pub fn open_cache_dir(&self, tx: &mut Tx) {
+        let dir = settings::tmp_play_dir_with_custom(&self.config.cache_dir);
+        let dir_clone = dir.clone();
+        std::thread::spawn(move || ensure_dir(&dir_clone));
+        let _ = tx.open_path(&dir);
+    }
+
+    pub fn clear_cache_dir(&mut self) {
+        let dir = settings::tmp_play_dir_with_custom(&self.config.cache_dir);
+        let mut removed = 0usize;
+        if let Ok(rd) = std::fs::read_dir(&dir) {
+            for entry in rd.flatten() {
+                let p = entry.path();
+                if p.is_file() && std::fs::remove_file(&p).is_ok() {
+                    removed += 1;
+                }
+            }
+        }
+        self.settings_status = format!("已清理临时缓存目录中的 {removed} 个文件");
+        self.push_toast_now(self.settings_status.clone());
     }
 
     pub fn toggle_download_album_collapsed(&mut self, album_key: &str) {

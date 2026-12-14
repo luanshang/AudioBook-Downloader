@@ -362,6 +362,82 @@ fn general_view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> E
                 ),
         )
         .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(8.0)
+                .child(text("缓存目录 (TMP)").font(TextStyle::new(13.0, 500.0)).color(g.text_primary).w(110.0))
+                .child(
+                    TextInput::new(&s.cache_dir_edit)
+                        .label("缓存目录")
+                        .placeholder("留空默认使用软件根目录 tmp/（存放试听缓冲与转码临时文件）")
+                        .width(None)
+                        .on_edit(|s: &mut AppState| &mut s.cache_dir_edit)
+                        .build(k)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .key("settings-cache-dir"),
+                )
+                .child(
+                    glass_pill(g, false)
+                        .key("settings-browse-cache-dir")
+                        .h(32.0)
+                        .px(12.0)
+                        .on_press_tx(|_: &mut AppState, tx: &mut Tx| {
+                            let opts = FileDialogOptions {
+                                title: "选择缓存目录 (TMP)".into(),
+                                ..Default::default()
+                            };
+                            tx.open_folder(opts, |s: &mut AppState, res, _| {
+                                if let Ok(Some(path)) = res {
+                                    let p = path.to_string_lossy().to_string();
+                                    s.cache_dir_edit = TextEdit::new(&p);
+                                    s.config.cache_dir = p;
+                                    s.worker.save_config_async(s.config.clone());
+                                    s.settings_status = "缓存目录 (TMP) 已更新".into();
+                                }
+                            });
+                        })
+                        .child(text("浏览").font(TextStyle::new(12.0, 500.0)).color(g.text_primary)),
+                )
+                .child(
+                    glass_pill(g, false)
+                        .key("settings-save-cache-dir")
+                        .h(32.0)
+                        .px(12.0)
+                        .on_press(|s: &mut AppState| {
+                            s.config.cache_dir = s.cache_dir_edit.text.trim().to_string();
+                            s.worker.save_config_async(s.config.clone());
+                            s.settings_status = if s.config.cache_dir.is_empty() {
+                                "缓存目录已恢复默认（软件根目录 tmp/）".into()
+                            } else {
+                                format!("缓存目录已保存：{}", s.config.cache_dir)
+                            };
+                        })
+                        .child(text("保存").font(TextStyle::new(12.0, 500.0)).color(g.text_primary)),
+                )
+                .child(
+                    glass_pill(g, false)
+                        .key("settings-open-cache-dir")
+                        .h(32.0)
+                        .px(12.0)
+                        .on_press_tx(|s: &mut AppState, tx: &mut Tx| {
+                            s.open_cache_dir(tx);
+                        })
+                        .child(text("打开缓存目录").font(TextStyle::new(12.0, 500.0)).color(g.text_primary)),
+                )
+                .child(
+                    glass_pill(g, false)
+                        .key("settings-clear-cache-dir")
+                        .h(32.0)
+                        .px(12.0)
+                        .on_press(|s: &mut AppState| {
+                            s.clear_cache_dir();
+                        })
+                        .child(text("清空缓存").font(TextStyle::new(12.0, 500.0)).color(g.text_secondary)),
+                ),
+        )
+        .child(
             col()
                 .w_full()
                 .gap(6.0)

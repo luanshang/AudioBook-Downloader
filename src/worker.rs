@@ -1335,7 +1335,7 @@ impl Worker {
         track_index: usize,
     ) {
         self.spawn(move |tx, waker, _| {
-            let tmp_dir = settings::tmp_play_dir();
+            let tmp_dir = settings::tmp_play_dir_with_custom(&cfg.cache_dir);
             let clean_id = sanitize_name(&track_id, "track");
             // 若 tmp 目录已存在转换/缓冲好的 m4a/mp3，直接秒播
             for ext in ["m4a", "mp3"] {
