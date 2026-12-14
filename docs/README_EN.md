@@ -58,7 +58,7 @@ Download the latest bilingual Windows installer (`AudioBook Downloader-v*-setup.
 - Rust toolchain (Edition 2024)
 - Vendored Rune framework in `third_party/rune/` (self-contained inside the repository)
 - Inno Setup 6 or 7 (`ISCC.exe`) for building the Windows installer
-- Optional `ffmpeg.exe` for audio conversion (place in `assets/`, `app/resources/`, or `PATH`)
+- Optional `ffmpeg.exe` for audio conversion (place in `assets/`, system `PATH`, or auto-download in **Settings → Environment**)
 
 ## Build, Test & Packaging
 

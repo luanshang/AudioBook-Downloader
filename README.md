@@ -92,7 +92,7 @@
 - Rust 工具链（Edition 2024）
 - 内置 Rune 依赖目录：`third_party/rune/`（已随项目内嵌，无需额外外部路径）
 - 打包安装程序需安装 Inno Setup 6 或 7（`ISCC.exe`）
-- 音频格式转换可选依赖 `ffmpeg.exe`（放入 `assets/`、`app/resources/` 或系统 `PATH`）
+- 音频格式转换可选依赖 `ffmpeg.exe`（放入 `assets/`、系统 `PATH`，或在「设置 → 环境检测」中一键自动下载）
 
 ## 构建、测试与打包
 

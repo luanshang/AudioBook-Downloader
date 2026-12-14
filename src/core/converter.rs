@@ -281,7 +281,7 @@ pub fn resolve_ffmpeg_with_custom(custom: &str) -> (String, &'static str) {
 
     let roots = [Some(app_root_dir()), std::env::current_dir().ok()];
     for root in roots.into_iter().flatten() {
-        for rel in ["assets/ffmpeg.exe", "app/resources/ffmpeg.exe", "ffmpeg.exe"] {
+        for rel in ["assets/ffmpeg.exe", "ffmpeg.exe"] {
             let p = root.join(rel);
             if p.is_file() {
                 return (p.to_string_lossy().to_string(), "软件目录");

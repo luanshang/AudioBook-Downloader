@@ -132,7 +132,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                 .color(g.text_primary),
         )
         .child(
-            text("支持 MP3 / M4A / FLAC / WAV / WMA / AAC / OGG / OPUS 互转，可自定义输出码率与倍速。需要系统 PATH 中存在 ffmpeg，或将 ffmpeg.exe 放置在 assets/ 或 app/resources/ 目录下。")
+            text("支持 MP3 / M4A / FLAC / WAV / WMA / AAC / OGG / OPUS 互转，可自定义输出码率与倍速。需要系统 PATH 中存在 ffmpeg，或在「设置 → 环境检测」中一键自动下载（亦可将 ffmpeg.exe 放置在 assets/ 目录下）。")
                 .font(TextStyle::new(12.0, 400.0))
                 .color(g.text_secondary)
                 .wrap()

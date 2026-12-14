@@ -61,10 +61,9 @@ def stage_portable(exe_path: Path, ffmpeg_path: Path | None = None, include_ffmp
         if ffmpeg_path is not None and ffmpeg_path.is_file():
             selected_ffmpeg = ffmpeg_path
         else:
-            for candidate in (ROOT / "assets" / "ffmpeg.exe", ROOT / "app" / "resources" / "ffmpeg.exe"):
-                if candidate.is_file():
-                    selected_ffmpeg = candidate
-                    break
+            candidate = ROOT / "assets" / "ffmpeg.exe"
+            if candidate.is_file():
+                selected_ffmpeg = candidate
         if selected_ffmpeg is not None:
             assets_dir = STAGING_DIR / "assets"
             assets_dir.mkdir(parents=True, exist_ok=True)
