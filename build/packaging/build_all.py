@@ -2,9 +2,9 @@
 r"""编译并打包双版本 Windows 安装程序（Inno Setup EXE）到 Release 目录：
 
 1. 轻装版（不含 FFmpeg，支持软件内按需自动下载）：
-   Release\AudioBook Downloader-v{version}-setup.exe
+   Release\AudioBook Downloader_v{version}-Lite-Setup.exe
 2. 完整版（内置最新且通过可用性校验的 FFmpeg，离线开箱即用）：
-   Release\AudioBook Downloader-v{version}-full-ffmpeg-setup.exe
+   Release\AudioBook Downloader_v{version}-Full-FFmpeg_{ffmpeg_ver}-Setup.exe
 
 用法:
     python build\packaging\build_all.py [--version 0.0.7] [--skip-cargo] [--offline] [--lite-only]
@@ -13,6 +13,7 @@ r"""编译并打包双版本 Windows 安装程序（Inno Setup EXE）到 Release
 from __future__ import annotations
 
 import argparse
+import re
 import shutil
 import subprocess
 import sys
@@ -155,8 +156,16 @@ def download_and_extract_ffmpeg(target_exe: Path) -> None:
     zip_path.unlink(missing_ok=True)
 
 
-def ensure_latest_ffmpeg() -> Path:
-    """编译打包前检测 FFmpeg 是否为官方最新发行版且可正常运行。"""
+def parse_ffmpeg_version_tag(version_line: str, fallback: str = "") -> str:
+    m = re.search(r"ffmpeg version\s+([0-9]+(?:\.[0-9]+)*)", version_line, re.IGNORECASE)
+    if m:
+        return m.group(1)
+    cleaned = re.sub(r"[^0-9A-Za-z._-]+", "", fallback.strip())
+    return cleaned or "latest"
+
+
+def ensure_latest_ffmpeg() -> tuple[Path, str]:
+    """编译打包前检测 FFmpeg 是否为官方最新发行版且可正常运行，返回 (exe路径, 版本号)。"""
     FFMPEG_CACHE_DIR.mkdir(parents=True, exist_ok=True)
     cached_exe = FFMPEG_CACHE_DIR / "ffmpeg.exe"
     version_file = FFMPEG_CACHE_DIR / "version.txt"
@@ -173,19 +182,22 @@ def ensure_latest_ffmpeg() -> Path:
     need_download = (not cache_ok) or (remote_ver is not None and cached_ver != remote_ver)
     if need_download:
         if remote_ver is None and cache_ok:
+            ver_tag = parse_ffmpeg_version_tag(cache_info, cached_ver)
             print(f"[FFmpeg] 复用已校验本地缓存：{cache_info}")
-            return cached_exe
+            return cached_exe, ver_tag
         download_and_extract_ffmpeg(cached_exe)
         ok, info = verify_ffmpeg_binary(cached_exe)
         if not ok:
             raise RuntimeError(f"下载的 FFmpeg 不可用：{info}")
+        ver_tag = parse_ffmpeg_version_tag(info, remote_ver or "")
         if remote_ver:
             version_file.write_text(remote_ver, encoding="utf-8")
         print(f"[FFmpeg] 校验通过（最新且可用）：{info}")
-        return cached_exe
+        return cached_exe, ver_tag
 
+    ver_tag = parse_ffmpeg_version_tag(cache_info, remote_ver or cached_ver)
     print(f"[FFmpeg] 本地缓存已是最新且可用：{cache_info}")
-    return cached_exe
+    return cached_exe, ver_tag
 
 
 def clean_previous_builds(version: str) -> None:
@@ -193,16 +205,16 @@ def clean_previous_builds(version: str) -> None:
         if target.exists():
             shutil.rmtree(target)
     RELEASE_DIR.mkdir(parents=True, exist_ok=True)
-    # 仅清理当前待打包版本的同名安装包（轻装版 & 完整版）及附属杂项，保留历史版本
-    current_exes = {
-        f"{APP_SLUG}-v{version}-setup.exe",
-        f"{APP_SLUG}-v{version}-full-ffmpeg-setup.exe",
-    }
+    # 仅清理当前待打包版本的同名/旧命名安装包及附属杂项，保留历史版本
+    legacy_prefixes = (
+        f"{APP_SLUG}-v{version}-",
+        f"{APP_SLUG}_v{version}-",
+    )
     for item in RELEASE_DIR.iterdir():
         if not item.is_file():
             continue
         if (
-            item.name in current_exes
+            any(item.name.startswith(p) and item.suffix.lower() == ".exe" for p in legacy_prefixes)
             or item.suffix.lower() in (".zip", ".msi", ".sha256")
             or item.name == "latest.json"
         ):
@@ -222,20 +234,19 @@ def run_stage(skip_cargo: bool, offline: bool, no_ffmpeg: bool, ffmpeg_path: Pat
     subprocess.run(cmd, cwd=ROOT, check=True)
 
 
-def build_installer(iscc: str, version: str, suffix: str = "") -> Path:
-    tag = "完整版（内置 FFmpeg）" if suffix else "轻装版"
-    print(f"编译 Inno Setup 安装程序 v{version} [{tag}] ...")
+def build_installer(iscc: str, version: str, base_name: str, tag: str) -> Path:
+    print(f"编译 Inno Setup 安装程序 v{version} [{tag}] -> {base_name}.exe ...")
     subprocess.run(
         [
             iscc,
             f"/DMyAppVersion={version}",
-            f"/DMyOutputSuffix={suffix}",
+            f"/DMyOutputBaseName={base_name}",
             str(ISS_FILE),
         ],
         cwd=ROOT,
         check=True,
     )
-    out_exe = RELEASE_DIR / f"{APP_SLUG}-v{version}{suffix}-setup.exe"
+    out_exe = RELEASE_DIR / f"{base_name}.exe"
     if not out_exe.is_file():
         raise FileNotFoundError(f"安装程序未生成: {out_exe}")
     return out_exe
@@ -255,20 +266,23 @@ def main() -> int:
         return 1
 
     ffmpeg_exe: Path | None = None
+    ffmpeg_ver: str = ""
     if not args.lite_only:
-        ffmpeg_exe = ensure_latest_ffmpeg()
+        ffmpeg_exe, ffmpeg_ver = ensure_latest_ffmpeg()
 
     clean_previous_builds(args.version)
     outputs: list[Path] = []
     try:
         # 1. 轻装版（不含 FFmpeg，复用本次 cargo build 产物）
         run_stage(skip_cargo=args.skip_cargo, offline=args.offline, no_ffmpeg=True)
-        outputs.append(build_installer(iscc, args.version, suffix=""))
+        lite_base = f"{APP_SLUG}_v{args.version}-Lite-Setup"
+        outputs.append(build_installer(iscc, args.version, lite_base, "轻装版"))
 
         # 2. 内置最新 FFmpeg 完整版（直接复用刚编译好的可执行文件，无需二次 cargo build）
         if not args.lite_only and ffmpeg_exe is not None:
             run_stage(skip_cargo=True, offline=args.offline, no_ffmpeg=False, ffmpeg_path=ffmpeg_exe)
-            outputs.append(build_installer(iscc, args.version, suffix="-full-ffmpeg"))
+            full_base = f"{APP_SLUG}_v{args.version}-Full-FFmpeg_{ffmpeg_ver}-Setup"
+            outputs.append(build_installer(iscc, args.version, full_base, f"完整版（内置 FFmpeg {ffmpeg_ver}）"))
     finally:
         if STAGING_DIR.exists():
             shutil.rmtree(STAGING_DIR)

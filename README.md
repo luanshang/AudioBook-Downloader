@@ -50,8 +50,10 @@
 
 ## 下载安装
 
-前往 **[GitHub Releases（Latest）](https://github.com/luanshang/AudioBook-Downloader/releases/latest)** 下载最新 Windows 双语安装程序（`AudioBook Downloader-v*-setup.exe`）：
+前往 **[GitHub Releases（Latest）](https://github.com/luanshang/AudioBook-Downloader/releases/latest)** 下载最新 Windows 双语安装程序，提供两种版本：
 
+- **轻量版**（`AudioBook Downloader_v*-Lite-Setup.exe`，约 13 MB）：体积小巧，可在软件「设置 → 环境检测」中一键自动检测或下载 FFmpeg。
+- **完整版**（`AudioBook Downloader_v*-Full-FFmpeg_*-Setup.exe`，约 41 MB）：内置官方最新版 FFmpeg，离线开箱即用。
 - 安装程序支持**简体中文 / English**，且界面语言与浅色/深色风格默认均自动跟随 Windows 系统设置。
 - 安装版配置、书架、封面缓存与运行日志自动持久化至 `%LOCALAPPDATA%\AudioBook Downloader\`，无需管理员权限即可正常保存。
 
@@ -108,7 +110,7 @@ cargo build --release --offline
 python build\packaging\build_all.py --offline
 ```
 
-安装程序输出至 `Release/AudioBook Downloader-v0.0.7-setup.exe`（`Release/` 目录已由 `.gitignore` 忽略，发布包统一托管于 [GitHub Releases](https://github.com/luanshang/AudioBook-Downloader/releases/latest)）。
+安装程序输出至 `Release/AudioBook Downloader_v0.0.7-Lite-Setup.exe` 与 `Release/AudioBook Downloader_v0.0.7-Full-FFmpeg_<ver>-Setup.exe`（`Release/` 目录已由 `.gitignore` 忽略，发布包统一托管于 [GitHub Releases](https://github.com/luanshang/AudioBook-Downloader/releases/latest)）。
 
 ### Rune 无头渲染截图调试
 

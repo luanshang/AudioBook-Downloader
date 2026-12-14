@@ -7,8 +7,8 @@
 #ifndef MyAppVersion
 #define MyAppVersion "0.0.7"
 #endif
-#ifndef MyOutputSuffix
-#define MyOutputSuffix ""
+#ifndef MyOutputBaseName
+#define MyOutputBaseName "AudioBook Downloader_v" + MyAppVersion + "-Lite-Setup"
 #endif
 #define MyAppInstallDir "AudioBook Downloader"
 #define MyAppPublisher "AudioBook Downloader"
@@ -28,7 +28,7 @@ DefaultDirName={autopf}\{#MyAppInstallDir}
 DefaultGroupName={cm:AppDisplayName}
 DisableProgramGroupPage=yes
 OutputDir=..\..\Release
-OutputBaseFilename={#MyAppSlug}-v{#MyAppVersion}{#MyOutputSuffix}-setup
+OutputBaseFilename={#MyOutputBaseName}
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern dynamic
