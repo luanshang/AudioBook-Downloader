@@ -337,6 +337,10 @@ fn cache_file() -> PathBuf {
     config_dir().join("search_cache.json")
 }
 
+fn download_history_file() -> PathBuf {
+    config_dir().join("download_history.json")
+}
+
 pub fn covers_dir() -> PathBuf {
     let dir = config_dir().join("covers");
     let _ = std::fs::create_dir_all(&dir);
@@ -483,6 +487,35 @@ pub fn save_search_cache(cache: &HashMap<String, Value>) {
     }
     if let Ok(text) = serde_json::to_string(cache) {
         let _ = std::fs::write(&path, text);
+    }
+}
+
+pub fn load_download_history() -> Vec<crate::worker::DownloadTaskRecord> {
+    let mut list = std::fs::read_to_string(download_history_file())
+        .ok()
+        .and_then(|s| serde_json::from_str::<Vec<crate::worker::DownloadTaskRecord>>(&s).ok())
+        .unwrap_or_default();
+    for item in &mut list {
+        if item.status == "下载中"
+            || item.status == "已暂停"
+            || item.status.starts_with("重试")
+            || item.status.starts_with("转码")
+        {
+            item.status = "已停止".into();
+        }
+    }
+    list
+}
+
+pub fn save_download_history(tasks: &[crate::worker::DownloadTaskRecord]) {
+    let path = download_history_file();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if let Ok(text) = serde_json::to_string_pretty(tasks) {
+        if let Err(e) = std::fs::write(&path, text) {
+            logger::warn("settings", &format!("保存下载历史失败：{e}"));
+        }
     }
 }
 

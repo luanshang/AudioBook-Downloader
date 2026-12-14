@@ -668,7 +668,7 @@ impl AppState {
             custom_bg_video: None,
             wallpaper_status: String::new(),
 
-            download_tasks: Vec::new(),
+            download_tasks: settings::load_download_history(),
             collapsed_download_albums: std::collections::HashSet::new(),
             download_sort_key: DownloadSortKey::Order,
             download_sort_asc: true,
@@ -2579,13 +2579,19 @@ impl AppState {
         });
     }
 
+    pub fn persist_download_history(&self) {
+        self.worker
+            .save_download_history_async(self.download_tasks.clone());
+    }
+
     pub fn stop_album_download(&mut self, album_key: &str) {
         self.worker.stop_album_download(album_key);
         for t in &mut self.download_tasks {
-            if t.album_key == album_key && (t.status == "下载中" || t.status == "已暂停") {
+            if t.album_key == album_key && (t.status == "下载中" || t.status == "已暂停" || t.status.starts_with("重试")) {
                 t.status = "已停止".into();
             }
         }
+        self.persist_download_history();
         self.push_toast_now("已停止该专辑下载任务");
     }
 
@@ -3662,13 +3668,19 @@ impl AppState {
             changed = true;
             match ev {
                 WorkerEvent::DownloadTaskUpdate(rec) => {
+                    let should_persist = rec.status.starts_with("已完成")
+                        || rec.status == "失败"
+                        || rec.status == "已停止";
                     if let Some(slot) = self.download_tasks.iter_mut().find(|t| t.key == rec.key) {
                         *slot = rec;
                     } else {
                         self.download_tasks.push(rec);
-                        if self.download_tasks.len() > 200 {
+                        if self.download_tasks.len() > 1000 {
                             self.download_tasks.remove(0);
                         }
+                    }
+                    if should_persist {
+                        self.persist_download_history();
                     }
                 }
                 WorkerEvent::AlbumDownloadAutoPaused { album_key, reason } => {
@@ -3682,6 +3694,7 @@ impl AppState {
                     } else if album_key.starts_with("lrts:") {
                         self.lrts_status = reason.clone();
                     }
+                    self.persist_download_history();
                     self.push_toast_now(&reason);
                 }
                 WorkerEvent::LrtsSearchDone(res) => {
@@ -3751,6 +3764,7 @@ impl AppState {
                 }
                 WorkerEvent::LrtsDownloadFinished(msg) => {
                     self.lrts_status = msg;
+                    self.persist_download_history();
                 }
                 WorkerEvent::XimalayaSearchDone(res) => {
                     self.xm_searching = false;
@@ -3909,6 +3923,7 @@ impl AppState {
                 }
                 WorkerEvent::XimalayaDownloadFinished(msg) => {
                     self.xm_status = msg;
+                    self.persist_download_history();
                 }
                 WorkerEvent::QidianSearchDone(res) => {
                     self.qd_searching = false;

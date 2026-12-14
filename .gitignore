@@ -13,6 +13,7 @@ lrts_app_auth.json
 **/*auth*.json
 config/settings.json
 config/search_cache.json
+config/download_history.json
 docs/guide/原始请求+响应示例/
 *.cookie
 *.cookies

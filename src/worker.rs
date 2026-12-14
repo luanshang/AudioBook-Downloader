@@ -14,6 +14,7 @@ use crate::core::ximalaya_api::{
     XimalayaThirdParty, XimalayaWeChatQrGen,
 };
 use rune::Waker;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
@@ -22,7 +23,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Platform {
     Local,
     Lrts,
@@ -50,7 +51,8 @@ pub enum XimalayaLoadMode {
     RefetchAll,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
 pub struct DownloadTaskRecord {
     pub key: String,
     pub album_key: String,
@@ -68,6 +70,29 @@ pub struct DownloadTaskRecord {
     pub downloaded_bytes: u64,
     pub total_bytes: u64,
     pub error_msg: String,
+}
+
+impl Default for DownloadTaskRecord {
+    fn default() -> Self {
+        Self {
+            key: String::new(),
+            album_key: String::new(),
+            platform: Platform::Ximalaya,
+            album_id: String::new(),
+            album_title: String::new(),
+            track_id: String::new(),
+            res_id: String::new(),
+            section: 0,
+            duration_sec: 0,
+            quality: 1,
+            track_title: String::new(),
+            quality_label: String::new(),
+            status: String::new(),
+            downloaded_bytes: 0,
+            total_bytes: 0,
+            error_msg: String::new(),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -264,6 +289,10 @@ impl Worker {
 
     pub fn save_config_async(&self, cfg: AppConfig) {
         thread::spawn(move || settings::save_config(&cfg));
+    }
+
+    pub fn save_download_history_async(&self, tasks: Vec<DownloadTaskRecord>) {
+        thread::spawn(move || settings::save_download_history(&tasks));
     }
 
     // ------------------------------------------------------------------ //

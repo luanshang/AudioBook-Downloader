@@ -574,6 +574,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
                         .px(10.0)
                         .on_press(|s: &mut AppState| {
                             s.download_tasks.retain(|t| !is_done_status(&t.status));
+                            s.persist_download_history();
                         })
                         .child(
                             text("清除已完成")
@@ -588,6 +589,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
                         .px(10.0)
                         .on_press(|s: &mut AppState| {
                             s.download_tasks.clear();
+                            s.persist_download_history();
                         })
                         .child(
                             text("清空")
