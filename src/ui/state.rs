@@ -3675,7 +3675,7 @@ impl AppState {
                         *slot = rec;
                     } else {
                         self.download_tasks.push(rec);
-                        if self.download_tasks.len() > 1000 {
+                        if self.download_tasks.len() > 10_000 {
                             self.download_tasks.remove(0);
                         }
                     }

@@ -512,7 +512,7 @@ pub fn save_download_history(tasks: &[crate::worker::DownloadTaskRecord]) {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    if let Ok(text) = serde_json::to_string_pretty(tasks) {
+    if let Ok(text) = serde_json::to_string(tasks) {
         if let Err(e) = std::fs::write(&path, text) {
             logger::warn("settings", &format!("保存下载历史失败：{e}"));
         }
