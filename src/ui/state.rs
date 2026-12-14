@@ -18,7 +18,8 @@ use crate::core::ximalaya_api::{
 use crate::player::AudioPlayer;
 use crate::ui::login_config::{LoginConfigPlatform, smart_parse_login_input};
 use crate::worker::{
-    DownloadTaskRecord, LrtsLoadMode, Platform, Worker, WorkerEvent, XimalayaLoadMode,
+    DownloadTaskRecord, EnvCheckReport, LrtsLoadMode, Platform, Worker, WorkerEvent,
+    XimalayaLoadMode,
 };
 use rune::{
     ColorScheme, Drag, Image, ImageCache, Key, KeyEvent, Phase, Player, PointerButton, TextEdit,
@@ -107,6 +108,7 @@ pub enum OverviewTab {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsCategory {
     General,
+    Environment,
     Wallpaper,
     Shortcuts,
     Disclaimer,
@@ -550,6 +552,12 @@ pub struct AppState {
     pub convert_speed_idx: usize,
     pub convert_running: bool,
     pub convert_status: String,
+    // 环境检测与依赖自动下载
+    pub env_ffmpeg_edit: TextEdit,
+    pub env_checking: bool,
+    pub env_report: Option<EnvCheckReport>,
+    pub env_downloading_ffmpeg: bool,
+    pub env_status: String,
 }
 
 impl AppState {
@@ -573,6 +581,7 @@ impl AppState {
             _ => LrtsLoginMode::Wechat,
         };
         let save_dir = config.save_dir.clone();
+        let ffmpeg_path = config.ffmpeg_path.clone();
         let lrts_cookie = config.lrts_cookie.clone();
         let xm_cookie = config.ximalaya_cookie.clone();
         let xm_nickname = config.ximalaya_nickname.clone();
@@ -767,6 +776,11 @@ impl AppState {
             convert_speed_idx: 2,   // 1.0倍
             convert_running: false,
             convert_status: String::new(),
+            env_ffmpeg_edit: TextEdit::new(&ffmpeg_path),
+            env_checking: false,
+            env_report: None,
+            env_downloading_ffmpeg: false,
+            env_status: String::new(),
         }
     }
 
@@ -3528,6 +3542,47 @@ impl AppState {
             .convert_folder(folder.into(), out_dir, target_format, bitrate, speed);
     }
 
+    pub fn run_env_check(&mut self) {
+        self.env_checking = true;
+        self.env_status = "正在检测运行环境与 FFmpeg 依赖...".into();
+        self.worker.check_environment(self.config.clone());
+    }
+
+    pub fn save_ffmpeg_path(&mut self) {
+        let raw = self.env_ffmpeg_edit.text.trim().to_string();
+        self.config.ffmpeg_path = raw.clone();
+        self.worker.save_config_async(self.config.clone());
+        self.env_status = if raw.is_empty() {
+            "已恢复为自动检测 FFmpeg 路径，正在重新检测...".into()
+        } else {
+            format!("已保存 FFmpeg 路径：{raw}，正在验证...")
+        };
+        self.run_env_check();
+    }
+
+    pub fn auto_detect_ffmpeg(&mut self) {
+        if let Some(found) = crate::core::converter::auto_detect_ffmpeg_path() {
+            self.env_ffmpeg_edit = TextEdit::new(&found);
+            self.config.ffmpeg_path = found.clone();
+            self.worker.save_config_async(self.config.clone());
+            self.env_status = format!("自动检测到 FFmpeg：{found}");
+            self.push_toast_now(format!("已自动检测到 FFmpeg：{found}"));
+        } else {
+            self.env_status = "未在常见路径或系统 PATH 中找到 ffmpeg.exe，可点击「自动下载 FFmpeg」一键安装".into();
+            self.push_toast_now("未检测到本机 FFmpeg，可点击「自动下载 FFmpeg」");
+        }
+        self.run_env_check();
+    }
+
+    pub fn start_download_ffmpeg(&mut self) {
+        if self.env_downloading_ffmpeg {
+            return;
+        }
+        self.env_downloading_ffmpeg = true;
+        self.env_status = "准备自动下载 FFmpeg 依赖...".into();
+        self.worker.download_ffmpeg_dependency();
+    }
+
     // ------------------------------------------------------------------ //
     // 后台事件轮询（在 Rune poll 中调用）
     // ------------------------------------------------------------------ //
@@ -4040,6 +4095,35 @@ impl AppState {
                     self.convert_running = false;
                     self.convert_status = msg;
                     self.worker.scan_local_library(self.config.save_dir.clone());
+                }
+                WorkerEvent::EnvCheckDone(report) => {
+                    self.env_checking = false;
+                    self.env_status = if report.ffmpeg_ok {
+                        format!("检测完成：FFmpeg 已就绪（{}）", report.ffmpeg_source)
+                    } else {
+                        "检测完成：未检测到 FFmpeg，可指定路径或点击「自动下载 FFmpeg」".into()
+                    };
+                    self.env_report = Some(report);
+                }
+                WorkerEvent::FfmpegDownloadProgress(msg) => {
+                    self.env_status = msg;
+                }
+                WorkerEvent::FfmpegDownloadDone(res) => {
+                    self.env_downloading_ffmpeg = false;
+                    match res {
+                        Ok(exe_path) => {
+                            self.env_ffmpeg_edit = TextEdit::new(&exe_path);
+                            self.config.ffmpeg_path = exe_path.clone();
+                            self.worker.save_config_async(self.config.clone());
+                            self.env_status = format!("FFmpeg 自动下载并配置成功：{exe_path}");
+                            self.push_toast_now("FFmpeg 自动下载完成，已可正常使用音频转码");
+                            self.run_env_check();
+                        }
+                        Err(e) => {
+                            self.env_status = format!("自动下载 FFmpeg 失败：{e}");
+                            self.push_toast_now(format!("FFmpeg 下载失败：{e}"));
+                        }
+                    }
                 }
                 WorkerEvent::LocalLibraryScanned {
                     file_count,

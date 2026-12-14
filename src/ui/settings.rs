@@ -2,13 +2,13 @@
 
 use crate::core::converter::{DOWNLOAD_FORMAT_OPTIONS, normalize_download_format};
 use crate::core::logger;
-use crate::ui::glass::{GlassTheme, glass_card, glass_pill, glass_row};
+use crate::ui::glass::{GlassTheme, glass_badge, glass_card, glass_pill, glass_row};
 use crate::ui::state::{
     AppState, OpenSelect, SettingsCategory, ShortcutAction, format_shortcut_label,
 };
 use crate::ui::{DISCLAIMER_FULL, scrollable_box, svg_icon, wallpaper_page};
 use rune::{ColorScheme, Cursor, El, FileDialogOptions, TextEdit, TextStyle, Tx, col, el, row, text};
-use rune_kit::{Kit, Select, SelectAppearance, TextInput};
+use rune_kit::{Kit, Select, SelectAppearance, Spinner, TextInput};
 
 const THEME_OPTIONS: [&str; 3] = ["跟随系统", "亮色", "暗色"];
 
@@ -25,6 +25,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                 .px(6.0),
         )
         .child(cat_item(s, g, SettingsCategory::General, "通用设置", "cat-general"))
+        .child(cat_item(s, g, SettingsCategory::Environment, "环境检测", "cat-env"))
         .child(cat_item(s, g, SettingsCategory::Wallpaper, "壁纸与外观", "cat-wallpaper"))
         .child(cat_item(s, g, SettingsCategory::Shortcuts, "快捷键与鼠标侧键", "cat-shortcuts"))
         .child(cat_item(s, g, SettingsCategory::Disclaimer, "版权与免责声明", "cat-disclaimer"))
@@ -43,6 +44,12 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
             .h_full()
             .padding(20.0)
             .child(general_view(s, k, g, layer)),
+        SettingsCategory::Environment => glass_card(g)
+            .grow(1.0)
+            .min_w(0.0)
+            .h_full()
+            .padding(20.0)
+            .child(environment_view(s, k, g)),
         SettingsCategory::Shortcuts => glass_card(g)
             .grow(1.0)
             .min_w(0.0)
@@ -84,6 +91,9 @@ fn cat_item(s: &AppState, g: &GlassTheme, cat: SettingsCategory, label: &str, ke
         .on_press(move |s: &mut AppState| {
             s.settings_cat = cat;
             s.recording_shortcut = None;
+            if cat == SettingsCategory::Environment && s.env_report.is_none() && !s.env_checking {
+                s.run_env_check();
+            }
         })
         .child(
             text(label)
@@ -958,4 +968,341 @@ fn about_view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
                 .wrap()
                 .w_full(),
         )
+}
+
+fn environment_view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
+    let report = s.env_report.as_ref();
+    let ffmpeg_ok = report.map(|r| r.ffmpeg_ok).unwrap_or(false);
+    let ffmpeg_status_label = if s.env_checking {
+        "检测中..."
+    } else if report.is_none() {
+        "未检测"
+    } else if ffmpeg_ok {
+        "已就绪"
+    } else {
+        "缺失 / 不可用"
+    };
+    let ffmpeg_badge_color = if s.env_checking || report.is_none() {
+        Some(g.warning)
+    } else if ffmpeg_ok {
+        Some(g.success)
+    } else {
+        Some(g.danger)
+    };
+
+    let mut content = col()
+        .w_full()
+        .gap(14.0)
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .justify_between()
+                .child(
+                    col()
+                        .gap(3.0)
+                        .child(
+                            text("环境检测与依赖管理")
+                                .font(TextStyle::new(16.0, 600.0))
+                                .color(g.text_primary),
+                        )
+                        .child(
+                            text("检测 FFmpeg 音频转码引擎及关键本地目录权限，支持手动指定、自动检测与一键下载安装")
+                                .font(TextStyle::new(12.0, 400.0))
+                                .color(g.text_muted),
+                        ),
+                )
+                .child(
+                    row()
+                        .center_y()
+                        .gap(8.0)
+                        .child(if s.env_checking || s.env_downloading_ffmpeg {
+                            Spinner::new().size(14.0).build(k)
+                        } else {
+                            el()
+                        })
+                        .child(
+                            glass_pill(g, false)
+                                .key("env-recheck-btn")
+                                .h(30.0)
+                                .px(14.0)
+                                .on_press(|s: &mut AppState| {
+                                    if !s.env_checking {
+                                        s.run_env_check();
+                                    }
+                                })
+                                .child(
+                                    text(if s.env_checking { "检测中..." } else { "重新检测" })
+                                        .font(TextStyle::new(12.0, 600.0))
+                                        .color(g.text_primary),
+                                ),
+                        ),
+                ),
+        )
+        // FFmpeg 核心依赖卡片
+        .child(
+            glass_row(g, false)
+                .padding(16.0)
+                .child(
+                    col()
+                        .w_full()
+                        .gap(12.0)
+                        .child(
+                            row()
+                                .w_full()
+                                .center_y()
+                                .gap(8.0)
+                                .child(
+                                    text("FFmpeg 音频转码引擎")
+                                        .font(TextStyle::new(14.0, 650.0))
+                                        .color(g.text_primary),
+                                )
+                                .child(glass_badge(g, ffmpeg_status_label, ffmpeg_badge_color))
+                                .child(if let Some(r) = report {
+                                    glass_badge(g, &r.ffmpeg_source, None)
+                                } else {
+                                    el()
+                                }),
+                        )
+                        .child(
+                            text(if let Some(r) = report {
+                                if r.ffmpeg_ok {
+                                    format!("当前版本：{}\n解析路径：{}", r.ffmpeg_version, r.ffmpeg_path)
+                                } else {
+                                    format!("未检测到可用 FFmpeg（{}）。缺少 FFmpeg 时不影响直接下载原格式音频，但「音频转码」与「下载后自动转码」将不可用。", r.ffmpeg_path)
+                                }
+                            } else {
+                                "点击右上角「重新检测」检查本机 FFmpeg 环境。".to_string()
+                            })
+                            .font(TextStyle::new(12.0, 400.0))
+                            .color(if ffmpeg_ok { g.text_secondary } else { g.text_muted })
+                            .wrap()
+                            .w_full(),
+                        )
+                        .child(
+                            row()
+                                .w_full()
+                                .center_y()
+                                .gap(8.0)
+                                .child(
+                                    text("FFmpeg 路径")
+                                        .font(TextStyle::new(12.5, 500.0))
+                                        .color(g.text_primary)
+                                        .w(92.0),
+                                )
+                                .child(
+                                    TextInput::new(&s.env_ffmpeg_edit)
+                                        .label("FFmpeg 路径")
+                                        .placeholder("留空自动检测，或选择/输入 ffmpeg.exe 完整路径")
+                                        .width(None)
+                                        .on_edit(|s: &mut AppState| &mut s.env_ffmpeg_edit)
+                                        .build(k)
+                                        .grow(1.0)
+                                        .min_w(0.0)
+                                        .key("env-ffmpeg-input"),
+                                )
+                                .child(
+                                    glass_pill(g, false)
+                                        .key("env-ffmpeg-browse")
+                                        .h(32.0)
+                                        .px(12.0)
+                                        .on_press_tx(|_: &mut AppState, tx: &mut Tx| {
+                                            let opts = FileDialogOptions {
+                                                title: "选择 ffmpeg.exe".into(),
+                                                filters: vec![("可执行文件".into(), vec!["exe".into()])],
+                                                ..Default::default()
+                                            };
+                                            tx.open_file(opts, |s: &mut AppState, res, _| {
+                                                if let Ok(Some(path)) = res {
+                                                    let p = path.to_string_lossy().to_string();
+                                                    s.env_ffmpeg_edit = TextEdit::new(&p);
+                                                    s.save_ffmpeg_path();
+                                                }
+                                            });
+                                        })
+                                        .child(
+                                            text("浏览")
+                                                .font(TextStyle::new(12.0, 500.0))
+                                                .color(g.text_primary),
+                                        ),
+                                )
+                                .child(
+                                    glass_pill(g, false)
+                                        .key("env-ffmpeg-save")
+                                        .h(32.0)
+                                        .px(12.0)
+                                        .on_press(|s: &mut AppState| s.save_ffmpeg_path())
+                                        .child(
+                                            text("保存")
+                                                .font(TextStyle::new(12.0, 600.0))
+                                                .color(g.text_primary),
+                                        ),
+                                ),
+                        )
+                        .child(
+                            row()
+                                .w_full()
+                                .center_y()
+                                .gap(8.0)
+                                .pl(100.0)
+                                .child(
+                                    glass_pill(g, false)
+                                        .key("env-ffmpeg-autodetect")
+                                        .h(30.0)
+                                        .px(12.0)
+                                        .on_press(|s: &mut AppState| s.auto_detect_ffmpeg())
+                                        .child(
+                                            text("自动检测路径")
+                                                .font(TextStyle::new(12.0, 500.0))
+                                                .color(g.text_primary),
+                                        ),
+                                )
+                                .child(
+                                    glass_pill(g, true)
+                                        .key("env-ffmpeg-download")
+                                        .h(30.0)
+                                        .px(14.0)
+                                        .on_press(|s: &mut AppState| s.start_download_ffmpeg())
+                                        .child(
+                                            text(if s.env_downloading_ffmpeg {
+                                                "正在下载安装..."
+                                            } else {
+                                                "自动下载 FFmpeg"
+                                            })
+                                            .font(TextStyle::new(12.0, 600.0))
+                                            .color(g.accent_contrast),
+                                        ),
+                                )
+                                .child(if !s.config.ffmpeg_path.is_empty() {
+                                    glass_pill(g, false)
+                                        .key("env-ffmpeg-clear")
+                                        .h(30.0)
+                                        .px(10.0)
+                                        .on_press(|s: &mut AppState| {
+                                            s.env_ffmpeg_edit = TextEdit::new("");
+                                            s.save_ffmpeg_path();
+                                        })
+                                        .child(
+                                            text("恢复自动")
+                                                .font(TextStyle::new(11.5, 500.0))
+                                                .color(g.text_secondary),
+                                        )
+                                } else {
+                                    el()
+                                }),
+                        ),
+                ),
+        );
+
+    // 关键目录权限检测卡片
+    if let Some(r) = report {
+        let cfg_dir_open = r.config_dir.clone();
+        let dl_dir_open = r.download_dir.clone();
+        content = content.child(
+            glass_row(g, false)
+                .padding(16.0)
+                .child(
+                    col()
+                        .w_full()
+                        .gap(10.0)
+                        .child(
+                            text("本地目录与写入权限")
+                                .font(TextStyle::new(14.0, 650.0))
+                                .color(g.text_primary),
+                        )
+                        .child(
+                            row()
+                                .w_full()
+                                .center_y()
+                                .gap(8.0)
+                                .child(
+                                    text("配置目录")
+                                        .font(TextStyle::new(12.5, 500.0))
+                                        .color(g.text_primary)
+                                        .w(72.0),
+                                )
+                                .child(glass_badge(
+                                    g,
+                                    if r.config_writable { "可写" } else { "不可写" },
+                                    Some(if r.config_writable { g.success } else { g.danger }),
+                                ))
+                                .child(
+                                    text(&r.config_dir)
+                                        .font(TextStyle::new(11.5, 400.0))
+                                        .color(g.text_muted)
+                                        .grow(1.0)
+                                        .min_w(0.0)
+                                        .truncate(),
+                                )
+                                .child(
+                                    glass_pill(g, false)
+                                        .key("env-open-cfg-dir")
+                                        .h(26.0)
+                                        .px(10.0)
+                                        .on_press_tx(move |_: &mut AppState, tx: &mut Tx| {
+                                            let _ = tx.open_path(std::path::Path::new(&cfg_dir_open));
+                                        })
+                                        .child(
+                                            text("打开")
+                                                .font(TextStyle::new(11.5, 500.0))
+                                                .color(g.text_secondary),
+                                        ),
+                                ),
+                        )
+                        .child(
+                            row()
+                                .w_full()
+                                .center_y()
+                                .gap(8.0)
+                                .child(
+                                    text("下载目录")
+                                        .font(TextStyle::new(12.5, 500.0))
+                                        .color(g.text_primary)
+                                        .w(72.0),
+                                )
+                                .child(glass_badge(
+                                    g,
+                                    if r.download_writable { "可写" } else { "不可写" },
+                                    Some(if r.download_writable { g.success } else { g.danger }),
+                                ))
+                                .child(
+                                    text(&r.download_dir)
+                                        .font(TextStyle::new(11.5, 400.0))
+                                        .color(g.text_muted)
+                                        .grow(1.0)
+                                        .min_w(0.0)
+                                        .truncate(),
+                                )
+                                .child(
+                                    glass_pill(g, false)
+                                        .key("env-open-dl-dir")
+                                        .h(26.0)
+                                        .px(10.0)
+                                        .on_press_tx(move |_: &mut AppState, tx: &mut Tx| {
+                                            let _ = tx.open_path(std::path::Path::new(&dl_dir_open));
+                                        })
+                                        .child(
+                                            text("打开")
+                                                .font(TextStyle::new(11.5, 500.0))
+                                                .color(g.text_secondary),
+                                        ),
+                                ),
+                        ),
+                ),
+        );
+    }
+
+    if !s.env_status.trim().is_empty() {
+        content = content.child(
+            glass_row(g, false).padding(12.0).child(
+                text(&s.env_status)
+                    .font(TextStyle::new(12.0, 500.0))
+                    .color(g.text_secondary)
+                    .wrap()
+                    .w_full(),
+            ),
+        );
+    }
+
+    scrollable_box("settings-env-scroll", k, content)
 }

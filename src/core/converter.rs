@@ -1,6 +1,6 @@
 //! 多格式音频转换器（调用 ffmpeg 支持 MP3 / M4A / FLAC / WAV / WMA / AAC / OGG / OPUS 互转，支持码率与倍速）。
 
-use crate::core::settings::app_root_dir;
+use crate::core::settings::{app_root_dir, ffmpeg_tools_dir};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -252,20 +252,223 @@ impl Converter {
     }
 }
 
-pub fn resolve_ffmpeg() -> String {
-    let roots = [
-        Some(app_root_dir()),
-        std::env::current_dir().ok(),
-    ];
+#[derive(Clone, Debug, Default)]
+pub struct FfmpegProbeResult {
+    pub available: bool,
+    pub resolved_path: String,
+    pub version: String,
+    pub source: String,
+}
+
+pub fn resolve_ffmpeg_with_custom(custom: &str) -> (String, &'static str) {
+    let trimmed = custom.trim();
+    if !trimmed.is_empty() {
+        let p = Path::new(trimmed);
+        if p.is_file() {
+            return (trimmed.to_string(), "用户指定");
+        }
+        // 允许用户直接填写目录，自动补全 ffmpeg.exe
+        let in_dir = p.join("ffmpeg.exe");
+        if in_dir.is_file() {
+            return (in_dir.to_string_lossy().to_string(), "用户指定");
+        }
+    }
+
+    let managed = ffmpeg_tools_dir().join("ffmpeg.exe");
+    if managed.is_file() {
+        return (managed.to_string_lossy().to_string(), "内置自动下载目录");
+    }
+
+    let roots = [Some(app_root_dir()), std::env::current_dir().ok()];
     for root in roots.into_iter().flatten() {
         for rel in ["assets/ffmpeg.exe", "app/resources/ffmpeg.exe", "ffmpeg.exe"] {
             let p = root.join(rel);
             if p.is_file() {
-                return p.to_string_lossy().to_string();
+                return (p.to_string_lossy().to_string(), "软件目录");
             }
         }
     }
-    "ffmpeg".to_string()
+    ("ffmpeg".to_string(), "系统 PATH")
+}
+
+pub fn resolve_ffmpeg() -> String {
+    let custom = crate::core::settings::load_config().ffmpeg_path;
+    resolve_ffmpeg_with_custom(&custom).0
+}
+
+pub fn auto_detect_ffmpeg_path() -> Option<String> {
+    let (candidate, source) = resolve_ffmpeg_with_custom("");
+    if source != "系统 PATH" && Path::new(&candidate).is_file() {
+        return Some(candidate);
+    }
+
+    // 检查常见 Windows 安装路径
+    for common in [
+        r"C:\ffmpeg\bin\ffmpeg.exe",
+        r"C:\Program Files\ffmpeg\bin\ffmpeg.exe",
+        r"C:\Program Files (x86)\ffmpeg\bin\ffmpeg.exe",
+    ] {
+        if Path::new(common).is_file() {
+            return Some(common.to_string());
+        }
+    }
+
+    // 尝试通过 Windows `where ffmpeg` 查找系统 PATH 中的实际路径
+    let mut cmd = Command::new("where");
+    cmd.arg("ffmpeg");
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    if let Ok(out) = cmd.output() {
+        if out.status.success() {
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            for line in stdout.lines() {
+                let p = line.trim();
+                if !p.is_empty() && Path::new(p).is_file() {
+                    return Some(p.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+pub fn probe_ffmpeg(custom: &str) -> FfmpegProbeResult {
+    let (mut resolved, source) = resolve_ffmpeg_with_custom(custom);
+    let mut cmd = Command::new(&resolved);
+    cmd.arg("-version");
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+
+    match cmd.output() {
+        Ok(out) if out.status.success() => {
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            let version = stdout
+                .lines()
+                .next()
+                .unwrap_or("ffmpeg")
+                .trim()
+                .to_string();
+            if source == "系统 PATH" {
+                if let Some(full) = auto_detect_ffmpeg_path() {
+                    resolved = full;
+                }
+            }
+            FfmpegProbeResult {
+                available: true,
+                resolved_path: resolved,
+                version,
+                source: source.to_string(),
+            }
+        }
+        _ => FfmpegProbeResult {
+            available: false,
+            resolved_path: if custom.trim().is_empty() {
+                "未找到 ffmpeg.exe".to_string()
+            } else {
+                format!("{}（无效或不可执行）", custom.trim())
+            },
+            version: String::new(),
+            source: "未检测到".to_string(),
+        },
+    }
+}
+
+/// 自动下载 Windows 版 FFmpeg 精简构建并解压出 `ffmpeg.exe` 到 `tools/ffmpeg/` 目录。
+pub fn download_and_install_ffmpeg<F: FnMut(&str)>(mut progress: F) -> Result<PathBuf, String> {
+    let tools_dir = ffmpeg_tools_dir();
+    std::fs::create_dir_all(&tools_dir).map_err(|e| format!("创建工具目录失败：{e}"))?;
+    let zip_path = tools_dir.join("ffmpeg-essentials.zip");
+    let target_exe = tools_dir.join("ffmpeg.exe");
+
+    let urls = [
+        (
+            "Gyan.dev 官方源",
+            "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip",
+        ),
+        (
+            "GitHub BtbN 备用源",
+            "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip",
+        ),
+    ];
+
+    let mut last_err = String::new();
+    let mut downloaded_ok = false;
+    for (name, url) in urls {
+        progress(&format!("正在连接 {name} 下载 FFmpeg..."));
+        let mut last_mb = 0u64;
+        let mut dl_cb = |dl: u64, tot: u64| {
+            let mb = dl / (1024 * 1024);
+            if mb > last_mb || (tot > 0 && dl >= tot) {
+                last_mb = mb;
+                if tot > 0 {
+                    let pct = (dl as f64 / tot as f64 * 100.0).clamp(0.0, 100.0);
+                    progress(&format!(
+                        "正在从 {name} 下载 FFmpeg：{:.1} MB / {:.1} MB ({:.0}%)",
+                        dl as f64 / (1024.0 * 1024.0),
+                        tot as f64 / (1024.0 * 1024.0),
+                        pct
+                    ));
+                } else {
+                    progress(&format!(
+                        "正在从 {name} 下载 FFmpeg：{:.1} MB",
+                        dl as f64 / (1024.0 * 1024.0)
+                    ));
+                }
+            }
+        };
+        match crate::core::downloader::download_file(url, &zip_path, &[], None, Some(&mut dl_cb)) {
+            Ok(_) => {
+                downloaded_ok = true;
+                break;
+            }
+            Err(e) => {
+                last_err = format!("{name} 下载失败：{e}");
+                let _ = std::fs::remove_file(&zip_path);
+            }
+        }
+    }
+
+    if !downloaded_ok {
+        return Err(if last_err.is_empty() {
+            "下载 FFmpeg 失败".to_string()
+        } else {
+            last_err
+        });
+    }
+
+    progress("下载完成，正在解压 ffmpeg.exe...");
+    let zip_s = zip_path.to_string_lossy().replace('\'', "''");
+    let exe_s = target_exe.to_string_lossy().replace('\'', "''");
+    let ps_script = format!(
+        "Add-Type -AssemblyName System.IO.Compression.FileSystem; \
+         $zip = [System.IO.Compression.ZipFile]::OpenRead('{zip_s}'); \
+         try {{ \
+           $entry = $zip.Entries | Where-Object {{ $_.FullName -match '(/|\\\\)ffmpeg\\.exe$' -or $_.Name -eq 'ffmpeg.exe' }} | Select-Object -First 1; \
+           if (-not $entry) {{ throw '压缩包内未找到 ffmpeg.exe' }} \
+           [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, '{exe_s}', $true); \
+         }} finally {{ $zip.Dispose() }}"
+    );
+
+    let mut cmd = Command::new("powershell");
+    cmd.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &ps_script]);
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+
+    let out = cmd
+        .output()
+        .map_err(|e| format!("调用 PowerShell 解压失败：{e}"))?;
+    let _ = std::fs::remove_file(&zip_path);
+
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("解压 ffmpeg.exe 失败：{}", stderr.trim()));
+    }
+
+    let probe = probe_ffmpeg(&target_exe.to_string_lossy());
+    if !probe.available {
+        return Err("解压完成但无法运行 ffmpeg.exe，请检查杀毒软件拦截或手动指定路径".to_string());
+    }
+    Ok(target_exe)
 }
 
 #[cfg(test)]

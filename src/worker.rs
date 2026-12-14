@@ -51,6 +51,18 @@ pub enum XimalayaLoadMode {
     RefetchAll,
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct EnvCheckReport {
+    pub ffmpeg_ok: bool,
+    pub ffmpeg_path: String,
+    pub ffmpeg_version: String,
+    pub ffmpeg_source: String,
+    pub config_dir: String,
+    pub config_writable: bool,
+    pub download_dir: String,
+    pub download_writable: bool,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DownloadTaskRecord {
@@ -157,6 +169,10 @@ pub enum WorkerEvent {
 
     ConvertProgress(String),
     ConvertFinished(String),
+
+    EnvCheckDone(EnvCheckReport),
+    FfmpegDownloadProgress(String),
+    FfmpegDownloadDone(Result<String, String>),
 
     LocalLibraryScanned {
         file_count: usize,
@@ -2012,6 +2028,53 @@ impl Worker {
                     "转换完成：成功 {ok} 个，跳过 {skipped} 个，失败 {failed} 个"
                 )),
             );
+        });
+    }
+
+    // ------------------------------------------------------------------ //
+    // 环境检测与依赖自动下载（FFmpeg + 目录权限）
+    // ------------------------------------------------------------------ //
+    pub fn check_environment(&self, cfg: AppConfig) {
+        self.spawn(move |tx, waker, _| {
+            let probe = crate::core::converter::probe_ffmpeg(&cfg.ffmpeg_path);
+            let cfg_dir = settings::config_dir();
+            let dl_dir = resolve_download_dir(&cfg.save_dir, "");
+
+            fn test_dir_writable(dir: &std::path::Path) -> bool {
+                if std::fs::create_dir_all(dir).is_err() {
+                    return false;
+                }
+                let probe_file = dir.join(".write_probe.tmp");
+                let ok = std::fs::write(&probe_file, b"ok").is_ok();
+                let _ = std::fs::remove_file(&probe_file);
+                ok
+            }
+
+            let report = EnvCheckReport {
+                ffmpeg_ok: probe.available,
+                ffmpeg_path: probe.resolved_path,
+                ffmpeg_version: probe.version,
+                ffmpeg_source: probe.source,
+                config_dir: cfg_dir.to_string_lossy().to_string(),
+                config_writable: test_dir_writable(&cfg_dir),
+                download_dir: dl_dir.to_string_lossy().to_string(),
+                download_writable: test_dir_writable(&dl_dir),
+            };
+            Self::emit(&tx, &waker, WorkerEvent::EnvCheckDone(report));
+        });
+    }
+
+    pub fn download_ffmpeg_dependency(&self) {
+        self.spawn(move |tx, waker, _| {
+            let res = crate::core::converter::download_and_install_ffmpeg(|msg| {
+                Self::emit(
+                    &tx,
+                    &waker,
+                    WorkerEvent::FfmpegDownloadProgress(msg.to_string()),
+                );
+            })
+            .map(|p| p.to_string_lossy().to_string());
+            Self::emit(&tx, &waker, WorkerEvent::FfmpegDownloadDone(res));
         });
     }
 

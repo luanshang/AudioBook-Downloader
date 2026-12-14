@@ -188,6 +188,8 @@ pub struct AppConfig {
     pub qidian_download_concurrency: usize,
     /// 默认下载音频格式："original"(原格式) | "mp3" | "m4a" | "flac" | "wav" | "wma" | "aac" | "ogg" | "opus"
     pub default_download_format: String,
+    /// 自定义 FFmpeg 可执行文件路径（留空则自动检测内置目录 / 软件目录 / 系统 PATH）
+    pub ffmpeg_path: String,
     /// 兼容旧配置字段（已拆分为各平台独立开关）
     pub auto_downgrade_encrypted: bool,
     /// 懒人听书：加密音频自动降级（默认开启）
@@ -256,6 +258,7 @@ impl Default for AppConfig {
             ximalaya_download_concurrency: 4,
             qidian_download_concurrency: 2,
             default_download_format: "original".to_string(),
+            ffmpeg_path: String::new(),
             auto_downgrade_encrypted: true,
             lrts_auto_downgrade: true,
             ximalaya_auto_downgrade: false,
@@ -339,6 +342,14 @@ fn cache_file() -> PathBuf {
 
 fn download_history_file() -> PathBuf {
     config_dir().join("download_history.json")
+}
+
+/// 自动下载的第三方工具（如 FFmpeg）存放目录（安装版自动位于 `%LOCALAPPDATA%\AudioBook Downloader\tools\ffmpeg`）。
+pub fn ffmpeg_tools_dir() -> PathBuf {
+    config_dir()
+        .parent()
+        .map(|p| p.join("tools").join("ffmpeg"))
+        .unwrap_or_else(|| app_root_dir().join("tools").join("ffmpeg"))
 }
 
 pub fn covers_dir() -> PathBuf {
