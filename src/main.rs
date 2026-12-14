@@ -338,13 +338,17 @@ mod tests {
             });
         }
 
-        // 默认液态玻璃与 20% 整窗透明度检查
+        // 默认液态玻璃、20% 整窗透明度与关闭「隐藏旋转按钮」检查
         let default_cfg = crate::core::settings::AppConfig::default();
         assert_eq!(default_cfg.glass_material, "liquid_glass");
         assert!((default_cfg.window_opacity - 0.20).abs() < 0.001);
+        assert!(!default_cfg.bookshelf_settings.hide_rotate_button);
 
         let mut rt = Runtime::new(state, shell::view, (1420.0, 860.0), Env::new(true, 1.0));
         rt.frame(0.0);
+
+        // 顶部摆放姿态控制条已移除，改为右键/旋转钮弹出菜单
+        assert!(rt.find("shelf-pose-bar").is_none());
 
         // 拖拽第 0 本书到第 2 本书位置
         let (x0, y0) = rt.find("spine-face-0").unwrap();
@@ -358,19 +362,29 @@ mod tests {
         assert_eq!(rt.state.config.bookshelf[0].album_id, "b1");
         assert_eq!(rt.state.config.bookshelf[2].album_id, "b0");
 
-        // 点击书脊顶部姿态按钮 -> 点击「编辑书籍信息」打开可拖动悬浮窗（同时验证姿态钮不误触发书脊拖拽/打开）
+        // 点击书脊顶部姿态按钮 -> 弹出右键摆放姿态菜单 -> 切换姿态 -> 点击「编辑书籍信息」打开可拖动悬浮窗
         let (rx, ry) = rt.find("spine-pose-trigger-0").unwrap();
         rt.pointer_down(rx, ry);
         rt.pointer_up(rx, ry);
         rt.frame(0.048);
         assert_eq!(rt.state.page, NavPage::Bookshelf);
         assert_eq!(rt.state.bookshelf_pose_target, Some(0));
+        assert!(rt.state.bookshelf_context_menu.is_some());
+        assert!(rt.find("shelf-context-menu").is_some());
+        assert!(rt.find("shelf-pose-bar").is_none());
+
+        let (px, py) = rt.find("pose-btn-flat").unwrap();
+        rt.pointer_down(px, py);
+        rt.pointer_up(px, py);
+        rt.frame(0.056);
+        assert_eq!(rt.state.config.bookshelf[0].pose, "flat");
 
         let (ex, ey) = rt.find("pose-edit-book").unwrap();
         rt.pointer_down(ex, ey);
         rt.pointer_up(ex, ey);
         rt.frame(0.064);
         assert_eq!(rt.state.book_edit_index, Some(0));
+        assert!(rt.state.bookshelf_context_menu.is_none());
 
         let orig_pos = rt.state.book_editor_pos;
         let (hx, hy) = rt.find("book-editor-drag-handle").unwrap();

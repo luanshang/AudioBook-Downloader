@@ -120,29 +120,6 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
     let right_controls = row()
         .center_y()
         .gap(6.0)
-        .child(if mode == "realistic" {
-            glass_pill(g, s.bookshelf_edit_pose)
-                .key("shelf-edit-pose-toggle")
-                .h(30.0)
-                .px(11.0)
-                .on_press(|s: &mut AppState| {
-                    s.bookshelf_edit_pose = !s.bookshelf_edit_pose;
-                    if !s.bookshelf_edit_pose {
-                        s.bookshelf_pose_target = None;
-                    }
-                })
-                .child(
-                    text(if s.bookshelf_edit_pose { "✓ 结束摆放" } else { "调整摆放" })
-                        .font(TextStyle::new(12.0, 600.0))
-                        .color(if s.bookshelf_edit_pose {
-                            g.accent_contrast
-                        } else {
-                            g.text_primary
-                        }),
-                )
-        } else {
-            el()
-        })
         .child(filter_pill(g, "全部", "", filter.is_empty(), "shelf-filter-all"))
         .child(filter_pill(g, "本地", "local", filter == "local", "shelf-filter-local"))
         .child(filter_pill(g, "懒人听书", "lrts", filter == "lrts", "shelf-filter-lrts"))
@@ -220,14 +197,6 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
         .filter(|(_, item)| filter.is_empty() || item.platform == filter)
         .collect();
 
-    let pose_bar = if mode == "realistic"
-        && (s.bookshelf_edit_pose || s.bookshelf_pose_target.is_some())
-    {
-        Some(build_pose_control_bar(s, g))
-    } else {
-        None
-    };
-
     let body = if visible_items.is_empty() {
         col()
             .w_full()
@@ -266,7 +235,8 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
         scrollable_box("bookshelf-scroll", k, body)
     };
 
-    // 「管理书架 -> 书架设置」、「编辑书籍信息」与「移除书籍确认」弹出式对话框
+    // 「右键摆放姿态菜单」、「管理书架 -> 书架设置」、「编辑书籍信息」与「移除书籍确认」浮层
+    build_bookshelf_context_menu(s, g, layer);
     build_bookshelf_settings_dialog(s, k, g, layer);
     build_book_editor_dialog(s, k, g, layer);
     build_bookshelf_remove_confirm_dialog(s, k, g, layer);
@@ -278,13 +248,8 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
         .min_h(0.0)
         .padding(18.0)
         .gap(12.0)
-        .child(header);
-
-    if let Some(bar) = pose_bar {
-        card = card.child(bar);
-    }
-
-    card = card.child(main_area);
+        .child(header)
+        .child(main_area);
 
     if !s.player.title.is_empty() || !s.local_tracks.is_empty() {
         let bar = player_bar(
@@ -474,156 +439,256 @@ fn build_right_side_switcher(g: &GlassTheme, filter: &str) -> El {
 }
 
 // ========================================================================= //
-// 单本摆放姿态控制条（竖立 / 平躺 / 左倾 / 右倾 / 展陈）
+// 书本右键菜单（摆放姿态 / 左右移位 / 编辑信息 / 打开专辑 / 移除 / 批量摆放）
 // ========================================================================= //
-fn build_pose_control_bar(s: &AppState, g: &GlassTheme) -> El {
-    let target = s
-        .bookshelf_pose_target
-        .and_then(|idx| s.config.bookshelf.get(idx).map(|item| (idx, item)));
+fn build_bookshelf_context_menu(s: &AppState, g: &GlassTheme, layer: &mut Vec<El>) {
+    let Some((idx, raw_x, raw_y)) = s.bookshelf_context_menu else {
+        return;
+    };
+    let Some(item) = s.config.bookshelf.get(idx) else {
+        return;
+    };
 
-    let bar = row()
-        .key("shelf-pose-bar")
-        .w_full()
-        .px(12.0)
-        .py(8.0)
-        .gap(8.0)
-        .center_y()
-        .radius(10.0)
-        .fill(g.surface_sunken)
-        .border(1.0, g.accent_border);
+    let cur_pose = normalize_pose(&item.pose);
+    let plat_key = item.platform.clone();
+    let album_id = item.album_id.clone();
+    let (plat_label, plat_color) = platform_meta(g, &item.platform);
+    let total = s.config.bookshelf.len();
 
-    if let Some((idx, item)) = target {
-        let cur_pose = normalize_pose(&item.pose);
-        let plat_key = item.platform.clone();
-        let album_id = item.album_id.clone();
+    let menu_w = 248.0f32;
+    let menu_x = raw_x.clamp(12.0, 1140.0);
+    let menu_y = raw_y.clamp(12.0, 470.0);
 
-        let mut r = bar
+    // 透明背景遮罩：点击空白处、再次右键或按 Esc 立即收起菜单
+    let backdrop = el()
+        .key("shelf-context-backdrop")
+        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+        .fill(Color::TRANSPARENT)
+        .on_press(|s: &mut AppState| s.close_bookshelf_context_menu())
+        .on_secondary_press(|s: &mut AppState, _, _| s.close_bookshelf_context_menu())
+        .on_escape(|s: &mut AppState, _| s.close_bookshelf_context_menu());
+
+    let mut pose_row_1 = row().w_full().gap(5.0);
+    let mut pose_row_2 = row().w_full().gap(5.0);
+    for (i, (pose_key, pose_label)) in POSE_OPTIONS.iter().enumerate() {
+        let active = cur_pose == *pose_key;
+        let pill = glass_pill(g, active)
+            .key(format!("pose-btn-{pose_key}"))
+            .grow(1.0)
+            .h(27.0)
+            .px(6.0)
+            .center()
+            .on_press(move |s: &mut AppState| s.set_bookshelf_item_pose(idx, pose_key))
             .child(
-                text(format!("《{}》", item.title))
-                    .font(TextStyle::new(12.5, 600.0))
-                    .color(g.text_primary)
-                    .max_w(200.0)
-                    .truncate(),
-            )
-            .child(
-                text("摆放姿态：")
-                    .font(TextStyle::new(11.5, 400.0))
-                    .color(g.text_muted),
+                text(*pose_label)
+                    .font(TextStyle::new(11.5, if active { 650.0 } else { 500.0 }))
+                    .color(if active { g.accent_contrast } else { g.text_primary }),
             );
-
-        for (pose_key, pose_label) in POSE_OPTIONS {
-            let active = cur_pose == pose_key;
-            r = r.child(
-                glass_pill(g, active)
-                    .key(format!("pose-btn-{pose_key}"))
-                    .h(26.0)
-                    .px(10.0)
-                    .on_press(move |s: &mut AppState| s.set_bookshelf_item_pose(idx, pose_key))
-                    .child(
-                        text(pose_label)
-                            .font(TextStyle::new(11.5, if active { 600.0 } else { 500.0 }))
-                            .color(if active { g.accent_contrast } else { g.text_primary }),
-                    ),
-            );
+        if i < 3 {
+            pose_row_1 = pose_row_1.child(pill);
+        } else {
+            pose_row_2 = pose_row_2.child(pill);
         }
-
-        r.child(el().grow(1.0))
-            .child(if idx > 0 {
-                glass_pill(g, false)
-                    .key("pose-move-left")
-                    .h(26.0)
-                    .px(8.0)
-                    .on_press(move |s: &mut AppState| s.move_bookshelf_item(idx, idx - 1))
-                    .child(text("← 左移").font(TextStyle::new(11.0, 500.0)).color(g.text_primary))
-            } else {
-                el()
-            })
-            .child(if idx + 1 < s.config.bookshelf.len() {
-                glass_pill(g, false)
-                    .key("pose-move-right")
-                    .h(26.0)
-                    .px(8.0)
-                    .on_press(move |s: &mut AppState| s.move_bookshelf_item(idx, idx + 1))
-                    .child(text("右移 →").font(TextStyle::new(11.0, 500.0)).color(g.text_primary))
-            } else {
-                el()
-            })
-            .child(
-                glass_pill(g, false)
-                    .key("pose-edit-book")
-                    .h(26.0)
-                    .px(10.0)
-                    .on_press(move |s: &mut AppState| s.open_book_editor(idx))
-                    .child(
-                        text("✎ 编辑书籍信息")
-                            .font(TextStyle::new(11.5, 500.0))
-                            .color(g.text_primary),
-                    ),
-            )
-            .child(
-                glass_pill(g, false)
-                    .key("pose-open-album")
-                    .h(26.0)
-                    .px(10.0)
-                    .on_press(move |s: &mut AppState| s.open_bookshelf_item(idx))
-                    .child(
-                        text("打开专辑")
-                            .font(TextStyle::new(11.5, 500.0))
-                            .color(g.text_primary),
-                    ),
-            )
-            .child(
-                glass_pill(g, false)
-                    .key("pose-remove-album")
-                    .h(26.0)
-                    .px(10.0)
-                    .on_press(move |s: &mut AppState| s.request_remove_from_bookshelf(&plat_key, &album_id))
-                    .child(
-                        text("移除")
-                            .font(TextStyle::new(11.5, 500.0))
-                            .color(g.danger),
-                    ),
-            )
-            .child(
-                glass_pill(g, false)
-                    .key("pose-done")
-                    .h(26.0)
-                    .px(10.0)
-                    .on_press(|s: &mut AppState| {
-                        s.bookshelf_pose_target = None;
-                        s.bookshelf_edit_pose = false;
-                    })
-                    .child(
-                        text("完成")
-                            .font(TextStyle::new(11.5, 500.0))
-                            .color(g.text_secondary),
-                    ),
-            )
-    } else {
-        bar.child(
-            text("点击任意书本调整姿态，或直接按住书本左右拖动自定义摆放顺序")
-                .font(TextStyle::new(12.0, 500.0))
-                .color(g.text_secondary)
-                .grow(1.0)
-                .truncate(),
-        )
-        .child(
-            glass_pill(g, false)
-                .key("pose-all-upright")
-                .h(26.0)
-                .px(10.0)
-                .on_press(|s: &mut AppState| s.set_all_bookshelf_pose("upright"))
-                .child(text("全部竖立").font(TextStyle::new(11.5, 500.0)).color(g.text_primary)),
-        )
-        .child(
-            glass_pill(g, false)
-                .key("pose-all-display")
-                .h(26.0)
-                .px(10.0)
-                .on_press(|s: &mut AppState| s.set_all_bookshelf_pose("display"))
-                .child(text("全部展陈").font(TextStyle::new(11.5, 500.0)).color(g.text_primary)),
-        )
     }
+
+    let menu_item = |key: &'static str, label: &'static str, danger: bool, on_click: fn(&mut AppState, usize)| {
+        row()
+            .key(key)
+            .role("button")
+            .label(label)
+            .w_full()
+            .h(30.0)
+            .px(10.0)
+            .center_y()
+            .radius(7.0)
+            .fill(Color::TRANSPARENT)
+            .hover(if danger {
+                Color { r: g.danger.r, g: g.danger.g, b: g.danger.b, a: 0.14 }
+            } else {
+                g.surface_row_hover
+            })
+            .cursor(Cursor::Pointer)
+            .motion(motion::SNAPPY)
+            .on_press(move |s: &mut AppState| on_click(s, idx))
+            .child(
+                text(label)
+                    .font(TextStyle::new(12.0, 500.0))
+                    .color(if danger { g.danger } else { g.text_primary }),
+            )
+    };
+
+    let panel = glass_modal_panel(g)
+        .key("shelf-context-menu")
+        .pin(Some(menu_x), Some(menu_y), None, None)
+        .w(menu_w)
+        .padding(10.0)
+        .gap(8.0)
+        // 标题头
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .justify_between()
+                .gap(6.0)
+                .px(2.0)
+                .child(
+                    text(format!("《{}》", item.title))
+                        .font(TextStyle::new(12.5, 650.0))
+                        .color(g.text_primary)
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .truncate(),
+                )
+                .child(glass_badge(g, plat_label, Some(plat_color))),
+        )
+        // 摆放姿态（5 态）
+        .child(
+            col()
+                .w_full()
+                .gap(5.0)
+                .child(
+                    text("摆放姿态")
+                        .font(TextStyle::new(11.0, 600.0))
+                        .color(g.text_muted)
+                        .px(2.0),
+                )
+                .child(pose_row_1)
+                .child(pose_row_2),
+        )
+        // 左右移位
+        .child(
+            row()
+                .w_full()
+                .gap(6.0)
+                .child(if idx > 0 {
+                    glass_pill(g, false)
+                        .key("pose-move-left")
+                        .grow(1.0)
+                        .h(26.0)
+                        .center()
+                        .on_press(move |s: &mut AppState| s.move_bookshelf_item(idx, idx - 1))
+                        .child(
+                            text("← 左移")
+                                .font(TextStyle::new(11.5, 500.0))
+                                .color(g.text_primary),
+                        )
+                } else {
+                    row()
+                        .grow(1.0)
+                        .h(26.0)
+                        .center()
+                        .radius(7.0)
+                        .fill(g.surface_sunken)
+                        .child(
+                            text("← 左移")
+                                .font(TextStyle::new(11.5, 500.0))
+                                .color(g.text_muted),
+                        )
+                })
+                .child(if idx + 1 < total {
+                    glass_pill(g, false)
+                        .key("pose-move-right")
+                        .grow(1.0)
+                        .h(26.0)
+                        .center()
+                        .on_press(move |s: &mut AppState| s.move_bookshelf_item(idx, idx + 1))
+                        .child(
+                            text("右移 →")
+                                .font(TextStyle::new(11.5, 500.0))
+                                .color(g.text_primary),
+                        )
+                } else {
+                    row()
+                        .grow(1.0)
+                        .h(26.0)
+                        .center()
+                        .radius(7.0)
+                        .fill(g.surface_sunken)
+                        .child(
+                            text("右移 →")
+                                .font(TextStyle::new(11.5, 500.0))
+                                .color(g.text_muted),
+                        )
+                }),
+        )
+        // 单本操作
+        .child(
+            col()
+                .w_full()
+                .gap(2.0)
+                .child(menu_item("pose-edit-book", "✎ 编辑书籍信息", false, |s, i| {
+                    s.close_bookshelf_context_menu();
+                    s.open_book_editor(i);
+                }))
+                .child(menu_item("pose-open-album", "打开专辑详情", false, |s, i| {
+                    s.open_bookshelf_item(i);
+                }))
+                .child(
+                    row()
+                        .key("pose-remove-album")
+                        .role("button")
+                        .label("移出书架")
+                        .w_full()
+                        .h(30.0)
+                        .px(10.0)
+                        .center_y()
+                        .radius(7.0)
+                        .fill(Color::TRANSPARENT)
+                        .hover(Color { r: g.danger.r, g: g.danger.g, b: g.danger.b, a: 0.14 })
+                        .cursor(Cursor::Pointer)
+                        .motion(motion::SNAPPY)
+                        .on_press(move |s: &mut AppState| {
+                            s.close_bookshelf_context_menu();
+                            s.request_remove_from_bookshelf(&plat_key, &album_id);
+                        })
+                        .child(
+                            text("移出书架")
+                                .font(TextStyle::new(12.0, 500.0))
+                                .color(g.danger),
+                        ),
+                ),
+        )
+        // 批量快捷摆放
+        .child(
+            row()
+                .w_full()
+                .gap(6.0)
+                .child(
+                    glass_pill(g, false)
+                        .key("pose-all-upright")
+                        .grow(1.0)
+                        .h(26.0)
+                        .center()
+                        .on_press(|s: &mut AppState| {
+                            s.set_all_bookshelf_pose("upright");
+                            s.close_bookshelf_context_menu();
+                        })
+                        .child(
+                            text("全部竖立")
+                                .font(TextStyle::new(11.0, 500.0))
+                                .color(g.text_secondary),
+                        ),
+                )
+                .child(
+                    glass_pill(g, false)
+                        .key("pose-all-display")
+                        .grow(1.0)
+                        .h(26.0)
+                        .center()
+                        .on_press(|s: &mut AppState| {
+                            s.set_all_bookshelf_pose("display");
+                            s.close_bookshelf_context_menu();
+                        })
+                        .child(
+                            text("全部展陈")
+                                .font(TextStyle::new(11.0, 500.0))
+                                .color(g.text_secondary),
+                        ),
+                ),
+        );
+
+    layer.push(backdrop);
+    layer.push(panel);
 }
 
 // ========================================================================= //
@@ -1073,8 +1138,9 @@ fn render_spine_book(
             g.accent_solid
         })
         .cursor(Cursor::Pointer)
-        .on_press(move |s: &mut AppState| {
-            s.bookshelf_pose_target = Some(idx);
+        .on_press_tx(move |s: &mut AppState, tx: &mut Tx| {
+            let (x, y) = tx.press_point().map(|p| (p.window_x, p.window_y)).unwrap_or((360.0, 220.0));
+            s.open_bookshelf_context_menu(idx, x, y);
         })
         .child(
             text("⟲")
@@ -1158,6 +1224,9 @@ fn render_spine_book(
         .cursor(Cursor::Grab)
         .on_drag(move |s: &mut AppState, d: &mut Drag, tx: &mut Tx| {
             s.handle_bookshelf_drag(idx, &layout, row_stride_y, edit_mode, d, tx);
+        })
+        .on_secondary_press(move |s: &mut AppState, p, _| {
+            s.open_bookshelf_context_menu(idx, p.x, p.y);
         });
 
     // 所有书脊内部元素统一置于硬裁切容器 spine_inner 中，确保文库贴签、花纹、文字严格作用于书脊内，绝不突出覆盖书架！
@@ -1297,6 +1366,9 @@ fn render_spine_book(
         .size(total_w, h)
         .rotate(angle_rad)
         .shape(pull_shape)
+        .on_secondary_press(move |s: &mut AppState, p, _| {
+            s.open_bookshelf_context_menu(idx, p.x, p.y);
+        })
         .child(spine_face)
         .child(rot_btn_overlay)
 }
@@ -1361,8 +1433,9 @@ fn render_flat_book(
             g.accent_solid
         })
         .cursor(Cursor::Pointer)
-        .on_press(move |s: &mut AppState| {
-            s.bookshelf_pose_target = Some(idx);
+        .on_press_tx(move |s: &mut AppState, tx: &mut Tx| {
+            let (x, y) = tx.press_point().map(|p| (p.window_x, p.window_y)).unwrap_or((360.0, 220.0));
+            s.open_bookshelf_context_menu(idx, x, y);
         })
         .child(
             text("⟲")
@@ -1476,6 +1549,9 @@ fn render_flat_book(
                         .child(rot_btn),
                 );
             spine_box
+                .on_secondary_press(move |s: &mut AppState, p, _| {
+                    s.open_bookshelf_context_menu(idx, p.x, p.y);
+                })
         })
 }
 
@@ -1690,8 +1766,9 @@ fn shelf_book_cover_inner(
             })
             .cursor(Cursor::Pointer)
             .motion(motion::SNAPPY)
-            .on_press(move |s: &mut AppState| {
-                s.bookshelf_pose_target = Some(idx);
+            .on_press_tx(move |s: &mut AppState, tx: &mut Tx| {
+                let (x, y) = tx.press_point().map(|p| (p.window_x, p.window_y)).unwrap_or((360.0, 220.0));
+                s.open_bookshelf_context_menu(idx, x, y);
             })
             .child(
                 text("⟲")
@@ -1772,6 +1849,9 @@ fn shelf_book_cover_inner(
         .hover(jacket_top.alpha(0.92))
         .on_drag(move |s: &mut AppState, d: &mut Drag, tx: &mut Tx| {
             s.handle_bookshelf_drag(idx, &layout, row_stride_y, edit_mode, d, tx);
+        })
+        .on_secondary_press(move |s: &mut AppState, p, _| {
+            s.open_bookshelf_context_menu(idx, p.x, p.y);
         });
 
     // 真实专辑封面底图（网格封面与展陈姿态均优先呈现真实封面）
@@ -1952,6 +2032,9 @@ fn build_list_bookshelf(g: &GlassTheme, items: &[(usize, &BookshelfItem)]) -> El
             .gap(12.0)
             .cursor(Cursor::Pointer)
             .on_press(move |s: &mut AppState| s.open_bookshelf_item(idx))
+            .on_secondary_press(move |s: &mut AppState, p, _| {
+                s.open_bookshelf_context_menu(idx, p.x, p.y);
+            })
             .child(glass_badge(g, plat_label, Some(plat_color)))
             .child(
                 col()
@@ -2070,7 +2153,7 @@ fn build_bookshelf_settings_dialog(s: &AppState, k: &Kit, g: &GlassTheme, layer:
                 s.config.bookshelf_settings.view_mode = val.to_string();
                 if val != "realistic" {
                     s.bookshelf_edit_pose = false;
-                    s.bookshelf_pose_target = None;
+                    s.close_bookshelf_context_menu();
                 }
                 s.worker.save_config_async(s.config.clone());
             },
@@ -2230,7 +2313,7 @@ fn build_bookshelf_settings_dialog(s: &AppState, k: &Kit, g: &GlassTheme, layer:
             g,
             "bs-hide-rotate",
             "隐藏旋转按钮",
-            "拟真视图隐藏书脊旋转按钮（透明但依旧可点击）",
+            "拟真视图隐藏书脊旋转按钮（右键任意书本仍可随时打开摆放姿态菜单）",
             bs.hide_rotate_button,
             |s| {
                 s.config.bookshelf_settings.hide_rotate_button =
@@ -3018,7 +3101,7 @@ fn mode_pill(g: &GlassTheme, label: &'static str, mode: &'static str, active: bo
             s.config.bookshelf_settings.view_mode = mode.to_string();
             if mode != "realistic" {
                 s.bookshelf_edit_pose = false;
-                s.bookshelf_pose_target = None;
+                s.close_bookshelf_context_menu();
             }
             s.worker.save_config_async(s.config.clone());
         })

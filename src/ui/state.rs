@@ -387,6 +387,8 @@ pub struct AppState {
     pub bookshelf_filter: String,
     pub bookshelf_edit_pose: bool,
     pub bookshelf_pose_target: Option<usize>,
+    /// 书架右键/姿态菜单状态 `(book_idx, anchor_x, anchor_y)`
+    pub bookshelf_context_menu: Option<(usize, f32, f32)>,
     pub bookshelf_hovered: Option<usize>,
     pub bookshelf_hover_t: HashMap<usize, f32>,
     pub bookshelf_drag: Option<BookshelfDrag>,
@@ -633,6 +635,7 @@ impl AppState {
             bookshelf_filter: String::new(),
             bookshelf_edit_pose: false,
             bookshelf_pose_target: None,
+            bookshelf_context_menu: None,
             bookshelf_hovered: None,
             bookshelf_hover_t: HashMap::new(),
             bookshelf_drag: None,
@@ -1374,6 +1377,9 @@ impl AppState {
             })
         };
         self.bookshelf_pose_target = remap(self.bookshelf_pose_target);
+        self.bookshelf_context_menu = self
+            .bookshelf_context_menu
+            .and_then(|(idx, x, y)| remap(Some(idx)).map(|ni| (ni, x, y)));
         self.book_edit_index = remap(self.book_edit_index);
         self.bookshelf_hovered = None;
         self.bookshelf_hover_t.clear();
@@ -1393,6 +1399,7 @@ impl AppState {
     ) {
         match d.phase {
             Phase::Down => {
+                self.close_bookshelf_context_menu();
                 self.bookshelf_drag = Some(BookshelfDrag {
                     from_idx: item_idx,
                     to_idx: item_idx,
@@ -2048,7 +2055,7 @@ impl AppState {
             .position(|b| b.platform == platform && b.album_id == album_id)
         {
             let removed = self.config.bookshelf.remove(pos);
-            self.bookshelf_pose_target = None;
+            self.close_bookshelf_context_menu();
             let save_dir = self.config.save_dir.clone();
             self.worker.save_config_async(self.config.clone());
             if delete_local {
@@ -2082,6 +2089,19 @@ impl AppState {
         }
     }
 
+    pub fn open_bookshelf_context_menu(&mut self, idx: usize, x: f32, y: f32) {
+        if idx < self.config.bookshelf.len() {
+            self.bookshelf_pose_target = Some(idx);
+            self.bookshelf_context_menu = Some((idx, x, y));
+            self.bookshelf_hover_t.entry(idx).or_insert(0.0);
+        }
+    }
+
+    pub fn close_bookshelf_context_menu(&mut self) {
+        self.bookshelf_context_menu = None;
+        self.bookshelf_pose_target = None;
+    }
+
     pub fn set_bookshelf_item_pose(&mut self, idx: usize, pose: &str) {
         if let Some(item) = self.config.bookshelf.get_mut(idx) {
             item.pose = pose.to_string();
@@ -2097,6 +2117,7 @@ impl AppState {
     }
 
     pub fn open_bookshelf_item(&mut self, idx: usize) {
+        self.close_bookshelf_context_menu();
         let Some(item) = self.config.bookshelf.get(idx).cloned() else {
             return;
         };
