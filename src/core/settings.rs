@@ -352,6 +352,24 @@ pub fn ffmpeg_tools_dir() -> PathBuf {
         .unwrap_or_else(|| app_root_dir().join("tools").join("ffmpeg"))
 }
 
+/// 临时试听缓冲与格式转换目录：优先使用软件根目录下的 `tmp/`，若安装目录只读则自动回退到用户数据目录 `tmp/`。
+pub fn tmp_play_dir() -> PathBuf {
+    let root_tmp = app_root_dir().join("tmp");
+    if std::fs::create_dir_all(&root_tmp).is_ok() {
+        let probe = root_tmp.join(".write_probe.tmp");
+        if std::fs::write(&probe, b"ok").is_ok() {
+            let _ = std::fs::remove_file(&probe);
+            return root_tmp;
+        }
+    }
+    let fallback = config_dir()
+        .parent()
+        .map(|p| p.join("tmp"))
+        .unwrap_or(root_tmp);
+    let _ = std::fs::create_dir_all(&fallback);
+    fallback
+}
+
 pub fn covers_dir() -> PathBuf {
     let dir = config_dir().join("covers");
     let _ = std::fs::create_dir_all(&dir);

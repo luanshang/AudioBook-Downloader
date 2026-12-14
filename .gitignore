@@ -22,6 +22,7 @@ docs/guide/原始请求+响应示例/
 
 # Local application data
 logs/
+tmp/
 *.log
 *.db
 *.sqlite

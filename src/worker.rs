@@ -154,6 +154,7 @@ pub enum WorkerEvent {
     XimalayaNicknameVerified(Result<String, String>),
     XimalayaAlbumLoaded(Result<(XimalayaAlbumResult, String), String>),
     XimalayaTrackStatus { track_id: String, status: String },
+    XimalayaPlayStatus(String),
     XimalayaDownloadFinished(String),
 
     QidianSearchDone(Result<(Vec<QidianBook>, bool), String>),
@@ -1334,13 +1335,100 @@ impl Worker {
         track_index: usize,
     ) {
         self.spawn(move |tx, waker, _| {
+            let tmp_dir = settings::tmp_play_dir();
+            let clean_id = sanitize_name(&track_id, "track");
+            // 若 tmp 目录已存在转换/缓冲好的 m4a/mp3，直接秒播
+            for ext in ["m4a", "mp3"] {
+                let cached = tmp_dir.join(format!("xm_{clean_id}.{ext}"));
+                if file_exists_non_empty(&cached) {
+                    Self::emit(
+                        &tx,
+                        &waker,
+                        WorkerEvent::PlayUrlReady {
+                            platform: Platform::Ximalaya,
+                            track_index,
+                            title,
+                            quality,
+                            result: Ok(cached.to_string_lossy().to_string()),
+                        },
+                    );
+                    return;
+                }
+            }
+
             let client = XimalayaClient::from_config(
                 &cfg.ximalaya_cookie,
                 &cfg.ximalaya_mode,
                 &cfg.ximalaya_auth,
             );
-            // 在线试听始终优先非加密可直播音质（避免 XM 等加密格式转换耗时）；批量下载仍按喜马拉雅降级开关执行
-            let result = client.get_track_url(&track_id, quality, true);
+            // 先尝试获取非加密音质，若失败再尝试不降级获取（含 .xm 等格式，随后交由 FFmpeg 转 m4a）
+            let url_res = client
+                .get_track_url(&track_id, quality, true)
+                .or_else(|_| client.get_track_url(&track_id, quality, false));
+
+            let result = match url_res {
+                Ok(url) => {
+                    let url_path = url.split('?').next().unwrap_or(&url).to_ascii_lowercase();
+                    let ext = if url_path.ends_with(".xm") {
+                        "xm"
+                    } else if url_path.ends_with(".flac") {
+                        "flac"
+                    } else if url_path.ends_with(".mp3") {
+                        "mp3"
+                    } else {
+                        "m4a"
+                    };
+                    let raw_dest = tmp_dir.join(format!("xm_{clean_id}.{ext}"));
+                    let dl_headers = vec![
+                        (
+                            "User-Agent".to_string(),
+                            crate::core::ximalaya_api::PC_CLIENT_UA.to_string(),
+                        ),
+                        ("Referer".to_string(), "https://www.ximalaya.com/".to_string()),
+                    ];
+                    Self::emit(
+                        &tx,
+                        &waker,
+                        WorkerEvent::XimalayaPlayStatus(format!("正在缓冲喜马拉雅音频：{title}...")),
+                    );
+                    match download_file(&url, &raw_dest, &dl_headers, None, None) {
+                        Ok(_) => {
+                            let final_res = if ext == "xm" || ext == "flac" {
+                                Self::emit(
+                                    &tx,
+                                    &waker,
+                                    WorkerEvent::XimalayaPlayStatus(format!(
+                                        "正在转换格式（{} → M4A）：{title}...",
+                                        ext.to_ascii_uppercase()
+                                    )),
+                                );
+                                let conv = Converter::with_format("192k", "1.0", "m4a");
+                                match conv.convert_file_with_options::<fn(&str)>(
+                                    &raw_dest,
+                                    Some(&tmp_dir),
+                                    true,
+                                    None,
+                                ) {
+                                    Ok(m4a_path) => Ok(m4a_path.to_string_lossy().to_string()),
+                                    Err(e) => {
+                                        let _ = std::fs::remove_file(&raw_dest);
+                                        Err(format!(
+                                            "音频格式转换失败（若为加密 XM 请开启降级或检查「设置 → 环境检测」中的 FFmpeg）：{e}"
+                                        ))
+                                    }
+                                }
+                            } else {
+                                Ok(raw_dest.to_string_lossy().to_string())
+                            };
+                            cleanup_old_tmp_files(&tmp_dir, 30);
+                            final_res
+                        }
+                        Err(e) => Err(format!("缓冲喜马拉雅音频失败：{e}")),
+                    }
+                }
+                Err(e) => Err(e),
+            };
+
             Self::emit(
                 &tx,
                 &waker,
@@ -2397,6 +2485,34 @@ fn download_image_to(url: &str, platform: &str, local_path: &PathBuf) -> bool {
             logger::warn("worker", &format!("图片下载失败 ({url})：{e}"));
             false
         }
+    }
+}
+
+fn cleanup_old_tmp_files(dir: &std::path::Path, keep: usize) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut entries: Vec<(std::time::SystemTime, PathBuf)> = rd
+        .flatten()
+        .filter_map(|e| {
+            let p = e.path();
+            if !p.is_file() {
+                return None;
+            }
+            let mtime = e
+                .metadata()
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .unwrap_or(std::time::UNIX_EPOCH);
+            Some((mtime, p))
+        })
+        .collect();
+    if entries.len() <= keep {
+        return;
+    }
+    entries.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, p) in entries.into_iter().skip(keep) {
+        let _ = std::fs::remove_file(p);
     }
 }
 

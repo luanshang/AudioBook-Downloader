@@ -3976,6 +3976,10 @@ impl AppState {
                         t.status = status;
                     }
                 }
+                WorkerEvent::XimalayaPlayStatus(msg) => {
+                    self.xm_status = msg.clone();
+                    self.push_toast_now(&msg);
+                }
                 WorkerEvent::XimalayaDownloadFinished(msg) => {
                     self.xm_status = msg;
                     self.persist_download_history();
@@ -4036,15 +4040,30 @@ impl AppState {
                             .get(&track_key)
                             .copied()
                             .unwrap_or(0.0);
-                        self.player.play_url(
-                            platform,
-                            track_index,
-                            track_key,
-                            title.clone(),
-                            url,
-                            quality,
-                            resume_sec,
-                        );
+                        let as_path = std::path::PathBuf::from(&url);
+                        if !url.starts_with("http://")
+                            && !url.starts_with("https://")
+                            && as_path.is_file()
+                        {
+                            self.player.play_file(
+                                platform,
+                                track_index,
+                                track_key,
+                                title.clone(),
+                                as_path,
+                                resume_sec,
+                            );
+                        } else {
+                            self.player.play_url(
+                                platform,
+                                track_index,
+                                track_key,
+                                title.clone(),
+                                url,
+                                quality,
+                                resume_sec,
+                            );
+                        }
                         let resume_note = if resume_sec > 2.0 {
                             format!(" · 续播 {}", crate::player::format_seconds(resume_sec))
                         } else {
