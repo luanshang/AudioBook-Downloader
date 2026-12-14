@@ -29,7 +29,11 @@ impl GuideDoc {
             Self::LrtsAiSniff => "懒人听书 · AI 辅助抓包",
             Self::XmAiSniff => "喜马拉雅 · AI 辅助抓包",
             Self::QdAiSniff => "起点听书 · AI 辅助抓包",
-            Self::Faq => "常见问题 FAQ",
+            Self::FaqLrts => "懒人听书 · 常见报错",
+            Self::FaqXimalaya => "喜马拉雅 · 常见报错",
+            Self::FaqQidian => "起点听书 · 常见报错",
+            Self::FaqFfmpeg => "音频转码与 FFmpeg",
+            Self::FaqGeneral => "界面、操作与通用问题",
             Self::Shortcuts => "快捷键与鼠标侧键",
         }
     }
@@ -45,7 +49,11 @@ impl GuideDoc {
             Self::LrtsAiSniff => "docs/guide/sniff_lrts_ai.md",
             Self::XmAiSniff => "docs/guide/sniff_ximalaya_ai.md",
             Self::QdAiSniff => "docs/guide/sniff_qidian_ai.md",
-            Self::Faq => "docs/guide/faq.md",
+            Self::FaqLrts => "docs/guide/faq_lrts.md",
+            Self::FaqXimalaya => "docs/guide/faq_ximalaya.md",
+            Self::FaqQidian => "docs/guide/faq_qidian.md",
+            Self::FaqFfmpeg => "docs/guide/faq_ffmpeg.md",
+            Self::FaqGeneral => "docs/guide/faq_general.md",
             Self::Shortcuts => "docs/guide/shortcuts.md",
         }
     }
@@ -61,7 +69,11 @@ impl GuideDoc {
             Self::LrtsAiSniff => include_str!("../../docs/guide/sniff_lrts_ai.md"),
             Self::XmAiSniff => include_str!("../../docs/guide/sniff_ximalaya_ai.md"),
             Self::QdAiSniff => include_str!("../../docs/guide/sniff_qidian_ai.md"),
-            Self::Faq => include_str!("../../docs/guide/faq.md"),
+            Self::FaqLrts => include_str!("../../docs/guide/faq_lrts.md"),
+            Self::FaqXimalaya => include_str!("../../docs/guide/faq_ximalaya.md"),
+            Self::FaqQidian => include_str!("../../docs/guide/faq_qidian.md"),
+            Self::FaqFfmpeg => include_str!("../../docs/guide/faq_ffmpeg.md"),
+            Self::FaqGeneral => include_str!("../../docs/guide/faq_general.md"),
             Self::Shortcuts => include_str!("../../docs/guide/shortcuts.md"),
         }
     }
@@ -87,6 +99,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
     let sniff_open = !s.guide_collapsed.contains("sniff");
     let sniff_manual_open = !s.guide_collapsed.contains("sniff_manual");
     let sniff_ai_open = !s.guide_collapsed.contains("sniff_ai");
+    let faq_open = !s.guide_collapsed.contains("faq");
     let more_open = !s.guide_collapsed.contains("more");
 
     let mut tree = col().w_full().gap(4.0).pb(8.0);
@@ -134,12 +147,21 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
         }
     }
 
-    // 主菜单 3：进阶与排错
-    tree = tree.child(group_toggle(g, "guide-group-more", "more", "进阶与排错", more_open, 0.0));
-    if more_open {
+    // 主菜单 3：常见问题 FAQ（按平台与主题拆分独立页面）
+    tree = tree.child(group_toggle(g, "guide-group-faq", "faq", "常见问题 FAQ", faq_open, 0.0));
+    if faq_open {
         tree = tree
-            .child(doc_nav_item(s, g, "guide-doc-faq", GuideDoc::Faq, 14.0))
-            .child(doc_nav_item(s, g, "guide-doc-shortcuts", GuideDoc::Shortcuts, 14.0));
+            .child(doc_nav_item(s, g, "guide-doc-faq-lrts", GuideDoc::FaqLrts, 14.0))
+            .child(doc_nav_item(s, g, "guide-doc-faq-xm", GuideDoc::FaqXimalaya, 14.0))
+            .child(doc_nav_item(s, g, "guide-doc-faq-qd", GuideDoc::FaqQidian, 14.0))
+            .child(doc_nav_item(s, g, "guide-doc-faq-ffmpeg", GuideDoc::FaqFfmpeg, 14.0))
+            .child(doc_nav_item(s, g, "guide-doc-faq-general", GuideDoc::FaqGeneral, 14.0));
+    }
+
+    // 主菜单 4：进阶与快捷键
+    tree = tree.child(group_toggle(g, "guide-group-more", "more", "进阶与快捷键", more_open, 0.0));
+    if more_open {
+        tree = tree.child(doc_nav_item(s, g, "guide-doc-shortcuts", GuideDoc::Shortcuts, 14.0));
     }
 
     let left_nav = glass_card(g)

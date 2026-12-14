@@ -73,7 +73,11 @@ pub enum GuideDoc {
     LrtsAiSniff,
     XmAiSniff,
     QdAiSniff,
-    Faq,
+    FaqLrts,
+    FaqXimalaya,
+    FaqQidian,
+    FaqFfmpeg,
+    FaqGeneral,
     Shortcuts,
 }
 

@@ -74,8 +74,10 @@ impl LoginConfigPlatform {
 
     pub fn from_guide_doc(doc: GuideDoc) -> Self {
         match doc {
-            GuideDoc::XmManualSniff | GuideDoc::XmAiSniff => Self::XimalayaClient,
-            GuideDoc::QdManualSniff | GuideDoc::QdAiSniff => Self::QidianApp,
+            GuideDoc::XmManualSniff | GuideDoc::XmAiSniff | GuideDoc::FaqXimalaya => {
+                Self::XimalayaClient
+            }
+            GuideDoc::QdManualSniff | GuideDoc::QdAiSniff | GuideDoc::FaqQidian => Self::QidianApp,
             _ => Self::LrtsApp,
         }
     }
