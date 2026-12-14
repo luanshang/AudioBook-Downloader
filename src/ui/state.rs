@@ -18,8 +18,8 @@ use crate::core::ximalaya_api::{
 use crate::player::AudioPlayer;
 use crate::ui::login_config::{LoginConfigPlatform, smart_parse_login_input};
 use crate::worker::{
-    DownloadTaskRecord, EnvCheckReport, LrtsLoadMode, Platform, Worker, WorkerEvent,
-    XimalayaLoadMode,
+    DownloadTaskRecord, EnvCheckReport, LrtsLoadMode, Platform, UpdateCheckInfo, Worker,
+    WorkerEvent, XimalayaLoadMode,
 };
 use rune::{
     ColorScheme, Drag, Image, ImageCache, Key, KeyEvent, Phase, Player, PointerButton, TextEdit,
@@ -559,6 +559,10 @@ pub struct AppState {
     pub env_report: Option<EnvCheckReport>,
     pub env_downloading_ffmpeg: bool,
     pub env_status: String,
+    // 检查更新状态
+    pub update_checking: bool,
+    pub update_info: Option<UpdateCheckInfo>,
+    pub update_status: String,
 }
 
 impl AppState {
@@ -784,6 +788,9 @@ impl AppState {
             env_report: None,
             env_downloading_ffmpeg: false,
             env_status: String::new(),
+            update_checking: false,
+            update_info: None,
+            update_status: String::new(),
         }
     }
 
@@ -3608,6 +3615,15 @@ impl AppState {
         self.worker.download_ffmpeg_dependency();
     }
 
+    pub fn check_for_updates(&mut self) {
+        if self.update_checking {
+            return;
+        }
+        self.update_checking = true;
+        self.update_status = "正在连接 GitHub Releases 检查最新版本...".into();
+        self.worker.check_for_updates();
+    }
+
     // ------------------------------------------------------------------ //
     // 后台事件轮询（在 Rune poll 中调用）
     // ------------------------------------------------------------------ //
@@ -4166,6 +4182,31 @@ impl AppState {
                         Err(e) => {
                             self.env_status = format!("自动下载 FFmpeg 失败：{e}");
                             self.push_toast_now(format!("FFmpeg 下载失败：{e}"));
+                        }
+                    }
+                }
+                WorkerEvent::UpdateCheckDone(res) => {
+                    self.update_checking = false;
+                    match res {
+                        Ok(info) => {
+                            if info.has_update {
+                                self.update_status = format!(
+                                    "发现新版本 v{}（当前 v{}）",
+                                    info.latest_version, info.current_version
+                                );
+                                self.push_toast_now(self.update_status.clone());
+                            } else {
+                                self.update_status = format!(
+                                    "当前已是最新版本 v{}（远程最新 v{}）",
+                                    info.current_version, info.latest_version
+                                );
+                                self.push_toast_now("当前已是最新版本");
+                            }
+                            self.update_info = Some(info);
+                        }
+                        Err(e) => {
+                            self.update_status = e.clone();
+                            self.push_toast_now(format!("检查更新失败：{e}"));
                         }
                     }
                 }

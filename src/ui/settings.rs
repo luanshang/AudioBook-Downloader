@@ -1005,18 +1005,62 @@ fn disclaimer_view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
 
 fn about_view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
     let about_icon = s.icons.as_ref().map(|i| &i.about);
-    col()
+    let mut content = col()
         .w_full()
         .gap(14.0)
         .child(
             row()
+                .w_full()
                 .center_y()
-                .gap(8.0)
-                .child(svg_icon(about_icon, 22.0, "i", k))
+                .justify_between()
                 .child(
-                    text("关于本软件")
-                        .font(TextStyle::new(16.0, 600.0))
-                        .color(g.text_primary),
+                    row()
+                        .center_y()
+                        .gap(8.0)
+                        .child(svg_icon(about_icon, 22.0, "i", k))
+                        .child(
+                            text("关于本软件")
+                                .font(TextStyle::new(16.0, 600.0))
+                                .color(g.text_primary),
+                        ),
+                )
+                .child(
+                    row()
+                        .center_y()
+                        .gap(8.0)
+                        .child(if s.update_checking {
+                            Spinner::new().size(14.0).build(k)
+                        } else {
+                            el()
+                        })
+                        .child(
+                            glass_pill(g, true)
+                                .key("about-check-update-btn")
+                                .h(30.0)
+                                .px(14.0)
+                                .on_press(|s: &mut AppState| s.check_for_updates())
+                                .child(
+                                    text(if s.update_checking { "检查中..." } else { "检查更新" })
+                                        .font(TextStyle::new(12.0, 600.0))
+                                        .color(g.accent_contrast),
+                                ),
+                        )
+                        .child(
+                            glass_pill(g, false)
+                                .key("about-open-releases-btn")
+                                .h(30.0)
+                                .px(12.0)
+                                .on_press_tx(|_: &mut AppState, tx: &mut Tx| {
+                                    let _ = tx.open_url(
+                                        "https://github.com/luanshang/AudioBook-Downloader/releases",
+                                    );
+                                })
+                                .child(
+                                    text("发布页面")
+                                        .font(TextStyle::new(12.0, 500.0))
+                                        .color(g.text_primary),
+                                ),
+                        ),
                 ),
         )
         .child(
@@ -1025,13 +1069,120 @@ fn about_view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
                 .color(g.text_primary),
         )
         .child(
-            text(concat!("版本 ", env!("CARGO_PKG_VERSION"), "（Rust + Rune 原生 GPU 渲染 · 无边框液态玻璃 UI）"))
+            text(concat!("当前版本 v", env!("CARGO_PKG_VERSION"), "（Rust + Rune 原生 GPU 渲染 · 无边框液态玻璃 UI）"))
                 .font(TextStyle::new(13.0, 400.0))
                 .color(g.text_secondary),
-        )
+        );
+
+    if let Some(info) = &s.update_info {
+        let rel_url = info.release_url.clone();
+        let lite_url = info.lite_download_url.clone();
+        let full_url = info.full_download_url.clone();
+        let mut update_col = col()
+            .w_full()
+            .gap(8.0)
+            .child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .gap(8.0)
+                    .child(glass_badge(
+                        g,
+                        if info.has_update {
+                            "发现新版本"
+                        } else {
+                            "已是最新"
+                        },
+                        Some(if info.has_update { g.accent } else { g.success }),
+                    ))
+                    .child(
+                        text(if info.published_at.is_empty() {
+                            format!("远程最新：v{}", info.latest_version)
+                        } else {
+                            format!("远程最新：v{}（{}）", info.latest_version, info.published_at)
+                        })
+                        .font(TextStyle::new(13.0, 600.0))
+                        .color(g.text_primary)
+                        .grow(1.0),
+                    )
+                    .child(
+                        glass_pill(g, info.has_update)
+                            .key("about-open-latest-release")
+                            .h(26.0)
+                            .px(11.0)
+                            .on_press_tx(move |_: &mut AppState, tx: &mut Tx| {
+                                let _ = tx.open_url(&rel_url);
+                            })
+                            .child(
+                                text("前往下载")
+                                    .font(TextStyle::new(11.5, 600.0))
+                                    .color(if info.has_update { g.accent_contrast } else { g.text_primary }),
+                            ),
+                    ),
+            );
+        if !lite_url.is_empty() || !full_url.is_empty() {
+            let mut dl_row = row().w_full().center_y().gap(8.0);
+            if !lite_url.is_empty() {
+                dl_row = dl_row.child(
+                    glass_pill(g, false)
+                        .key("about-dl-lite")
+                        .h(26.0)
+                        .px(10.0)
+                        .on_press_tx(move |_: &mut AppState, tx: &mut Tx| {
+                            let _ = tx.open_url(&lite_url);
+                        })
+                        .child(
+                            text("直链下载轻量版")
+                                .font(TextStyle::new(11.5, 500.0))
+                                .color(g.text_primary),
+                        ),
+                );
+            }
+            if !full_url.is_empty() {
+                dl_row = dl_row.child(
+                    glass_pill(g, false)
+                        .key("about-dl-full")
+                        .h(26.0)
+                        .px(10.0)
+                        .on_press_tx(move |_: &mut AppState, tx: &mut Tx| {
+                            let _ = tx.open_url(&full_url);
+                        })
+                        .child(
+                            text("直链下载完整版 (含 FFmpeg)")
+                                .font(TextStyle::new(11.5, 500.0))
+                                .color(g.text_primary),
+                        ),
+                );
+            }
+            update_col = update_col.child(dl_row);
+        }
+        if !info.release_notes.is_empty() {
+            let preview: String = info.release_notes.chars().take(360).collect();
+            update_col = update_col.child(
+                text(preview)
+                    .font(TextStyle::new(11.5, 400.0))
+                    .color(g.text_secondary)
+                    .wrap()
+                    .w_full(),
+            );
+        }
+        content = content.child(glass_row(g, false).padding(14.0).child(update_col));
+    } else if !s.update_status.trim().is_empty() {
+        content = content.child(
+            glass_row(g, false).padding(12.0).child(
+                text(&s.update_status)
+                    .font(TextStyle::new(12.0, 500.0))
+                    .color(g.text_secondary)
+                    .wrap()
+                    .w_full(),
+            ),
+        );
+    }
+
+    content = content
         .child(text("支持平台与特性").font(TextStyle::new(14.0, 600.0)).color(g.text_primary))
         .child(
-            text("懒人听书（Web / 微信 / App）、喜马拉雅（含密链解密与批量下载）、起点听书；支持无边框液态玻璃界面、自定义动态视频/静态图片壁纸与 FFmpeg 音频转码。")
+            text("懒人听书（Web / 微信 / App）、喜马拉雅（PC 客户端抓包 / 扫码 / 临时缓冲转码播放）、起点听书（网页 / App）；支持无边框液态玻璃界面、3D 拟真书架、多线程并发下载、紧凑队列表格、自定义动态/视频壁纸与 FFmpeg 音频转码。")
                 .font(TextStyle::new(13.0, 400.0))
                 .color(g.text_secondary)
                 .wrap()
@@ -1043,7 +1194,9 @@ fn about_view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
                 .color(g.text_muted)
                 .wrap()
                 .w_full(),
-        )
+        );
+
+    scrollable_box("settings-about-scroll", k, content)
 }
 
 fn environment_view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {

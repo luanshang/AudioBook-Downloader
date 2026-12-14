@@ -70,9 +70,24 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                 .truncate(),
         )
         .child(
-            text(concat!("v", env!("CARGO_PKG_VERSION")))
-                .font(TextStyle::new(10.5, 500.0).features("'tnum' 1"))
-                .color(g.text_muted),
+            row()
+                .key("brand-version-update")
+                .px(6.0)
+                .py(2.0)
+                .radius(6.0)
+                .hover(g.surface_row_hover)
+                .cursor(Cursor::Pointer)
+                .on_press(|s: &mut AppState| {
+                    s.settings_cat = crate::ui::state::SettingsCategory::About;
+                    s.settings_open = true;
+                    s.open_select = None;
+                    s.check_for_updates();
+                })
+                .child(
+                    text(concat!("v", env!("CARGO_PKG_VERSION")))
+                        .font(TextStyle::new(10.5, 500.0).features("'tnum' 1"))
+                        .color(g.text_muted),
+                ),
         );
 
     let nav_col = col()

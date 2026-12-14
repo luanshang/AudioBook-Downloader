@@ -52,6 +52,18 @@ pub enum XimalayaLoadMode {
 }
 
 #[derive(Clone, Debug, Default)]
+pub struct UpdateCheckInfo {
+    pub current_version: String,
+    pub latest_version: String,
+    pub has_update: bool,
+    pub release_url: String,
+    pub release_notes: String,
+    pub published_at: String,
+    pub lite_download_url: String,
+    pub full_download_url: String,
+}
+
+#[derive(Clone, Debug, Default)]
 pub struct EnvCheckReport {
     pub ffmpeg_ok: bool,
     pub ffmpeg_path: String,
@@ -174,6 +186,7 @@ pub enum WorkerEvent {
     EnvCheckDone(EnvCheckReport),
     FfmpegDownloadProgress(String),
     FfmpegDownloadDone(Result<String, String>),
+    UpdateCheckDone(Result<UpdateCheckInfo, String>),
 
     LocalLibraryScanned {
         file_count: usize,
@@ -2166,6 +2179,14 @@ impl Worker {
         });
     }
 
+    pub fn check_for_updates(&self) {
+        self.spawn(move |tx, waker, _| {
+            let current = env!("CARGO_PKG_VERSION").to_string();
+            let res = fetch_latest_github_release(&current);
+            Self::emit(&tx, &waker, WorkerEvent::UpdateCheckDone(res));
+        });
+    }
+
     pub fn scan_local_library(&self, save_dir: String) {
         self.spawn(move |tx, waker, cache| {
             let root = resolve_download_dir(&save_dir, "");
@@ -2486,6 +2507,105 @@ fn download_image_to(url: &str, platform: &str, local_path: &PathBuf) -> bool {
             false
         }
     }
+}
+
+fn parse_semver_tuple(raw: &str) -> (u64, u64, u64) {
+    let clean = raw.trim().trim_start_matches(['v', 'V']);
+    let core = clean.split(['-', '+']).next().unwrap_or(clean);
+    let mut parts = core.split('.').map(|p| p.parse::<u64>().unwrap_or(0));
+    let major = parts.next().unwrap_or(0);
+    let minor = parts.next().unwrap_or(0);
+    let patch = parts.next().unwrap_or(0);
+    (major, minor, patch)
+}
+
+pub fn is_newer_version(latest: &str, current: &str) -> bool {
+    parse_semver_tuple(latest) > parse_semver_tuple(current)
+}
+
+fn fetch_latest_github_release(current: &str) -> Result<UpdateCheckInfo, String> {
+    let client = reqwest::blocking::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .user_agent(format!("AudioBook-Downloader/{current}"))
+        .build()
+        .map_err(|e| format!("初始化网络客户端失败：{e}"))?;
+
+    let resp = client
+        .get("https://api.github.com/repos/luanshang/AudioBook-Downloader/releases/latest")
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .map_err(|e| format!("连接 GitHub 检查更新失败：{e}"))?;
+
+    if !resp.status().is_success() {
+        return Err(format!(
+            "GitHub Releases 返回 HTTP {}（若尚未发布 Release 或遇到限流，可点击右侧按钮在浏览器查看）",
+            resp.status().as_u16()
+        ));
+    }
+
+    let json: Value = resp
+        .json()
+        .map_err(|e| format!("解析更新信息失败：{e}"))?;
+
+    let tag = json
+        .get("tag_name")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    if tag.is_empty() {
+        return Err("未在 GitHub Releases 中找到有效版本号".into());
+    }
+    let latest_version = tag.trim_start_matches(['v', 'V']).to_string();
+    let release_url = json
+        .get("html_url")
+        .and_then(Value::as_str)
+        .unwrap_or("https://github.com/luanshang/AudioBook-Downloader/releases/latest")
+        .to_string();
+    let release_notes = json
+        .get("body")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let published_at = json
+        .get("published_at")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .chars()
+        .take(10)
+        .collect::<String>();
+
+    let mut lite_download_url = String::new();
+    let mut full_download_url = String::new();
+    if let Some(assets) = json.get("assets").and_then(Value::as_array) {
+        for a in assets {
+            let name = a.get("name").and_then(Value::as_str).unwrap_or("");
+            let dl = a
+                .get("browser_download_url")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let lower = name.to_ascii_lowercase();
+            if !lower.ends_with(".exe") || dl.is_empty() {
+                continue;
+            }
+            if lower.contains("full") || lower.contains("ffmpeg") {
+                full_download_url = dl.to_string();
+            } else if lite_download_url.is_empty() {
+                lite_download_url = dl.to_string();
+            }
+        }
+    }
+
+    Ok(UpdateCheckInfo {
+        current_version: current.to_string(),
+        has_update: is_newer_version(&latest_version, current),
+        latest_version,
+        release_url,
+        release_notes,
+        published_at,
+        lite_download_url,
+        full_download_url,
+    })
 }
 
 fn cleanup_old_tmp_files(dir: &std::path::Path, keep: usize) {
