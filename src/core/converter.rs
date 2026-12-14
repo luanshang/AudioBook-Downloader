@@ -404,7 +404,13 @@ impl Converter {
         manual_ekey: Option<&str>,
         mut progress_cb: Option<&mut F>,
     ) -> (usize, usize, usize) {
-        let resolved_out = out_dir.filter(|d| !d.as_os_str().is_empty() && *d != folder);
+        let is_single_file = folder.is_file();
+        let base_dir = if is_single_file {
+            folder.parent().unwrap_or_else(|| Path::new("."))
+        } else {
+            folder
+        };
+        let resolved_out = out_dir.filter(|d| !d.as_os_str().is_empty() && *d != base_dir);
         if let Some(d) = resolved_out {
             let _ = std::fs::create_dir_all(d);
         }
@@ -414,8 +420,12 @@ impl Converter {
         } else {
             &self.target_format
         };
-        let files = Self::find_convertible_files(folder, exclude, platform_filter);
-        let dest_dir = resolved_out.unwrap_or(folder);
+        let files = if is_single_file {
+            vec![folder.to_path_buf()]
+        } else {
+            Self::find_convertible_files(folder, exclude, platform_filter)
+        };
+        let dest_dir = resolved_out.unwrap_or(base_dir);
         let (mut ok, mut skipped, mut failed) = (0, 0, 0);
 
         for f in files {

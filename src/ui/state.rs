@@ -560,6 +560,7 @@ pub struct AppState {
     pub convert_quality_idx: usize,
     pub convert_speed_idx: usize,
     pub convert_running: bool,
+    pub convert_drop_hover: bool,
     pub convert_status: String,
     pub convert_logs: Vec<String>,
     // 环境检测与依赖自动下载
@@ -794,6 +795,7 @@ impl AppState {
             convert_quality_idx: 0, // 跟随原码率（自动）
             convert_speed_idx: 2,   // 1.0倍
             convert_running: false,
+            convert_drop_hover: false,
             convert_status: String::new(),
             convert_logs: Vec::new(),
             env_ffmpeg_edit: TextEdit::new(&ffmpeg_path),
@@ -3578,7 +3580,7 @@ impl AppState {
     pub fn start_convert_folder(&mut self) {
         let folder = self.convert_dir_edit.text.trim().to_string();
         if folder.is_empty() {
-            self.convert_status = "请先选择要转换的音频目录".into();
+            self.convert_status = "请先选择或拖入要转换的音频文件/目录".into();
             return;
         }
         let out_dir_str = self.convert_out_dir_edit.text.trim().to_string();
