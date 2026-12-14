@@ -26,7 +26,7 @@ def build_cargo_release(offline: bool = False) -> Path:
     return CARGO_RELEASE_EXE
 
 
-def stage_portable(exe_path: Path) -> Path:
+def stage_portable(exe_path: Path, ffmpeg_path: Path | None = None, include_ffmpeg: bool = True) -> Path:
     print(f"\n[整理打包暂存目录] {STAGING_DIR}")
     if STAGING_DIR.exists():
         shutil.rmtree(STAGING_DIR)
@@ -55,13 +55,20 @@ def stage_portable(exe_path: Path) -> Path:
             elif item.is_dir() and item.name == "assets":
                 shutil.copytree(item, guide_dst / "assets", dirs_exist_ok=True)
 
-    # 若本地放置了 ffmpeg.exe，一并带入安装目录
-    for candidate in (ROOT / "assets" / "ffmpeg.exe", ROOT / "app" / "resources" / "ffmpeg.exe"):
-        if candidate.is_file():
+    # 按需带入 ffmpeg.exe（轻装版 --no-ffmpeg 不带入；完整版显式传入已校验的最新 ffmpeg.exe）
+    if include_ffmpeg:
+        selected_ffmpeg: Path | None = None
+        if ffmpeg_path is not None and ffmpeg_path.is_file():
+            selected_ffmpeg = ffmpeg_path
+        else:
+            for candidate in (ROOT / "assets" / "ffmpeg.exe", ROOT / "app" / "resources" / "ffmpeg.exe"):
+                if candidate.is_file():
+                    selected_ffmpeg = candidate
+                    break
+        if selected_ffmpeg is not None:
             assets_dir = STAGING_DIR / "assets"
             assets_dir.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(candidate, assets_dir / "ffmpeg.exe")
-            break
+            shutil.copy2(selected_ffmpeg, assets_dir / "ffmpeg.exe")
 
     return STAGING_DIR
 
@@ -70,13 +77,16 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="构建 Rust + Rune 便携版目录。")
     parser.add_argument("--skip-cargo", action="store_true", help="跳过 cargo build --release，直接使用已有产物")
     parser.add_argument("--offline", action="store_true", help="以 --offline 模式运行 cargo")
+    parser.add_argument("--no-ffmpeg", action="store_true", help="不打包 ffmpeg.exe（轻装版）")
+    parser.add_argument("--ffmpeg", default="", help="显式指定要打包进 assets/ffmpeg.exe 的路径")
     args = parser.parse_args()
 
     try:
         exe = CARGO_RELEASE_EXE if args.skip_cargo else build_cargo_release(offline=args.offline)
         if not exe.is_file():
             raise FileNotFoundError(f"未找到可执行文件: {exe}")
-        portable = stage_portable(exe)
+        ff_path = Path(args.ffmpeg) if args.ffmpeg else None
+        portable = stage_portable(exe, ffmpeg_path=ff_path, include_ffmpeg=not args.no_ffmpeg)
         size_mb = (portable / TARGET_EXE_NAME).stat().st_size / (1024 * 1024)
         print(f"便携版已就绪: {portable / TARGET_EXE_NAME} ({size_mb:.2f} MB)")
         return 0

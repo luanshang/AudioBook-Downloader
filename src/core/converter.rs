@@ -386,6 +386,10 @@ pub fn download_and_install_ffmpeg<F: FnMut(&str)>(mut progress: F) -> Result<Pa
             "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip",
         ),
         (
+            "GitHub 镜像加速源",
+            "https://ghfast.top/https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip",
+        ),
+        (
             "GitHub BtbN 备用源",
             "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip",
         ),

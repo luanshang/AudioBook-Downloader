@@ -36,6 +36,7 @@ Release/
 build/output/
 build/staging/
 build/packaging/pkg_tmp/
+build/packaging/ffmpeg_cache/
 build/packaging/dist/
 build/packaging/build/
 *.spec.bak
