@@ -39,7 +39,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
     let conv_q_select = Select::new("conv-quality", &q_labels)
         .label("输出码率")
         .appearance(SelectAppearance::Field)
-        .width(160.0)
+        .width(184.0)
         .current(q_labels.get(s.convert_quality_idx).copied())
         .open(s.open_select == Some(OpenSelect::ConvertQuality))
         .on_toggle(|s: &mut AppState| {

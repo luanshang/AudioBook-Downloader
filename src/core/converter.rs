@@ -74,10 +74,16 @@ pub const CONVERT_PLATFORM_OPTIONS: &[(&str, &str, &str)] = &[
 ];
 
 pub const QUALITY_OPTIONS: &[(&str, &str)] = &[
+    ("跟随原码率（自动）", "auto"),
+    ("极低音质 (64k)", "64k"),
     ("低音质 (96k)", "96k"),
     ("中音质 (128k)", "128k"),
+    ("标准音质 (160k)", "160k"),
     ("高音质 (192k)", "192k"),
+    ("极高音质 (256k)", "256k"),
     ("超高音质 (320k)", "320k"),
+    ("发烧音质 (384k)", "384k"),
+    ("母带级有损 (512k)", "512k"),
 ];
 
 pub const SPEED_OPTIONS: &[(&str, &str)] = &[
@@ -104,17 +110,108 @@ pub fn normalize_download_format(fmt: &str) -> &'static str {
     }
 }
 
+/// 返回目标格式允许的最大有损码率上限（kbps），避免编码器因超出规范而报错。
+fn max_lossy_bitrate_kbps(target_format: &str) -> u32 {
+    match normalize_download_format(target_format) {
+        "m4a" | "aac" => 512,
+        "opus" => 510,
+        "ogg" => 500,
+        "mp3" | "wma" => 320,
+        _ => 320,
+    }
+}
+
+/// 从 `ffmpeg -i` stderr 文本中解析音频流或容器的平均码率（kbps）。
+pub fn parse_ffmpeg_bitrate_kbps(stderr: &str) -> Option<u32> {
+    let parse_kb = |line: &str| -> Option<u32> {
+        for part in line.split(',') {
+            let trimmed = part.trim();
+            if let Some(num_str) = trimmed.strip_suffix("kb/s") {
+                let num_str = num_str.trim().rsplit(' ').next().unwrap_or("").trim();
+                if let Ok(v) = num_str.parse::<u32>() {
+                    if v > 0 {
+                        return Some(v);
+                    }
+                }
+            }
+        }
+        None
+    };
+
+    // 优先读取 Audio 流自身码率
+    for line in stderr.lines() {
+        if line.contains("Audio:") {
+            if let Some(v) = parse_kb(line) {
+                return Some(v);
+            }
+        }
+    }
+    // 回退读取 Duration 行的总码率
+    for line in stderr.lines() {
+        if line.contains("bitrate:") {
+            if let Some(after) = line.split("bitrate:").nth(1) {
+                if let Some(num_str) = after.trim().split_whitespace().next() {
+                    if let Ok(v) = num_str.parse::<u32>() {
+                        if v > 0 {
+                            return Some(v);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// 调用 `ffmpeg -i <src>` 探测源文件码率（kbps，无需额外 ffprobe）。
+pub fn probe_audio_bitrate_kbps(ffmpeg_path: &str, src: &Path) -> Option<u32> {
+    let mut cmd = Command::new(ffmpeg_path);
+    cmd.arg("-hide_banner").arg("-i").arg(src);
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    let output = cmd.output().ok()?;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    parse_ffmpeg_bitrate_kbps(&stderr)
+}
+
+/// 解析最终生效的目标码率字符串：
+/// - `requested == "auto"`：跟随原音频码率（无损高码率源转为有损时封顶 320k，探测失败回退 192k）
+/// - 显式码率（如 `512k`）：自动按目标编码器上限安全钳位（如 MP3 最高 320k）。
+pub fn resolve_effective_bitrate(
+    target_format: &str,
+    requested: &str,
+    src_kbps: Option<u32>,
+) -> String {
+    let cap = max_lossy_bitrate_kbps(target_format);
+    if requested.trim().eq_ignore_ascii_case("auto") {
+        let kbps = match src_kbps {
+            Some(v) if v >= 500 => 320.min(cap),
+            Some(v) => v.clamp(64, cap),
+            None => 192.min(cap),
+        };
+        return format!("{kbps}k");
+    }
+    let digits: String = requested.chars().filter(|c| c.is_ascii_digit()).collect();
+    if let Ok(v) = digits.parse::<u32>() {
+        if v > 0 {
+            return format!("{}k", v.clamp(32, cap));
+        }
+    }
+    format!("{}k", 192.min(cap))
+}
+
 /// 返回目标格式对应的 FFmpeg 音频编码参数（无损格式不附加有损码率参数）。
 pub fn format_codec_args(target_format: &str, bitrate: &str) -> Vec<String> {
+    let safe_br = resolve_effective_bitrate(target_format, bitrate, None);
     match normalize_download_format(target_format) {
         "flac" => vec!["-c:a".into(), "flac".into()],
         "wav" => vec!["-c:a".into(), "pcm_s16le".into()],
-        "m4a" => vec!["-c:a".into(), "aac".into(), "-b:a".into(), bitrate.into()],
-        "aac" => vec!["-c:a".into(), "aac".into(), "-b:a".into(), bitrate.into()],
-        "wma" => vec!["-c:a".into(), "wmav2".into(), "-b:a".into(), bitrate.into()],
-        "ogg" => vec!["-c:a".into(), "libvorbis".into(), "-b:a".into(), bitrate.into()],
-        "opus" => vec!["-c:a".into(), "libopus".into(), "-b:a".into(), bitrate.into()],
-        _ => vec!["-c:a".into(), "libmp3lame".into(), "-b:a".into(), bitrate.into()],
+        "m4a" => vec!["-c:a".into(), "aac".into(), "-b:a".into(), safe_br],
+        "aac" => vec!["-c:a".into(), "aac".into(), "-b:a".into(), safe_br],
+        "wma" => vec!["-c:a".into(), "wmav2".into(), "-b:a".into(), safe_br],
+        "ogg" => vec!["-c:a".into(), "libvorbis".into(), "-b:a".into(), safe_br],
+        "opus" => vec!["-c:a".into(), "libopus".into(), "-b:a".into(), safe_br],
+        _ => vec!["-c:a".into(), "libmp3lame".into(), "-b:a".into(), safe_br],
     }
 }
 
@@ -228,6 +325,17 @@ impl Converter {
             return Ok(target);
         }
 
+        let is_lossless_target = matches!(
+            normalize_download_format(&self.target_format),
+            "flac" | "wav"
+        );
+        let probed_kbps = if !is_lossless_target && self.bitrate.eq_ignore_ascii_case("auto") {
+            probe_audio_bitrate_kbps(&self.ffmpeg_path, src)
+        } else {
+            None
+        };
+        let effective_br = resolve_effective_bitrate(&self.target_format, &self.bitrate, probed_kbps);
+
         let mut cmd = Command::new(&self.ffmpeg_path);
         cmd.arg("-y").arg("-i").arg(src);
         if self.speed != "1.0" {
@@ -240,7 +348,7 @@ impl Converter {
             cmd.arg("-af").arg(filter);
         }
         cmd.arg("-vn");
-        for arg in format_codec_args(&self.target_format, &self.bitrate) {
+        for arg in format_codec_args(&self.target_format, &effective_br) {
             cmd.arg(arg);
         }
         cmd.arg(&target);
@@ -249,8 +357,13 @@ impl Converter {
         cmd.creation_flags(CREATE_NO_WINDOW);
 
         if let Some(cb) = progress_cb.as_deref_mut() {
+            let br_tag = if is_lossless_target {
+                "无损".to_string()
+            } else {
+                effective_br.clone()
+            };
             cb(&format!(
-                "转换中 {} -> .{} ...",
+                "转换中 {} -> .{} ({br_tag}) ...",
                 src.file_name().unwrap_or_default().to_string_lossy(),
                 self.target_format
             ));
@@ -687,5 +800,21 @@ mod tests {
         assert_eq!(format_codec_args("opus", "192k"), vec!["-c:a", "libopus", "-b:a", "192k"]);
         assert_eq!(normalize_download_format("FLAC"), "flac");
         assert_eq!(normalize_download_format("unknown"), "original");
+    }
+
+    #[test]
+    fn auto_and_clamped_bitrates_resolve_safely() {
+        let sample_stderr = "\
+Input #0, ogg, from 'demo.ogg':
+  Duration: 00:03:45.12, start: 0.000000, bitrate: 131 kb/s
+  Stream #0:0: Audio: vorbis, 44100 Hz, stereo, fltp, 128 kb/s
+";
+        assert_eq!(parse_ffmpeg_bitrate_kbps(sample_stderr), Some(128));
+        assert_eq!(resolve_effective_bitrate("m4a", "auto", Some(128)), "128k");
+        assert_eq!(resolve_effective_bitrate("m4a", "auto", Some(960)), "320k");
+        assert_eq!(resolve_effective_bitrate("mp3", "512k", None), "320k");
+        assert_eq!(resolve_effective_bitrate("m4a", "512k", None), "512k");
+        assert_eq!(resolve_effective_bitrate("opus", "512k", None), "510k");
+        assert_eq!(resolve_effective_bitrate("m4a", "auto", None), "192k");
     }
 }

@@ -790,7 +790,7 @@ impl AppState {
             convert_platform_filter: "all".to_string(),
             convert_qmc_ekey_edit: TextEdit::new(""),
             convert_format_idx: 2, // M4A (.m4a)
-            convert_quality_idx: 3, // 超高音质 (320k)
+            convert_quality_idx: 0, // 跟随原码率（自动）
             convert_speed_idx: 2,   // 1.0倍
             convert_running: false,
             convert_status: String::new(),
