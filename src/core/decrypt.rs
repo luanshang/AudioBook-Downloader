@@ -379,6 +379,28 @@ fn aes128_decrypt_block(block: &mut [u8; 16], rk: &[[u8; 16]; 11]) {
     add_rk(block, &rk[0]);
 }
 
+/// 通用 AES-128-ECB + PKCS#7 解密（供喜马拉雅下载链接及网易云 NCM 密钥/元数据解密复用）。
+pub(crate) fn aes128_ecb_decrypt_pkcs7(key: &[u8; 16], ciphertext: &[u8]) -> Result<Vec<u8>, String> {
+    if ciphertext.is_empty() || ciphertext.len() % 16 != 0 {
+        return Err(format!("AES-128-ECB 密文长度非法：{}", ciphertext.len()));
+    }
+    let rk = aes128_expand_key(key);
+    let mut out = ciphertext.to_vec();
+    for chunk in out.chunks_exact_mut(16) {
+        let mut blk = [0u8; 16];
+        blk.copy_from_slice(chunk);
+        aes128_decrypt_block(&mut blk, &rk);
+        chunk.copy_from_slice(&blk);
+    }
+    if let Some(&pad) = out.last() {
+        let p = pad as usize;
+        if p >= 1 && p <= 16 && out.len() >= p && out[out.len() - p..].iter().all(|&b| b == pad) {
+            out.truncate(out.len() - p);
+        }
+    }
+    Ok(out)
+}
+
 /// 解密喜马拉雅 PC 客户端 `/mobile/download/v2/track` 返回的 `downloadAacUrl`（Base64url + AES-128-ECB + PKCS7）。
 pub fn decrypt_ximalaya_download_url(encrypted: &str) -> String {
     let trimmed = encrypted.trim();
@@ -391,29 +413,14 @@ pub fn decrypt_ximalaya_download_url(encrypted: &str) -> String {
     let Ok(raw) = b64_decode(trimmed) else {
         return String::new();
     };
-    if raw.is_empty() || raw.len() % 16 != 0 {
-        return String::new();
-    }
     const KEY: [u8; 16] = [
         0xaa, 0xad, 0x3e, 0x4f, 0xd5, 0x40, 0xb0, 0xf7, 0x9d, 0xca, 0x95, 0x60, 0x6e, 0x72, 0xbf,
         0x93,
     ];
-    let rk = aes128_expand_key(&KEY);
-    let mut out = raw;
-    for chunk in out.chunks_exact_mut(16) {
-        let mut blk = [0u8; 16];
-        blk.copy_from_slice(chunk);
-        aes128_decrypt_block(&mut blk, &rk);
-        chunk.copy_from_slice(&blk);
-    }
-    // 去除 PKCS#7 填充
-    if let Some(&pad) = out.last() {
-        let p = pad as usize;
-        if p >= 1 && p <= 16 && out.len() >= p && out[out.len() - p..].iter().all(|&b| b == pad) {
-            out.truncate(out.len() - p);
-        }
-    }
-    String::from_utf8(out).unwrap_or_default()
+    aes128_ecb_decrypt_pkcs7(&KEY, &raw)
+        .ok()
+        .and_then(|out| String::from_utf8(out).ok())
+        .unwrap_or_default()
 }
 
 #[cfg(test)]

@@ -551,9 +551,11 @@ pub struct AppState {
     pub save_dir_edit: TextEdit,
     pub cache_dir_edit: TextEdit,
     pub settings_status: String,
-    // 音频转码工具
+    // 音频转码工具（支持通用音频 + QQ 音乐 / 酷狗 / 酷我 / 网易云加密格式解密转码）
     pub convert_dir_edit: TextEdit,
     pub convert_out_dir_edit: TextEdit,
+    pub convert_platform_filter: String,
+    pub convert_qmc_ekey_edit: TextEdit,
     pub convert_format_idx: usize,
     pub convert_quality_idx: usize,
     pub convert_speed_idx: usize,
@@ -785,7 +787,9 @@ impl AppState {
             settings_status: String::new(),
             convert_dir_edit: TextEdit::new(&save_dir),
             convert_out_dir_edit: TextEdit::new(""),
-            convert_format_idx: 1, // M4A (.m4a)
+            convert_platform_filter: "all".to_string(),
+            convert_qmc_ekey_edit: TextEdit::new(""),
+            convert_format_idx: 2, // M4A (.m4a)
             convert_quality_idx: 3, // 超高音质 (320k)
             convert_speed_idx: 2,   // 1.0倍
             convert_running: false,
@@ -3593,10 +3597,23 @@ impl AppState {
             .get(self.convert_speed_idx)
             .map(|(_, s)| (*s).to_string())
             .unwrap_or_else(|| "1.0".into());
+        let platform_filter = self.convert_platform_filter.clone();
+        let manual_ekey = self.convert_qmc_ekey_edit.text.trim().to_string();
         self.convert_running = true;
-        self.convert_status = format!("正在调用 ffmpeg 批量转换为 .{target_format} ...");
-        self.worker
-            .convert_folder(folder.into(), out_dir, target_format, bitrate, speed);
+        self.convert_status = if target_format == "original" {
+            "正在批量解密加密音频（保持原容器无损直出）...".into()
+        } else {
+            format!("正在批量解密/转码为 .{target_format} ...")
+        };
+        self.worker.convert_folder(
+            folder.into(),
+            out_dir,
+            target_format,
+            bitrate,
+            speed,
+            platform_filter,
+            manual_ekey,
+        );
     }
 
     pub fn run_env_check(&mut self) {

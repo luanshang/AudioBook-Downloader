@@ -1,6 +1,8 @@
-//! 独立「音频转码」页面：支持 MP3 / M4A / FLAC / WAV / WMA / AAC / OGG / OPUS 批量互转、码率与倍速调节。
+//! 独立「音频转码」页面：支持通用音频互转，以及 QQ 音乐 / 酷狗音乐 / 酷我音乐 / 网易云音乐加密格式一键解密与转码。
 
-use crate::core::converter::{CONVERT_FORMAT_OPTIONS, QUALITY_OPTIONS, SPEED_OPTIONS};
+use crate::core::converter::{
+    CONVERT_FORMAT_OPTIONS, CONVERT_PLATFORM_OPTIONS, QUALITY_OPTIONS, SPEED_OPTIONS,
+};
 use crate::ui::glass::{GlassTheme, glass_badge, glass_card, glass_pill, glass_row};
 use crate::ui::scrollable_box;
 use crate::ui::state::{AppState, OpenSelect};
@@ -15,7 +17,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
     let conv_fmt_select = Select::new("conv-format", &conv_fmt_labels)
         .label("目标格式")
         .appearance(SelectAppearance::Field)
-        .width(156.0)
+        .width(196.0)
         .current(conv_fmt_labels.get(s.convert_format_idx).copied())
         .open(s.open_select == Some(OpenSelect::ConvertFormat))
         .on_toggle(|s: &mut AppState| {
@@ -123,20 +125,85 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                 ),
         );
 
+    let active_plat = s.convert_platform_filter.as_str();
+    let active_plat_desc = CONVERT_PLATFORM_OPTIONS
+        .iter()
+        .find(|(_, k, _)| *k == active_plat)
+        .map(|(_, _, d)| *d)
+        .unwrap_or(CONVERT_PLATFORM_OPTIONS[0].2);
+
+    let mut plat_pills = row().grow(1.0).min_w(0.0).center_y().gap(6.0);
+    for (label, key, _) in CONVERT_PLATFORM_OPTIONS {
+        let selected = active_plat == *key;
+        let key_str = *key;
+        plat_pills = plat_pills.child(
+            glass_pill(g, selected)
+                .key(format!("convert-plat-{key_str}"))
+                .h(28.0)
+                .px(11.0)
+                .on_press(move |s: &mut AppState| {
+                    s.convert_platform_filter = key_str.to_string();
+                })
+                .child(
+                    text(*label)
+                        .font(TextStyle::new(12.0, if selected { 600.0 } else { 500.0 }))
+                        .color(if selected {
+                            g.accent_contrast
+                        } else {
+                            g.text_primary
+                        }),
+                ),
+        );
+    }
+
+    let show_qmc_ekey = active_plat == "all" || active_plat == "qmc";
+
     let body = col()
         .w_full()
-        .gap(16.0)
+        .gap(14.0)
         .child(
-            text("多格式音频批量转换")
+            text("多平台加密解密与音频批量转码")
                 .font(TextStyle::new(15.0, 600.0))
                 .color(g.text_primary),
         )
         .child(
-            text("支持 MP3 / M4A / FLAC / WAV / WMA / AAC / OGG / OPUS 互转，可自定义输出码率与倍速。需要系统 PATH 中存在 ffmpeg，或在「设置 → 环境检测」中一键自动下载（亦可将 ffmpeg.exe 放置在 assets/ 目录下）。")
+            text("内置纯 Rust 解密引擎，支持 QQ 音乐 (.mflac/.mgg/.qmc*/.tkm)、酷狗音乐 (.kgm/.kgma/.vpr)、酷我音乐 (.kwm)、网易云音乐 (.ncm) 一键解密还原，并可无缝调用 FFmpeg 转为 M4A / MP3 / FLAC / WAV / WMA / AAC / OGG / OPUS（选择「保持原容器（仅解密）」可无损直出，无需重编码）。")
                 .font(TextStyle::new(12.0, 400.0))
                 .color(g.text_secondary)
                 .wrap()
                 .w_full(),
+        )
+        .child(
+            col()
+                .w_full()
+                .gap(6.0)
+                .child(
+                    row()
+                        .w_full()
+                        .center_y()
+                        .gap(10.0)
+                        .child(
+                            text("来源平台")
+                                .font(TextStyle::new(13.0, 500.0))
+                                .color(g.text_primary)
+                                .w(110.0),
+                        )
+                        .child(plat_pills),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .center_y()
+                        .gap(10.0)
+                        .child(el().w(110.0))
+                        .child(
+                            text(format!("当前扫描范围：{active_plat_desc}"))
+                                .font(TextStyle::new(11.5, 400.0))
+                                .color(g.text_muted)
+                                .wrap()
+                                .grow(1.0),
+                        ),
+                ),
         )
         .child(
             row()
@@ -152,7 +219,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                 .child(
                     TextInput::new(&s.convert_dir_edit)
                         .label("源音频目录")
-                        .placeholder("选择包含 M4A / MP3 / AAC / FLAC 等音频的文件夹")
+                        .placeholder("选择包含常规音频或 .mflac / .kgm / .kwm / .ncm 的文件夹")
                         .width(None)
                         .on_edit(|s: &mut AppState| &mut s.convert_dir_edit)
                         .build(k)
@@ -244,6 +311,31 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
                     el()
                 }),
         )
+        .child(if show_qmc_ekey {
+            row()
+                .key("convert-qmc-ekey-row")
+                .w_full()
+                .center_y()
+                .gap(10.0)
+                .child(
+                    text("QQ 音乐 EKey")
+                        .font(TextStyle::new(13.0, 500.0))
+                        .color(g.text_primary)
+                        .w(110.0),
+                )
+                .child(
+                    TextInput::new(&s.convert_qmc_ekey_edit)
+                        .label("QQ 音乐 EKey")
+                        .placeholder("可选：含内嵌密钥的 .mflac / .mgg / .qmc* 留空自动解密；仅无内嵌密钥的新版文件需填写")
+                        .width(None)
+                        .on_edit(|s: &mut AppState| &mut s.convert_qmc_ekey_edit)
+                        .build(k)
+                        .grow(1.0)
+                        .key("convert-qmc-ekey-input"),
+                )
+        } else {
+            el()
+        })
         .child(
             row()
                 .w_full()

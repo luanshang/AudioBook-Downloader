@@ -4,6 +4,7 @@ pub mod downloader;
 pub mod global_hotkey;
 pub mod logger;
 pub mod lrts_api;
+pub mod music_decrypt;
 pub mod qidian_api;
 pub mod settings;
 pub mod ximalaya_api;

@@ -2115,18 +2115,30 @@ impl Worker {
         target_format: String,
         bitrate: String,
         speed: String,
+        platform_filter: String,
+        manual_ekey: String,
     ) {
         self.spawn(move |tx, waker, _| {
             let conv = Converter::with_format(&bitrate, &speed, &target_format);
             let mut cb = |msg: &str| {
                 Self::emit(&tx, &waker, WorkerEvent::ConvertProgress(msg.to_string()));
             };
-            let (ok, skipped, failed) = conv.convert_folder(&folder, out_dir.as_deref(), Some(&mut cb));
+            let ekey_opt = {
+                let t = manual_ekey.trim();
+                if t.is_empty() { None } else { Some(t) }
+            };
+            let (ok, skipped, failed) = conv.convert_folder_with_platform(
+                &folder,
+                out_dir.as_deref(),
+                &platform_filter,
+                ekey_opt,
+                Some(&mut cb),
+            );
             Self::emit(
                 &tx,
                 &waker,
                 WorkerEvent::ConvertFinished(format!(
-                    "转换完成：成功 {ok} 个，跳过 {skipped} 个，失败 {failed} 个"
+                    "处理完成：成功 {ok} 个，跳过 {skipped} 个，失败 {failed} 个"
                 )),
             );
         });

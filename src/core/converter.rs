@@ -1,5 +1,8 @@
 //! 多格式音频转换器（调用 ffmpeg 支持 MP3 / M4A / FLAC / WAV / WMA / AAC / OGG / OPUS 互转，支持码率与倍速）。
 
+use crate::core::music_decrypt::{
+    clean_output_stem, decrypt_music_file, detect_encrypted_platform, is_encrypted_music_file,
+};
 use crate::core::settings::{app_root_dir, ffmpeg_tools_dir};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -23,8 +26,9 @@ pub const DOWNLOAD_FORMAT_OPTIONS: &[(&str, &str)] = &[
     ("OPUS (.opus)", "opus"),
 ];
 
-/// 手动批量转码器输出格式可选项（不含「原格式」）。
+/// 手动批量转码器输出格式可选项（含「保持原容器（仅解密）」供 QQ/酷狗/酷我/网易云无损直出）。
 pub const CONVERT_FORMAT_OPTIONS: &[(&str, &str)] = &[
+    ("保持原容器（仅解密）", "original"),
     ("MP3 (.mp3)", "mp3"),
     ("M4A (.m4a)", "m4a"),
     ("FLAC 无损 (.flac)", "flac"),
@@ -33,6 +37,40 @@ pub const CONVERT_FORMAT_OPTIONS: &[(&str, &str)] = &[
     ("AAC (.aac)", "aac"),
     ("OGG (.ogg)", "ogg"),
     ("OPUS (.opus)", "opus"),
+];
+
+/// 转码页面「来源平台」筛选选项 `(显示名, filter_key, 支持后缀说明)`。
+pub const CONVERT_PLATFORM_OPTIONS: &[(&str, &str, &str)] = &[
+    (
+        "全部格式",
+        "all",
+        "通用音频（MP3/M4A/FLAC/WAV/WMA/AAC/OGG/OPUS）+ QQ 音乐 / 酷狗 / 酷我 / 网易云加密音频",
+    ),
+    (
+        "通用音频",
+        "standard",
+        "MP3 / M4A / M4B / FLAC / WAV / WMA / AAC / OGG / OPUS / APE",
+    ),
+    (
+        "QQ 音乐",
+        "qmc",
+        ".mflac / .mflac0 / .mgg / .mgg0~1 / .qmc0~8 / .qmcflac / .qmcogg / .mmp4 / .tkm / .bkc*",
+    ),
+    (
+        "酷狗音乐",
+        "kgm",
+        ".kgm / .kgma / .vpr / .kgm.flac / .vpr.flac（支持 v3/v4 无损流式解密）",
+    ),
+    (
+        "酷我音乐",
+        "kwm",
+        ".kwm（自动识别 1024 字节加密头与未加密 AAC 音频）",
+    ),
+    (
+        "网易云音乐",
+        "ncm",
+        ".ncm（自动解密并还原 MP3 / FLAC 原始音频）",
+    ),
 ];
 
 pub const QUALITY_OPTIONS: &[(&str, &str)] = &[
@@ -94,7 +132,6 @@ impl Converter {
 
     pub fn with_format(bitrate: &str, speed: &str, target_format: &str) -> Self {
         let fmt = normalize_download_format(target_format);
-        let fmt = if fmt == "original" { "mp3" } else { fmt };
         Self {
             bitrate: bitrate.to_string(),
             speed: speed.to_string(),
@@ -104,17 +141,44 @@ impl Converter {
     }
 
     pub fn find_audio_files(folder: &Path, exclude_ext: &str) -> Vec<PathBuf> {
+        Self::find_convertible_files(folder, exclude_ext, "all")
+    }
+
+    pub fn find_convertible_files(
+        folder: &Path,
+        exclude_ext: &str,
+        platform_filter: &str,
+    ) -> Vec<PathBuf> {
         let mut files = Vec::new();
         let ex = exclude_ext.trim().to_ascii_lowercase();
+        let pf = platform_filter.trim().to_ascii_lowercase();
         if let Ok(entries) = std::fs::read_dir(folder) {
             for entry in entries.flatten() {
                 let path = entry.path();
-                if path.is_file() {
+                if !path.is_file() {
+                    continue;
+                }
+                if let Some(enc_plat) = detect_encrypted_platform(&path) {
+                    if pf.is_empty() || pf == "all" || pf == enc_plat.key() {
+                        files.push(path);
+                    }
+                    continue;
+                }
+                if pf.is_empty() || pf == "all" || pf == "standard" {
                     if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
                         let lower = ext.to_ascii_lowercase();
                         if matches!(
                             lower.as_str(),
-                            "m4a" | "m4b" | "aac" | "mp3" | "flac" | "wav" | "wma" | "ogg" | "opus"
+                            "m4a"
+                                | "m4b"
+                                | "aac"
+                                | "mp3"
+                                | "flac"
+                                | "wav"
+                                | "wma"
+                                | "ogg"
+                                | "opus"
+                                | "ape"
                         ) && lower != ex
                         {
                             files.push(path);
@@ -214,36 +278,169 @@ impl Converter {
         &self,
         folder: &Path,
         out_dir: Option<&Path>,
+        progress_cb: Option<&mut F>,
+    ) -> (usize, usize, usize) {
+        self.convert_folder_with_platform(folder, out_dir, "all", None, progress_cb)
+    }
+
+    pub fn convert_folder_with_platform<F: FnMut(&str)>(
+        &self,
+        folder: &Path,
+        out_dir: Option<&Path>,
+        platform_filter: &str,
+        manual_ekey: Option<&str>,
         mut progress_cb: Option<&mut F>,
     ) -> (usize, usize, usize) {
         let resolved_out = out_dir.filter(|d| !d.as_os_str().is_empty() && *d != folder);
         if let Some(d) = resolved_out {
             let _ = std::fs::create_dir_all(d);
         }
-        let exclude = if resolved_out.is_some() || self.speed != "1.0" {
+        let keep_original = self.target_format == "original";
+        let exclude = if keep_original || resolved_out.is_some() || self.speed != "1.0" {
             ""
         } else {
             &self.target_format
         };
-        let files = Self::find_audio_files(folder, exclude);
+        let files = Self::find_convertible_files(folder, exclude, platform_filter);
+        let dest_dir = resolved_out.unwrap_or(folder);
         let (mut ok, mut skipped, mut failed) = (0, 0, 0);
+
         for f in files {
-            let stem = f.file_stem().and_then(|s| s.to_str()).unwrap_or("output");
-            let dest_dir = resolved_out.unwrap_or(folder);
-            let target = dest_dir.join(format!("{stem}.{}", self.target_format));
-            if target != f && std::fs::metadata(&target).map(|m| m.len() > 0).unwrap_or(false) {
-                skipped += 1;
+            let fname = f.file_name().unwrap_or_default().to_string_lossy().to_string();
+
+            if is_encrypted_music_file(&f) {
+                if keep_original && self.speed == "1.0" {
+                    if let Some(cb) = progress_cb.as_deref_mut() {
+                        cb(&format!("解密中 {fname} ..."));
+                    }
+                    match decrypt_music_file(&f, dest_dir, manual_ekey) {
+                        Ok((dec_path, ext, plat)) => {
+                            ok += 1;
+                            if let Some(cb) = progress_cb.as_deref_mut() {
+                                cb(&format!(
+                                    "[{plat}] 解密完成 {} (.{ext})",
+                                    dec_path.file_name().unwrap_or_default().to_string_lossy()
+                                ));
+                            }
+                        }
+                        Err(e) => {
+                            failed += 1;
+                            if let Some(cb) = progress_cb.as_deref_mut() {
+                                cb(&format!("解密失败 {fname}：{e}"));
+                            }
+                        }
+                    }
+                    continue;
+                }
+
+                // 解密后交由 FFmpeg 转码为目标格式（或变速）
+                let stem = clean_output_stem(&f);
+                let final_ext = if keep_original { "m4a" } else { self.target_format.as_str() };
+                let final_target = dest_dir.join(format!("{stem}.{final_ext}"));
+                if std::fs::metadata(&final_target).map(|m| m.len() > 0).unwrap_or(false) {
+                    skipped += 1;
+                    if let Some(cb) = progress_cb.as_deref_mut() {
+                        cb(&format!("跳过 {fname}（目标文件已存在）"));
+                    }
+                    continue;
+                }
+
+                let tmp_dir = std::env::temp_dir().join("audiobook_downloader_decrypt");
                 if let Some(cb) = progress_cb.as_deref_mut() {
-                    cb(&format!("跳过 {}", f.file_name().unwrap_or_default().to_string_lossy()));
+                    cb(&format!("解密并转码 {fname} -> .{final_ext} ..."));
+                }
+                match decrypt_music_file(&f, &tmp_dir, manual_ekey) {
+                    Ok((dec_path, dec_ext, plat)) => {
+                        let res = if dec_ext == final_ext && self.speed == "1.0" {
+                            std::fs::copy(&dec_path, &final_target)
+                                .map(|_| final_target.clone())
+                                .map_err(|e| format!("写出目标文件失败：{e}"))
+                        } else {
+                            let conv = if keep_original {
+                                Converter {
+                                    bitrate: self.bitrate.clone(),
+                                    speed: self.speed.clone(),
+                                    target_format: dec_ext.to_string(),
+                                    ffmpeg_path: self.ffmpeg_path.clone(),
+                                }
+                            } else {
+                                Converter {
+                                    bitrate: self.bitrate.clone(),
+                                    speed: self.speed.clone(),
+                                    target_format: self.target_format.clone(),
+                                    ffmpeg_path: self.ffmpeg_path.clone(),
+                                }
+                            };
+                            conv.convert_file_with_options(
+                                &dec_path,
+                                Some(dest_dir),
+                                false,
+                                progress_cb.as_deref_mut(),
+                            )
+                        };
+                        let _ = std::fs::remove_file(&dec_path);
+                        match res {
+                            Ok(out_p) => {
+                                ok += 1;
+                                if let Some(cb) = progress_cb.as_deref_mut() {
+                                    cb(&format!(
+                                        "[{plat}] 完成 {}",
+                                        out_p.file_name().unwrap_or_default().to_string_lossy()
+                                    ));
+                                }
+                            }
+                            Err(e) => {
+                                failed += 1;
+                                if let Some(cb) = progress_cb.as_deref_mut() {
+                                    cb(&format!("[{plat}] 转码失败 {fname}：{e}"));
+                                }
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        failed += 1;
+                        if let Some(cb) = progress_cb.as_deref_mut() {
+                            cb(&format!("解密失败 {fname}：{e}"));
+                        }
+                    }
                 }
                 continue;
             }
-            match self.convert_file_with_options(&f, resolved_out, false, progress_cb.as_deref_mut()) {
+
+            // 通用音频文件
+            if keep_original && self.speed == "1.0" {
+                skipped += 1;
+                continue;
+            }
+            let stem = f.file_stem().and_then(|s| s.to_str()).unwrap_or("output");
+            let eff_fmt = if keep_original {
+                f.extension()
+                    .and_then(|e| e.to_str())
+                    .map(|s| s.to_ascii_lowercase())
+                    .unwrap_or_else(|| "mp3".into())
+            } else {
+                self.target_format.clone()
+            };
+            let target = dest_dir.join(format!("{stem}.{eff_fmt}"));
+            if target != f && std::fs::metadata(&target).map(|m| m.len() > 0).unwrap_or(false) {
+                skipped += 1;
+                if let Some(cb) = progress_cb.as_deref_mut() {
+                    cb(&format!("跳过 {fname}"));
+                }
+                continue;
+            }
+            let conv = Converter {
+                bitrate: self.bitrate.clone(),
+                speed: self.speed.clone(),
+                target_format: eff_fmt,
+                ffmpeg_path: self.ffmpeg_path.clone(),
+            };
+            match conv.convert_file_with_options(&f, resolved_out, false, progress_cb.as_deref_mut()) {
                 Ok(_) => ok += 1,
                 Err(e) => {
                     failed += 1;
                     if let Some(cb) = progress_cb.as_deref_mut() {
-                        cb(&format!("失败 {}：{e}", f.file_name().unwrap_or_default().to_string_lossy()));
+                        cb(&format!("失败 {fname}：{e}"));
                     }
                 }
             }
