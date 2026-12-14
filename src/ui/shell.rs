@@ -678,6 +678,16 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         .child(foreground);
 
     rune_kit::root(root_canvas, layer)
+        .on_drop_hover(|s: &mut AppState, hovering: bool, _| {
+            if s.page == NavPage::Convert {
+                s.convert_drop_hover = hovering;
+            }
+        })
+        .on_drop_files(|s: &mut AppState, files: &[std::path::PathBuf], _| {
+            if s.page == NavPage::Convert {
+                s.handle_convert_drop_files(files);
+            }
+        })
         .on_any_press(|s: &mut AppState, btn: PointerButton, _p, tx: &mut Tx| {
             s.handle_global_mouse_button(btn, tx);
         })

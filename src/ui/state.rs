@@ -3585,6 +3585,20 @@ impl AppState {
     // ------------------------------------------------------------------ //
     // 设置与音频转码
     // ------------------------------------------------------------------ //
+    pub fn handle_convert_drop_files(&mut self, files: &[std::path::PathBuf]) {
+        self.convert_drop_hover = false;
+        if let Some(first) = files.first() {
+            let p = first.to_string_lossy().to_string();
+            self.convert_dir_edit = TextEdit::new(&p);
+            let name = first
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| p.clone());
+            let kind = if first.is_dir() { "文件夹" } else { "文件" };
+            self.push_toast_now(format!("已拖入{kind}：{name}"));
+        }
+    }
+
     pub fn start_convert_folder(&mut self) {
         let folder = self.convert_dir_edit.text.trim().to_string();
         if folder.is_empty() {

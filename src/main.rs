@@ -684,4 +684,24 @@ mod tests {
         assert!(rt.state.bookshelf_remove_confirm.is_none());
         assert!(rt.state.config.bookshelf.is_empty());
     }
+
+    #[test]
+    fn convert_page_drop_zone_accepts_dropped_files() {
+        let mut state = AppState::new();
+        state.show_disclaimer_modal = false;
+        state.page = NavPage::Convert;
+        let mut rt = Runtime::new(state, shell::view, (1420.0, 860.0), Env::new(true, 1.0));
+        rt.frame(0.0);
+
+        let at = rt.find("convert-drop-zone").expect("convert drop zone should exist");
+        let sample = vec![std::path::PathBuf::from(r"E:\Music\demo.mgg")];
+        rt.drag_files(sample.clone(), Some(at));
+        rt.frame(0.016);
+        assert!(rt.state.convert_drop_hover, "drop hover should activate over drop zone");
+
+        rt.drop_files(sample, Some(at));
+        rt.frame(0.032);
+        assert!(!rt.state.convert_drop_hover);
+        assert_eq!(rt.state.convert_dir_edit.text, r"E:\Music\demo.mgg");
+    }
 }

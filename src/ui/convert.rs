@@ -3,11 +3,31 @@
 use crate::core::converter::{
     CONVERT_FORMAT_OPTIONS, CONVERT_PLATFORM_OPTIONS, QUALITY_OPTIONS, SPEED_OPTIONS,
 };
-use crate::ui::glass::{GlassTheme, glass_badge, glass_card, glass_pill, glass_row};
+use crate::ui::glass::{GlassTheme, glass_badge, glass_card, glass_pill, glass_row, rgb};
 use crate::ui::scrollable_box;
 use crate::ui::state::{AppState, OpenSelect};
-use rune::{El, FileDialogOptions, TextEdit, TextStyle, Tx, col, el, row, text};
+use rune::tok::motion;
+use rune::{Color, Cursor, El, FileDialogOptions, LineCap, Shape, TextEdit, TextStyle, Tx, col, el, row, text};
 use rune_kit::{Kit, Select, SelectAppearance, Spinner, TextInput};
+
+/// 仿 PaddleOCR / Ant Design 上传框中央蓝色文件夹上传图标（48×48）。
+fn upload_folder_icon(g: &GlassTheme, active: bool) -> El {
+    let back_c = if active { rgb(130, 158, 255) } else { rgb(162, 184, 255) };
+    let front_c = if active { g.accent_solid } else { rgb(86, 114, 255) };
+    let arrow_c = Color::WHITE.alpha(0.95);
+    let shape = Shape::new()
+        // 后层淡蓝文件纸页
+        .rounded_rect([4.0, 10.0, 40.0, 22.0], 3.0, back_c)
+        // 前层文件夹标签 + 机身
+        .rounded_rect([4.0, 7.0, 17.0, 10.0], 3.0, front_c)
+        .rounded_rect([4.0, 13.0, 40.0, 27.0], 4.0, front_c)
+        // 白色上传箭头（竖杆 + 折线 + 底部小点）
+        .line([24.0, 21.0], [24.0, 31.0], 2.4, LineCap::Round, arrow_c)
+        .line([18.5, 26.0], [24.0, 20.5], 2.4, LineCap::Round, arrow_c)
+        .line([29.5, 26.0], [24.0, 20.5], 2.4, LineCap::Round, arrow_c)
+        .line([24.0, 34.5], [24.0, 34.6], 2.4, LineCap::Round, arrow_c);
+    el().size(48.0, 44.0).shape(shape).inert()
+}
 
 pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
     let conv_fmt_labels: Vec<&str> = CONVERT_FORMAT_OPTIONS.iter().map(|(l, _)| *l).collect();
@@ -164,162 +184,234 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
 
     let show_qmc_ekey = active_plat == "all" || active_plat == "qmc";
 
+    let src_text = s.convert_dir_edit.text.trim().to_string();
+    let src_path = std::path::Path::new(&src_text);
+    let src_is_file = !src_text.is_empty() && src_path.is_file();
+    let src_is_dir = !src_text.is_empty() && src_path.is_dir();
+
+    // Ant Design / PaddleOCR 风格居中大拖放上传框
+    let upload_box = el()
+        .key("convert-drop-zone")
+        .w_full()
+        .radius(14.0)
+        .fill(if s.convert_drop_hover {
+            g.accent_soft
+        } else if g.dark {
+            Color::WHITE.alpha(0.035)
+        } else {
+            rgb(248, 250, 255)
+        })
+        .hover(if s.convert_drop_hover {
+            g.accent_soft
+        } else if g.dark {
+            Color::WHITE.alpha(0.055)
+        } else {
+            rgb(241, 245, 255)
+        })
+        .border(
+            if s.convert_drop_hover { 2.0 } else { 1.5 },
+            if s.convert_drop_hover {
+                g.accent
+            } else if g.dark {
+                Color::WHITE.alpha(0.16)
+            } else {
+                rgb(198, 210, 245)
+            },
+        )
+        .motion(motion::SNAPPY)
+        .on_drop_hover(|s: &mut AppState, hovering: bool, _| {
+            s.convert_drop_hover = hovering;
+        })
+        .on_drop_files(|s: &mut AppState, files: &[std::path::PathBuf], _| {
+            s.handle_convert_drop_files(files);
+        })
+        .child(
+            col()
+                .key("convert-drop-click-area")
+                .role("button")
+                .label("点击选择音频文件或拖入文件/文件夹")
+                .w_full()
+                .py(26.0)
+                .px(24.0)
+                .center()
+                .gap(8.0)
+                .cursor(Cursor::Pointer)
+                .on_press_tx(|_: &mut AppState, tx: &mut Tx| {
+                    let opts = FileDialogOptions {
+                        title: "选择单个音频 / 加密音乐文件".into(),
+                        ..Default::default()
+                    };
+                    tx.open_file(opts, |s: &mut AppState, res, _| {
+                        if let Ok(Some(path)) = res {
+                            let p = path.to_string_lossy().to_string();
+                            s.convert_dir_edit = TextEdit::new(&p);
+                        }
+                    });
+                })
+                .child(upload_folder_icon(g, s.convert_drop_hover))
+                .child(
+                    text(if s.convert_drop_hover {
+                        "松开鼠标即可载入文件 / 文件夹"
+                    } else {
+                        "点击上传或拖入文件 / 文件夹开始转换"
+                    })
+                    .font(TextStyle::new(15.5, 650.0))
+                    .color(if s.convert_drop_hover {
+                        g.accent
+                    } else {
+                        g.text_primary
+                    }),
+                )
+                .child(
+                    text("支持 MP3 / M4A / FLAC / WAV / WMA / AAC / OGG / OPUS 及 QQ 音乐 / 酷狗 / 酷我 / 网易云加密音频")
+                        .font(TextStyle::new(12.0, 400.0))
+                        .color(g.text_secondary)
+                        .wrap(),
+                )
+                .child(
+                    text(format!("当前扫描范围：{active_plat_desc}"))
+                        .font(TextStyle::new(11.5, 400.0))
+                        .color(g.text_muted)
+                        .wrap(),
+                )
+                .child(if !src_text.is_empty() {
+                    let badge_lbl = if src_is_file {
+                        "已选文件"
+                    } else if src_is_dir {
+                        "已选目录"
+                    } else {
+                        "当前路径"
+                    };
+                    row()
+                        .mt(6.0)
+                        .px(12.0)
+                        .py(6.0)
+                        .gap(8.0)
+                        .center_y()
+                        .radius(8.0)
+                        .fill(g.surface_card)
+                        .border(1.0, g.accent_border)
+                        .max_w(720.0)
+                        .child(glass_badge(g, badge_lbl, Some(g.accent)))
+                        .child(
+                            text(&src_text)
+                                .font(TextStyle::new(12.0, 500.0))
+                                .color(g.text_primary)
+                                .grow(1.0)
+                                .min_w(0.0)
+                                .truncate(),
+                        )
+                } else {
+                    el()
+                }),
+        )
+        // 右上角快捷按钮：「选择文件夹」与「清除」（同级浮层，点击不触发选文件）
+        .child(
+            row()
+                .pin(None, Some(12.0), Some(14.0), None)
+                .center_y()
+                .gap(6.0)
+                .child(
+                    glass_pill(g, false)
+                        .key("convert-pick-file")
+                        .h(26.0)
+                        .px(10.0)
+                        .on_press_tx(|_: &mut AppState, tx: &mut Tx| {
+                            let opts = FileDialogOptions {
+                                title: "选择单个音频 / 加密音乐文件".into(),
+                                ..Default::default()
+                            };
+                            tx.open_file(opts, |s: &mut AppState, res, _| {
+                                if let Ok(Some(path)) = res {
+                                    let p = path.to_string_lossy().to_string();
+                                    s.convert_dir_edit = TextEdit::new(&p);
+                                }
+                            });
+                        })
+                        .child(
+                            text("选择文件")
+                                .font(TextStyle::new(11.5, 500.0))
+                                .color(g.text_secondary),
+                        ),
+                )
+                .child(
+                    glass_pill(g, false)
+                        .key("convert-pick-dir")
+                        .h(26.0)
+                        .px(10.0)
+                        .on_press_tx(|_: &mut AppState, tx: &mut Tx| {
+                            let opts = FileDialogOptions {
+                                title: "选择音频目录".into(),
+                                ..Default::default()
+                            };
+                            tx.open_folder(opts, |s: &mut AppState, res, _| {
+                                if let Ok(Some(path)) = res {
+                                    let p = path.to_string_lossy().to_string();
+                                    s.convert_dir_edit = TextEdit::new(&p);
+                                }
+                            });
+                        })
+                        .child(
+                            text("选择文件夹")
+                                .font(TextStyle::new(11.5, 500.0))
+                                .color(g.text_primary),
+                        ),
+                )
+                .child(if !src_text.is_empty() {
+                    glass_pill(g, false)
+                        .key("convert-clear-src")
+                        .h(26.0)
+                        .px(8.0)
+                        .on_press(|s: &mut AppState| {
+                            s.convert_dir_edit = TextEdit::new("");
+                        })
+                        .child(
+                            text("✕")
+                                .font(TextStyle::new(11.0, 600.0))
+                                .color(g.text_muted),
+                        )
+                } else {
+                    el()
+                }),
+        );
+
     let body = col()
         .w_full()
         .gap(14.0)
+        .child(upload_box)
         .child(
-            text("多平台加密解密与音频批量转码")
-                .font(TextStyle::new(15.0, 600.0))
-                .color(g.text_primary),
-        )
-        .child(
-            text("内置纯 Rust 解密引擎，支持 QQ 音乐 (.mflac/.mgg/.qmc*/.tkm)、酷狗音乐 (.kgm/.kgma/.vpr)、酷我音乐 (.kwm)、网易云音乐 (.ncm) 一键解密还原，并可无缝调用 FFmpeg 转为 M4A / MP3 / FLAC / WAV / WMA / AAC / OGG / OPUS（选择「保持原容器（仅解密）」可无损直出，无需重编码）。")
-                .font(TextStyle::new(12.0, 400.0))
-                .color(g.text_secondary)
-                .wrap()
-                .w_full(),
-        )
-        .child(
-            col()
+            row()
                 .w_full()
-                .gap(6.0)
+                .center_y()
+                .gap(10.0)
                 .child(
-                    row()
-                        .w_full()
-                        .center_y()
-                        .gap(10.0)
-                        .child(
-                            text("来源平台")
-                                .font(TextStyle::new(13.0, 500.0))
-                                .color(g.text_primary)
-                                .w(110.0),
-                        )
-                        .child(plat_pills),
+                    text("来源平台")
+                        .font(TextStyle::new(13.0, 500.0))
+                        .color(g.text_primary)
+                        .w(110.0),
                 )
-                .child(
-                    row()
-                        .w_full()
-                        .center_y()
-                        .gap(10.0)
-                        .child(el().w(110.0))
-                        .child(
-                            text(format!("当前扫描范围：{active_plat_desc}"))
-                                .font(TextStyle::new(11.5, 400.0))
-                                .color(g.text_muted)
-                                .wrap()
-                                .grow(1.0),
-                        ),
-                ),
+                .child(plat_pills),
         )
         .child(
-            col()
-                .key("convert-drop-zone")
+            row()
                 .w_full()
-                .padding(12.0)
-                .gap(8.0)
-                .radius(10.0)
-                .fill(if s.convert_drop_hover {
-                    g.accent_soft
-                } else {
-                    g.surface_sunken
-                })
-                .border(
-                    if s.convert_drop_hover { 1.5 } else { 1.0 },
-                    if s.convert_drop_hover { g.accent } else { g.rim_subtle },
-                )
-                .on_drop_hover(|s: &mut AppState, hovering: bool, _| {
-                    s.convert_drop_hover = hovering;
-                })
-                .on_drop_files(|s: &mut AppState, files: &[std::path::PathBuf], _| {
-                    s.convert_drop_hover = false;
-                    if let Some(first) = files.first() {
-                        let p = first.to_string_lossy().to_string();
-                        s.convert_dir_edit = TextEdit::new(&p);
-                        let name = first
-                            .file_name()
-                            .map(|n| n.to_string_lossy().to_string())
-                            .unwrap_or_else(|| p.clone());
-                        let kind = if first.is_dir() { "目录" } else { "文件" };
-                        s.push_toast_now(format!("已拖入{kind}：{name}"));
-                    }
-                })
+                .center_y()
+                .gap(10.0)
                 .child(
-                    row()
-                        .w_full()
-                        .center_y()
-                        .gap(10.0)
-                        .child(
-                            text("源文件 / 目录")
-                                .font(TextStyle::new(13.0, 500.0))
-                                .color(g.text_primary)
-                                .w(110.0),
-                        )
-                        .child(
-                            TextInput::new(&s.convert_dir_edit)
-                                .label("源文件或目录")
-                                .placeholder("支持直接拖入单个音频文件或整个文件夹，或点击右侧选择")
-                                .width(None)
-                                .on_edit(|s: &mut AppState| &mut s.convert_dir_edit)
-                                .build(k)
-                                .grow(1.0)
-                                .key("convert-dir-input"),
-                        )
-                        .child(
-                            glass_pill(g, false)
-                                .key("convert-pick-file")
-                                .h(32.0)
-                                .px(12.0)
-                                .on_press_tx(|_: &mut AppState, tx: &mut Tx| {
-                                    let opts = FileDialogOptions {
-                                        title: "选择单个音频/加密音乐文件".into(),
-                                        ..Default::default()
-                                    };
-                                    tx.open_file(opts, |s: &mut AppState, res, _| {
-                                        if let Ok(Some(path)) = res {
-                                            let p = path.to_string_lossy().to_string();
-                                            s.convert_dir_edit = TextEdit::new(&p);
-                                        }
-                                    });
-                                })
-                                .child(
-                                    text("选择文件")
-                                        .font(TextStyle::new(12.0, 500.0))
-                                        .color(g.text_primary),
-                                ),
-                        )
-                        .child(
-                            glass_pill(g, false)
-                                .key("convert-pick-dir")
-                                .h(32.0)
-                                .px(12.0)
-                                .on_press_tx(|_: &mut AppState, tx: &mut Tx| {
-                                    let opts = FileDialogOptions {
-                                        title: "选择音频目录".into(),
-                                        ..Default::default()
-                                    };
-                                    tx.open_folder(opts, |s: &mut AppState, res, _| {
-                                        if let Ok(Some(path)) = res {
-                                            let p = path.to_string_lossy().to_string();
-                                            s.convert_dir_edit = TextEdit::new(&p);
-                                        }
-                                    });
-                                })
-                                .child(
-                                    text("选择目录")
-                                        .font(TextStyle::new(12.0, 500.0))
-                                        .color(g.text_primary),
-                                ),
-                        ),
+                    text("手动输入路径")
+                        .font(TextStyle::new(13.0, 500.0))
+                        .color(g.text_primary)
+                        .w(110.0),
                 )
                 .child(
-                    text(if s.convert_drop_hover {
-                        "松开鼠标即可载入拖入的文件或文件夹"
-                    } else {
-                        "提示：可将单个加密/常规音频文件或整个文件夹直接拖入此框中"
-                    })
-                    .font(TextStyle::new(11.0, 400.0))
-                    .color(if s.convert_drop_hover { g.accent } else { g.text_muted })
-                    .pl(120.0),
+                    TextInput::new(&s.convert_dir_edit)
+                        .label("源文件或目录路径")
+                        .placeholder("也可直接粘贴单个音频文件或目录路径")
+                        .width(None)
+                        .on_edit(|s: &mut AppState| &mut s.convert_dir_edit)
+                        .build(k)
+                        .grow(1.0)
+                        .key("convert-dir-input"),
                 ),
         )
         .child(
@@ -557,17 +649,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme, layer: &mut Vec<El>) -> El {
             s.convert_drop_hover = hovering;
         })
         .on_drop_files(|s: &mut AppState, files: &[std::path::PathBuf], _| {
-            s.convert_drop_hover = false;
-            if let Some(first) = files.first() {
-                let p = first.to_string_lossy().to_string();
-                s.convert_dir_edit = TextEdit::new(&p);
-                let name = first
-                    .file_name()
-                    .map(|n| n.to_string_lossy().to_string())
-                    .unwrap_or_else(|| p.clone());
-                let kind = if first.is_dir() { "目录" } else { "文件" };
-                s.push_toast_now(format!("已拖入{kind}：{name}"));
-            }
+            s.handle_convert_drop_files(files);
         })
         .child(scrollable_box("convert-scroll", k, body));
 
