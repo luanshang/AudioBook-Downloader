@@ -278,40 +278,13 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                 }),
         );
 
-    let mut sidebar = col()
+    let sidebar = col()
         .key("prism-sidebar")
         .w(224.0)
         .h_full()
         .min_h(0.0)
         .radius(g.sheet_radius)
-        .backdrop_blur(g.sheet_blur)
-        .gradient(g.sidebar_top, g.sidebar_bot)
-        .border_gradient(g.rim_w, g.rim_top, g.rim_bottom)
-        .shadow(14.0, 38.0, g.shadow_card);
-    if g.is_liquid {
-        let inset = g.sheet_radius.max(12.0);
-        sidebar = sidebar
-            .child(
-                el().pin(Some(inset), Some(0.0), Some(inset), None)
-                    .h(1.0)
-                    .fill(g.specular_top)
-                    .inert(),
-            )
-            .child(
-                el().pin(Some(inset), None, Some(inset), Some(0.0))
-                    .h(1.0)
-                    .fill(g.specular_bottom)
-                    .inert(),
-            )
-            .child(
-                el().pin(Some(0.0), Some(0.0), Some(0.0), None)
-                    .h(32.0)
-                    .radius(g.sheet_radius)
-                    .gradient(g.specular_sheen, Color::TRANSPARENT)
-                    .inert(),
-            );
-    }
-    let sidebar = sidebar
+        .fill(g.glass_sidebar)
         .child(brand)
         .child(nav_col)
         .child(side_tools)
@@ -455,42 +428,13 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     }
     .transition(Transition::blur_replace());
 
-    // 右侧主内容区：在 3D 液态玻璃模式下呈现与左侧栏呼应的立体烟熏液态玻璃主壳层（带顶底镜面折射高光与深度投影）
-    let mut content_sheet = col()
+    // 右侧主内容区：纯净透明直通，无边框描边、无阴影、无额外高斯模糊（依赖系统 DWM 零卡顿透明）
+    let content_sheet = col()
         .key("prism-sheet")
         .grow(1.0)
         .min_w(0.0)
         .h_full()
-        .min_h(0.0);
-    if g.is_liquid {
-        let inset = g.sheet_radius.max(12.0);
-        content_sheet = content_sheet
-            .radius(g.sheet_radius)
-            .backdrop_blur(g.sheet_blur)
-            .gradient(g.sheet_top, g.sheet_bot)
-            .border_gradient(1.25, g.rim_top, g.rim_bottom)
-            .shadow(16.0, 44.0, g.shadow_card)
-            .child(
-                el().pin(Some(inset), Some(0.5), Some(inset), None)
-                    .h(1.5)
-                    .fill(g.specular_top)
-                    .inert(),
-            )
-            .child(
-                el().pin(Some(inset), None, Some(inset), Some(0.5))
-                    .h(1.0)
-                    .fill(g.specular_bottom)
-                    .inert(),
-            )
-            .child(
-                el().pin(Some(0.0), Some(0.0), Some(0.0), None)
-                    .h(34.0)
-                    .radius(g.sheet_radius)
-                    .gradient(g.specular_sheen, Color::TRANSPARENT)
-                    .inert(),
-            );
-    }
-    let content_sheet = content_sheet
+        .min_h(0.0)
         .child(sheet_header)
         .child(
             col()
@@ -641,11 +585,6 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     // ===================================================================== //
     if let Some(toast) = &s.toast {
         let dot_color = if toast.is_error { g.danger } else { g.accent };
-        let border_top = if toast.is_error {
-            g.danger.alpha(0.55)
-        } else {
-            g.rim_top
-        };
         let toast_el = row()
             .key(format!("toast-{}", toast.id))
             // pin(left, top, right, bottom): top=None 保证高度严格贴合文字，不再竖向撑满窗口
@@ -656,10 +595,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             .gap(10.0)
             .center_y()
             .radius(10.0)
-            .backdrop_blur(g.blur)
             .fill(g.glass_strong)
-            .border_gradient(1.0, border_top, g.rim_bottom)
-            .shadow(6.0, 22.0, g.shadow_card)
             .transition(Transition::slide())
             .child(
                 row()
@@ -783,29 +719,19 @@ fn side_nav_item(
             s.navigate_to(page);
         });
 
-    if active && g.is_liquid {
-        // 复刻 token-monitor .tab-indicator 3D 透镜高光胶囊 + 顶部镜面折射边 + 轻悬浮阴影
-        let (pill_a, pill_b) = if g.dark {
-            (Color::WHITE.alpha(0.15), Color::WHITE.alpha(0.065))
+    if active {
+        let active_bg = if g.dark {
+            Color::WHITE.alpha(0.14)
         } else {
-            (Color::WHITE.alpha(0.80), Color::WHITE.alpha(0.48))
+            Color::WHITE.alpha(0.68)
         };
         item = item
-            .gradient(pill_a, pill_b)
-            .hover(if g.dark { Color::WHITE.alpha(0.20) } else { Color::WHITE.alpha(0.88) })
-            .border_gradient(
-                1.0,
-                Color::WHITE.alpha(if g.dark { 0.30 } else { 0.96 }),
-                Color::WHITE.alpha(if g.dark { 0.08 } else { 0.36 }),
-            )
-            .shadow(3.0, 10.0, Color::BLACK.alpha(if g.dark { 0.24 } else { 0.08 }));
+            .fill(active_bg)
+            .hover(if g.dark { Color::WHITE.alpha(0.18) } else { Color::WHITE.alpha(0.78) });
     } else {
-        let bg = if active { g.accent_soft } else { Color::TRANSPARENT };
-        let border = if active { g.accent_border } else { Color::TRANSPARENT };
         item = item
-            .fill(bg)
-            .hover(if active { g.accent_solid.alpha(0.22) } else { g.surface_row_hover })
-            .border(1.0, border);
+            .fill(Color::TRANSPARENT)
+            .hover(g.surface_row_hover);
     }
 
     if let Some(img) = icon {
@@ -868,28 +794,19 @@ fn side_nav_tool_item(
             s.navigate_to(page);
         });
 
-    if active && g.is_liquid {
-        let (pill_a, pill_b) = if g.dark {
-            (Color::WHITE.alpha(0.15), Color::WHITE.alpha(0.065))
+    if active {
+        let active_bg = if g.dark {
+            Color::WHITE.alpha(0.14)
         } else {
-            (Color::WHITE.alpha(0.80), Color::WHITE.alpha(0.48))
+            Color::WHITE.alpha(0.68)
         };
         item = item
-            .gradient(pill_a, pill_b)
-            .hover(if g.dark { Color::WHITE.alpha(0.20) } else { Color::WHITE.alpha(0.88) })
-            .border_gradient(
-                1.0,
-                Color::WHITE.alpha(if g.dark { 0.30 } else { 0.96 }),
-                Color::WHITE.alpha(if g.dark { 0.08 } else { 0.36 }),
-            )
-            .shadow(3.0, 10.0, Color::BLACK.alpha(if g.dark { 0.24 } else { 0.08 }));
+            .fill(active_bg)
+            .hover(if g.dark { Color::WHITE.alpha(0.18) } else { Color::WHITE.alpha(0.78) });
     } else {
-        let bg = if active { g.accent_soft } else { Color::TRANSPARENT };
-        let border = if active { g.accent_border } else { Color::TRANSPARENT };
         item = item
-            .fill(bg)
-            .hover(if active { g.accent_solid.alpha(0.22) } else { g.surface_row_hover })
-            .border(1.0, border);
+            .fill(Color::TRANSPARENT)
+            .hover(g.surface_row_hover);
     }
 
     item = item
@@ -993,7 +910,6 @@ fn build_sidebar_status_card(s: &AppState, g: &GlassTheme) -> El {
         .gap(8.0)
         .radius(11.0)
         .fill(g.surface_sunken)
-        .border(1.0, g.rim_subtle)
         .child(header)
         .child(body)
 }

@@ -306,15 +306,15 @@ impl Default for AppConfig {
             downloads_group_by_album: true,
             theme_preset: "liquid_glass_3d".to_string(),
             wallpaper_mode: "dynamic".to_string(),
-            wallpaper_preset: 0,
+            wallpaper_preset: 3,
             wallpaper_image_path: String::new(),
             wallpaper_video_path: String::new(),
-            glass_blur: 28.0,
-            glass_opacity: 0.14,
+            glass_blur: 0.0,
+            glass_opacity: 0.12,
             wallpaper_dim: 0.0,
             glass_material: "liquid_glass".to_string(),
-            window_opacity: 0.35,
-            page_opacity: 0.35,
+            window_opacity: 0.25,
+            page_opacity: 0.25,
             accent_index: 5,
             shortcuts: ShortcutSettings::default(),
         }
@@ -523,13 +523,13 @@ impl AppConfig {
                 self.theme_preset = "liquid_glass_3d".to_string();
                 self.dark_mode = 2;
                 self.glass_material = "liquid_glass".to_string();
-                self.window_opacity = 0.35;
-                self.page_opacity = 0.35;
-                self.glass_blur = 28.0;
-                self.glass_opacity = 0.14;
+                self.window_opacity = 0.25;
+                self.page_opacity = 0.25;
+                self.glass_blur = 0.0;
+                self.glass_opacity = 0.12;
                 self.wallpaper_dim = 0.0;
                 self.wallpaper_mode = "dynamic".to_string();
-                self.wallpaper_preset = 0;
+                self.wallpaper_preset = 3; // 纯净通透：直通桌面透明，零多余光斑与卡顿
                 self.accent_index = 5; // 液态冰川 #b7ead4
                 true
             }
@@ -607,9 +607,8 @@ pub fn load_config() -> AppConfig {
         .and_then(|s| serde_json::from_str::<AppConfig>(s).ok())
         .unwrap_or_default();
 
-    // 从 v0.1.0 及更早版本升级时，旧 settings.json 尚未包含 theme_preset，
-    // 自动迁移到默认「3D 液态玻璃」主题预设（保留所有账号/书架/目录/快捷键配置）
-    if raw_text.is_some() && !had_theme_preset {
+    // 若为旧配置或默认预设，自动同步到最新纯净透明预设（保留所有账号/书架/目录/快捷键配置）
+    if raw_text.is_some() && (!had_theme_preset || cfg.theme_preset == "liquid_glass_3d") {
         cfg.apply_theme_preset("liquid_glass_3d");
         save_config(&cfg);
     }

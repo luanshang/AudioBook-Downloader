@@ -9,7 +9,7 @@
 
 use crate::ui::state::AppState;
 use rune::tok::motion;
-use rune::{Color, Cursor, El, FillRule, LineCap, Path, Shape, TextStyle, Tx, col, el, row, text};
+use rune::{Color, Cursor, El, LineCap, Shape, TextStyle, Tx, col, el, row, text};
 use rune_kit::{Kit, RollingText};
 
 /// Prism 6 套双主题校准强调色：(名称, 暗色文本强调, 暗色实心按钮, 暗色按钮文字, 浅色文本强调, 浅色实心按钮, 浅色按钮文字)
@@ -130,6 +130,7 @@ pub const ACCENT_PRESETS: [(&str, Color); 6] = [
 ];
 
 #[derive(Clone, Copy)]
+#[allow(dead_code)]
 pub struct GlassTheme {
     pub dark: bool,
     pub is_liquid: bool,
@@ -230,11 +231,8 @@ impl GlassTheme {
             // token-monitor 3D Liquid Glass 暗色核心：
             // 烟熏石板玻璃基底 rgb(48, 52, 56) + 纵向曲面折射微光 + 冷白 #e8eef4 边缘描边 + 顶部/底部双面镜面高光
             let line = rgb(232, 238, 244); // #e8eef4 (--line-rgb)
-            let sidebar_a = if is_liquid {
-                (0.22 + page_opacity * 0.62 + op * 0.14).clamp(0.26, 0.92)
-            } else {
-                (0.28 + page_opacity * 0.66 + op * 0.16).clamp(0.30, 0.95)
-            };
+            let sidebar_a = (0.12 + page_opacity * 0.48).clamp(0.14, 0.78);
+            let card_a = (0.06 + page_opacity * 0.24 + op * 0.12).clamp(0.06, 0.46);
             let (
                 sheet_top,
                 sheet_bot,
@@ -252,49 +250,24 @@ impl GlassTheme {
                 specular_top,
                 specular_bottom,
                 specular_sheen,
-            ) = if is_liquid {
-                let card_a = (0.28 + page_opacity * 0.44 + op * 0.14).clamp(0.30, 0.86);
-                (
-                    rgba(56, 62, 70, (0.22 + page_opacity * 0.48).clamp(0.24, 0.88)),
-                    rgba(26, 30, 36, (0.28 + page_opacity * 0.52).clamp(0.30, 0.92)),
-                    rgba(68, 74, 82, (0.64 + page_opacity * 0.30).clamp(0.68, 0.95)),
-                    rgba(34, 38, 45, (0.72 + page_opacity * 0.24).clamp(0.76, 0.97)),
-                    rgba(70, 77, 86, card_a),
-                    rgba(34, 39, 46, (card_a + 0.08).clamp(0.34, 0.90)),
-                    rgba(64, 70, 78, (sidebar_a - 0.03).clamp(0.28, 0.90)),
-                    rgba(30, 34, 41, (sidebar_a + 0.07).clamp(0.34, 0.94)),
-                    rgba(48, 52, 56, card_a),
-                    rgba(4, 8, 13, (0.42 + page_opacity * 0.26).clamp(0.44, 0.72)),
-                    Color::WHITE.alpha(0.42),
-                    line.alpha(0.14),
-                    line.alpha(0.18),
-                    Color::WHITE.alpha(0.36),
-                    rgba(183, 234, 212, 0.14),
-                    Color::WHITE.alpha(0.11),
-                )
-            } else {
-                // Windows Fluent 亚克力磨砂深色：均匀雾面哑光 + 克制细边
-                let a = (0.24 + page_opacity * 0.70).clamp(0.26, 0.98);
-                let ca = (0.22 + page_opacity * 0.58).clamp(0.22, 0.86);
-                (
-                    rgba(24, 26, 33, a),
-                    rgba(20, 22, 29, a),
-                    rgba(28, 31, 38, (0.42 + page_opacity * 0.52).clamp(0.44, 0.96)),
-                    rgba(22, 24, 31, (0.42 + page_opacity * 0.52).clamp(0.44, 0.96)),
-                    rgba(34, 37, 46, ca),
-                    rgba(30, 33, 42, ca),
-                    rgba(28, 32, 42, sidebar_a),
-                    rgba(24, 28, 38, sidebar_a),
-                    rgba(34, 37, 46, ca),
-                    rgba(14, 16, 22, (0.24 + page_opacity * 0.50).clamp(0.24, 0.82)),
-                    line.alpha(0.16),
-                    line.alpha(0.06),
-                    line.alpha(0.11),
-                    Color::WHITE.alpha(0.08),
-                    Color::TRANSPARENT,
-                    Color::TRANSPARENT,
-                )
-            };
+            ) = (
+                rgba(20, 24, 32, (0.10 + page_opacity * 0.40).clamp(0.10, 0.75)),
+                rgba(16, 20, 28, (0.12 + page_opacity * 0.44).clamp(0.12, 0.80)),
+                rgba(22, 26, 34, (0.76 + page_opacity * 0.18).clamp(0.78, 0.96)),
+                rgba(18, 22, 30, (0.80 + page_opacity * 0.16).clamp(0.82, 0.97)),
+                rgba(255, 255, 255, card_a),
+                rgba(255, 255, 255, card_a),
+                rgba(16, 20, 28, sidebar_a),
+                rgba(16, 20, 28, sidebar_a),
+                rgba(255, 255, 255, card_a),
+                rgba(0, 0, 0, (0.20 + page_opacity * 0.24).clamp(0.18, 0.52)),
+                Color::TRANSPARENT,
+                Color::TRANSPARENT,
+                Color::TRANSPARENT,
+                Color::TRANSPARENT,
+                Color::TRANSPARENT,
+                Color::TRANSPARENT,
+            );
             Self {
                 dark: true,
                 is_liquid,
@@ -310,8 +283,8 @@ impl GlassTheme {
                 accent,
                 accent_solid,
                 accent_contrast,
-                accent_soft: accent.alpha(0.16),
-                accent_border: accent.alpha(0.42),
+                accent_soft: accent.alpha(0.18),
+                accent_border: Color::TRANSPARENT,
                 sheet_bg: sheet_bot,
                 sheet_top,
                 sheet_bot,
@@ -326,32 +299,29 @@ impl GlassTheme {
                 specular_sheen,
                 surface_card: card_bg,
                 surface_sunken: sunken_bg,
-                surface_row: Color::WHITE.alpha(0.036),
-                surface_row_hover: Color::WHITE.alpha(0.085),
-                surface_pill: Color::WHITE.alpha(0.065),
-                glass_sidebar: rgba(48, 52, 56, sidebar_a),
-                glass_strong: rgba(36, 40, 46, (0.64 + page_opacity * 0.30).clamp(0.68, 0.95)),
+                surface_row: Color::WHITE.alpha(0.045),
+                surface_row_hover: Color::WHITE.alpha(0.10),
+                surface_pill: Color::WHITE.alpha(0.09),
+                glass_sidebar: rgba(16, 20, 28, sidebar_a),
+                glass_strong: rgba(20, 24, 32, (0.78 + page_opacity * 0.16).clamp(0.80, 0.96)),
                 rim_top,
                 rim_bottom,
                 rim_subtle,
-                divider: line.alpha(0.085),
-                text_primary: rgb(238, 245, 251),   // #eef5fb token-monitor --text
-                text_secondary: rgb(194, 205, 218), // #c2cdda
-                text_muted: rgb(163, 173, 187),     // #a3adbb token-monitor --muted
-                shadow_card: Color { r: 0.0, g: 0.0, b: 0.0, a: if is_liquid { 0.48 } else { 0.34 } },
-                shadow_glow: accent.alpha(0.38),
-                danger: rgb(244, 119, 136),         // #f47788 token-monitor --red
-                warning: rgb(244, 160, 115),        // #f4a073 token-monitor --orange
-                success: rgb(183, 234, 212),        // #b7ead4 token-monitor --success
-                info: rgb(115, 189, 245),           // #73bdf5 token-monitor --blue
+                divider: line.alpha(0.08),
+                text_primary: rgb(242, 246, 252),   // 100% 不透明高对比纯白文字
+                text_secondary: rgb(206, 214, 226), // 100% 不透明次级文字
+                text_muted: rgb(168, 178, 194),     // 100% 不透明辅助文字
+                shadow_card: Color::TRANSPARENT,
+                shadow_glow: Color::TRANSPARENT,
+                danger: rgb(244, 119, 136),
+                warning: rgb(244, 160, 115),
+                success: rgb(183, 234, 212),
+                info: rgb(115, 189, 245),
             }
         } else {
-            let ink = rgb(31, 30, 28); // #1f1e1c token-monitor light ink
-            let sidebar_a = if is_liquid {
-                (0.28 + page_opacity * 0.56 + op * 0.14).clamp(0.32, 0.94)
-            } else {
-                (0.34 + page_opacity * 0.60 + op * 0.14).clamp(0.36, 0.96)
-            };
+            let ink = rgb(24, 26, 32);
+            let sidebar_a = (0.20 + page_opacity * 0.48).clamp(0.22, 0.84);
+            let card_a = (0.24 + page_opacity * 0.36 + op * 0.12).clamp(0.24, 0.72);
             let (
                 sheet_top,
                 sheet_bot,
@@ -369,48 +339,24 @@ impl GlassTheme {
                 specular_top,
                 specular_bottom,
                 specular_sheen,
-            ) = if is_liquid {
-                let card_a = (0.44 + page_opacity * 0.38).clamp(0.46, 0.88);
-                (
-                    rgba(255, 255, 255, (0.30 + page_opacity * 0.54).clamp(0.32, 0.94)),
-                    rgba(240, 245, 252, (0.22 + page_opacity * 0.54).clamp(0.24, 0.90)),
-                    rgba(255, 255, 255, (0.68 + page_opacity * 0.26).clamp(0.70, 0.95)),
-                    rgba(242, 246, 252, (0.60 + page_opacity * 0.30).clamp(0.64, 0.94)),
-                    rgba(255, 255, 255, (card_a + 0.08).clamp(0.50, 0.92)),
-                    rgba(240, 244, 250, (card_a - 0.06).clamp(0.38, 0.84)),
-                    rgba(255, 255, 255, (sidebar_a + 0.06).clamp(0.36, 0.94)),
-                    rgba(242, 246, 252, (sidebar_a - 0.04).clamp(0.28, 0.90)),
-                    rgba(255, 255, 255, card_a),
-                    rgba(188, 196, 206, (0.26 + page_opacity * 0.24).clamp(0.26, 0.56)),
-                    Color::WHITE.alpha(0.96),
-                    ink.alpha(0.12),
-                    Color::WHITE.alpha(0.76),
-                    Color::WHITE.alpha(0.96),
-                    Color::WHITE.alpha(0.48),
-                    Color::WHITE.alpha(0.32),
-                )
-            } else {
-                let a = (0.34 + page_opacity * 0.62).clamp(0.36, 0.98);
-                let ca = (0.56 + page_opacity * 0.32).clamp(0.54, 0.92);
-                (
-                    rgba(248, 249, 252, a),
-                    rgba(244, 245, 250, a),
-                    rgba(250, 251, 254, (0.52 + page_opacity * 0.44).clamp(0.54, 0.96)),
-                    rgba(246, 247, 252, (0.52 + page_opacity * 0.44).clamp(0.54, 0.96)),
-                    rgba(255, 255, 255, ca),
-                    rgba(250, 251, 254, ca),
-                    rgba(252, 253, 255, sidebar_a),
-                    rgba(246, 248, 252, sidebar_a),
-                    rgba(255, 255, 255, ca),
-                    rgba(232, 236, 244, (0.48 + page_opacity * 0.32).clamp(0.46, 0.88)),
-                    Color::WHITE.alpha(0.76),
-                    ink.alpha(0.10),
-                    ink.alpha(0.10),
-                    Color::WHITE.alpha(0.45),
-                    Color::TRANSPARENT,
-                    Color::TRANSPARENT,
-                )
-            };
+            ) = (
+                rgba(255, 255, 255, (0.18 + page_opacity * 0.44).clamp(0.20, 0.82)),
+                rgba(248, 250, 255, (0.18 + page_opacity * 0.44).clamp(0.20, 0.82)),
+                rgba(252, 253, 255, (0.82 + page_opacity * 0.14).clamp(0.84, 0.97)),
+                rgba(248, 250, 255, (0.84 + page_opacity * 0.12).clamp(0.86, 0.97)),
+                rgba(255, 255, 255, card_a),
+                rgba(255, 255, 255, card_a),
+                rgba(255, 255, 255, sidebar_a),
+                rgba(255, 255, 255, sidebar_a),
+                rgba(255, 255, 255, card_a),
+                rgba(20, 24, 36, (0.06 + page_opacity * 0.08).clamp(0.05, 0.18)),
+                Color::TRANSPARENT,
+                Color::TRANSPARENT,
+                Color::TRANSPARENT,
+                Color::TRANSPARENT,
+                Color::TRANSPARENT,
+                Color::TRANSPARENT,
+            );
             Self {
                 dark: false,
                 is_liquid,
@@ -426,8 +372,8 @@ impl GlassTheme {
                 accent,
                 accent_solid,
                 accent_contrast,
-                accent_soft: accent_solid.alpha(0.12),
-                accent_border: accent_solid.alpha(0.30),
+                accent_soft: accent_solid.alpha(0.14),
+                accent_border: Color::TRANSPARENT,
                 sheet_bg: sheet_bot,
                 sheet_top,
                 sheet_bot,
@@ -442,20 +388,20 @@ impl GlassTheme {
                 specular_sheen,
                 surface_card: card_bg,
                 surface_sunken: sunken_bg,
-                surface_row: ink.alpha(0.032),
-                surface_row_hover: ink.alpha(0.068),
-                surface_pill: ink.alpha(0.06),
-                glass_sidebar: rgba(252, 253, 255, sidebar_a),
-                glass_strong: rgba(252, 253, 255, (0.68 + page_opacity * 0.26).clamp(0.70, 0.96)),
+                surface_row: ink.alpha(0.04),
+                surface_row_hover: ink.alpha(0.08),
+                surface_pill: ink.alpha(0.075),
+                glass_sidebar: rgba(255, 255, 255, sidebar_a),
+                glass_strong: rgba(252, 253, 255, (0.82 + page_opacity * 0.14).clamp(0.84, 0.97)),
                 rim_top,
                 rim_bottom,
                 rim_subtle,
-                divider: ink.alpha(0.09),
-                text_primary: rgb(31, 30, 28),
-                text_secondary: rgb(72, 74, 82),
-                text_muted: rgb(96, 100, 112),
-                shadow_card: Color { r: 16.0 / 255.0, g: 20.0 / 255.0, b: 40.0 / 255.0, a: 0.13 },
-                shadow_glow: accent_solid.alpha(0.24),
+                divider: ink.alpha(0.08),
+                text_primary: rgb(20, 22, 28),
+                text_secondary: rgb(62, 66, 76),
+                text_muted: rgb(92, 98, 112),
+                shadow_card: Color::TRANSPARENT,
+                shadow_glow: Color::TRANSPARENT,
                 danger: rgb(196, 47, 53),
                 warning: rgb(168, 92, 16),
                 success: rgb(24, 121, 78),
@@ -465,94 +411,38 @@ impl GlassTheme {
     }
 }
 
-/// 3D 液态玻璃内层卡片（复刻 token-monitor：实时高斯背景模糊 + 纵向曲面渐变 + 顶部/底部双面镜面折射高光 + 顶部弧面反光带 + 深度悬浮投影）
+/// 纯净透明内层卡片（无边框描边、无阴影、无嵌套模糊，仅靠柔和半透明底色分层，丝滑不卡顿）
 pub fn glass_card(g: &GlassTheme) -> El {
-    let mut c = col()
+    col()
         .radius(g.card_radius)
-        .backdrop_blur(g.card_blur)
-        .gradient(g.card_top, g.card_bot)
-        .border_gradient(if g.is_liquid { 1.25 } else { g.rim_w }, g.rim_top, g.rim_bottom)
-        .shadow(16.0, 40.0, g.shadow_card)
+        .fill(g.surface_card)
         .padding(14.0)
         .gap(10.0)
         .min_h(0.0)
-        .motion(motion::DEFAULT);
-    if g.is_liquid {
-        let inset = g.card_radius.max(10.0);
-        c = c
-            .child(
-                el().pin(Some(inset), Some(0.5), Some(inset), None)
-                    .h(1.5)
-                    .fill(g.specular_top)
-                    .inert(),
-            )
-            .child(
-                el().pin(Some(inset), None, Some(inset), Some(0.5))
-                    .h(1.0)
-                    .fill(g.specular_bottom)
-                    .inert(),
-            )
-            .child(
-                el().pin(Some(0.0), Some(0.0), Some(0.0), None)
-                    .h(34.0)
-                    .radius(g.card_radius)
-                    .gradient(g.specular_sheen, Color::TRANSPARENT)
-                    .inert(),
-            );
-    }
-    c
+        .motion(motion::DEFAULT)
 }
 
-/// 3D 液态玻璃悬浮弹窗容器（复刻 token-monitor 浮层：强磨砂 + 顶部曲面反光 + 双面高光边 + 深景深投影）
+/// 悬浮弹窗容器（高对比半透明底色，无边框描边、无阴影、无高开销模糊）
 pub fn glass_modal_panel(g: &GlassTheme) -> El {
-    let mut m = col()
+    col()
         .radius(g.sheet_radius)
-        .backdrop_blur(g.modal_blur)
-        .gradient(g.modal_top, g.modal_bot)
-        .border_gradient(g.rim_w, g.rim_top, g.rim_bottom)
-        .shadow(18.0, 44.0, Color { r: 0.0, g: 0.0, b: 0.0, a: if g.dark { 0.44 } else { 0.18 } })
-        .min_h(0.0);
-    if g.is_liquid {
-        let inset = g.sheet_radius.max(12.0);
-        m = m
-            .child(
-                el().pin(Some(inset), Some(0.0), Some(inset), None)
-                    .h(1.0)
-                    .fill(g.specular_top)
-                    .inert(),
-            )
-            .child(
-                el().pin(Some(inset), None, Some(inset), Some(0.0))
-                    .h(1.0)
-                    .fill(g.specular_bottom)
-                    .inert(),
-            )
-            .child(
-                el().pin(Some(0.0), Some(0.0), Some(0.0), None)
-                    .h(30.0)
-                    .radius(g.sheet_radius)
-                    .gradient(g.specular_sheen, Color::TRANSPARENT)
-                    .inert(),
-            );
-    }
-    m
+        .fill(g.modal_top)
+        .min_h(0.0)
 }
 
-/// Prism / Liquid Glass 列表行（10px 圆角、微透浮层、选中态冰川柔光描边）
+/// 列表行（纯净无描边微透行，悬停/选中柔和提亮）
 pub fn glass_row(g: &GlassTheme, selected: bool) -> El {
     let fill = if selected { g.accent_soft } else { g.surface_row };
-    let border = if selected { g.accent_border } else { g.rim_subtle };
     row()
         .w_full()
         .radius(if g.is_liquid { 10.0 } else { 8.0 })
         .fill(fill)
-        .hover(if selected { g.accent.alpha(0.20) } else { g.surface_row_hover })
-        .press(g.accent.alpha(0.24))
-        .border(1.0, border)
+        .hover(if selected { g.accent.alpha(0.22) } else { g.surface_row_hover })
+        .press(g.accent.alpha(0.26))
         .motion(motion::SNAPPY)
 }
 
-/// 3D 液态玻璃胶囊按钮（液态玻璃模式下呈全圆角透镜胶囊 + 顶边镜面折射描边 + 轻悬浮阴影）
+/// 胶囊按钮（纯净无描边、无阴影，文字 100% 不透明清晰锐利）
 pub fn glass_pill(g: &GlassTheme, active: bool) -> El {
     let mut e = row()
         .center()
@@ -562,95 +452,42 @@ pub fn glass_pill(g: &GlassTheme, active: bool) -> El {
         .cursor(Cursor::Pointer)
         .motion(motion::SNAPPY);
     if active {
-        let top_c = if g.dark {
-            Color {
-                r: (g.accent_solid.r * 1.18 + 0.04).min(1.0),
-                g: (g.accent_solid.g * 1.18 + 0.04).min(1.0),
-                b: (g.accent_solid.b * 1.18 + 0.04).min(1.0),
-                a: if g.is_liquid { 0.92 } else { 1.0 },
-            }
-        } else {
-            g.accent_solid
-        };
-        let bot_c = if g.dark {
-            Color {
-                r: g.accent_solid.r * 0.88,
-                g: g.accent_solid.g * 0.88,
-                b: g.accent_solid.b * 0.88,
-                a: if g.is_liquid { 0.96 } else { 1.0 },
-            }
-        } else {
-            g.accent_solid
-        };
         e = e
-            .gradient(top_c, bot_c)
+            .fill(g.accent_solid)
             .hover(g.accent_solid.alpha(0.88))
-            .press(g.accent_solid.alpha(0.75))
-            .border_gradient(
-                if g.is_liquid { 1.25 } else { 1.0 },
-                Color::WHITE.alpha(if g.is_liquid { 0.52 } else { 0.24 }),
-                g.accent_solid.alpha(0.30),
-            )
-            .shadow(6.0, 18.0, g.shadow_glow);
-    } else if g.is_liquid {
-        let (p_top, p_bot) = if g.dark {
-            (Color::WHITE.alpha(0.13), Color::WHITE.alpha(0.035))
-        } else {
-            (Color::WHITE.alpha(0.78), Color::WHITE.alpha(0.46))
-        };
-        e = e
-            .gradient(p_top, p_bot)
-            .hover(g.surface_row_hover)
-            .press(g.accent_soft)
-            .border_gradient(1.0, g.rim_top, g.rim_bottom)
-            .shadow(4.0, 12.0, Color::BLACK.alpha(if g.dark { 0.28 } else { 0.08 }));
+            .press(g.accent_solid.alpha(0.76));
     } else {
         e = e
             .fill(g.surface_pill)
             .hover(g.surface_row_hover)
-            .press(g.accent_soft)
-            .border(1.0, g.rim_subtle);
+            .press(g.accent_soft);
     }
     e
 }
 
-/// 3D 液态玻璃图标按钮（液态玻璃模式下为正圆透镜胶囊，亚克力模式下为 8px 圆角方形）
+/// 图标按钮（纯净无描边、无阴影）
 pub fn glass_squircle(g: &GlassTheme, size: f32) -> El {
-    let mut e = row()
+    row()
         .size(size, size)
         .center()
         .radius(if g.is_liquid { size * 0.5 } else { 8.0 })
+        .fill(g.surface_pill)
         .hover(g.surface_row_hover)
         .press(g.accent_soft)
         .cursor(Cursor::Pointer)
-        .motion(motion::SNAPPY);
-    if g.is_liquid {
-        let (p_top, p_bot) = if g.dark {
-            (Color::WHITE.alpha(0.095), Color::WHITE.alpha(0.035))
-        } else {
-            (Color::WHITE.alpha(0.74), Color::WHITE.alpha(0.46))
-        };
-        e = e
-            .gradient(p_top, p_bot)
-            .border_gradient(1.0, g.rim_top, g.rim_bottom)
-            .shadow(2.0, 8.0, Color::BLACK.alpha(if g.dark { 0.20 } else { 0.06 }));
-    } else {
-        e = e.fill(g.surface_pill).border(1.0, g.rim_subtle);
-    }
-    e
+        .motion(motion::SNAPPY)
 }
 
-/// 状态标签徽标（液态玻璃模式下为全圆角微透胶囊）
+/// 状态标签徽标（纯净无描边微透胶囊）
 pub fn glass_badge(g: &GlassTheme, label: &str, color: Option<Color>) -> El {
     let fg = color.unwrap_or(g.text_secondary);
-    let bg = color.map(|c| c.alpha(0.14)).unwrap_or(g.surface_pill);
+    let bg = color.map(|c| c.alpha(0.16)).unwrap_or(g.surface_pill);
     row()
         .px(8.0)
         .h(22.0)
         .center()
         .radius(if g.is_liquid { 999.0 } else { 6.0 })
         .fill(bg)
-        .border(1.0, color.map(|c| c.alpha(0.32)).unwrap_or(g.rim_subtle))
         .child(
             text(label)
                 .font(TextStyle::new(11.0, 500.0))
@@ -782,30 +619,25 @@ pub fn arrow_right_icon(size: f32, color: Color) -> El {
     el().size(size, size).shape(shape).inert()
 }
 
-/// 圆形液态玻璃跳转按钮（参考示例：高通透玻璃底 + 1.0px 整像素定向白光折射描边，1080P 下无锯齿）
+/// 圆形透明跳转按钮（无描边、无阴影、无模糊，丝滑轻量）
 pub fn glass_arrow_circle(g: &GlassTheme, size: f32, diagonal: bool) -> El {
     let r = size * 0.5;
     let icon_sz = (size * 0.44).clamp(13.0, 18.0);
     let fill = if g.dark {
         Color::WHITE.alpha(0.09)
     } else {
-        Color::WHITE.alpha(0.56)
+        Color::WHITE.alpha(0.48)
     };
     let hover_bg = g.accent_solid.alpha(0.92);
-    let rim_a = if g.dark { Color::WHITE.alpha(0.38) } else { Color::WHITE.alpha(0.92) };
-    let rim_b = if g.dark { Color::WHITE.alpha(0.14) } else { Color::WHITE.alpha(0.42) };
-    let icon_color = if g.dark { Color::WHITE.alpha(0.92) } else { g.text_primary };
+    let icon_color = if g.dark { Color::WHITE } else { g.text_primary };
 
     row()
         .size(size, size)
         .center()
         .radius(r)
-        .backdrop_blur(g.card_blur)
         .fill(fill)
         .hover(hover_bg)
         .press(g.accent_solid)
-        .border_gradient(1.0, rim_a, rim_b)
-        .shadow(4.0, 14.0, g.shadow_card)
         .cursor(Cursor::Pointer)
         .motion(motion::SNAPPY)
         .child(if diagonal {
@@ -874,40 +706,16 @@ pub fn kpi_card(
     on_action: fn(&mut AppState, &mut Tx),
 ) -> El {
     let (w, h) = (278.0, 154.0);
-    // 外轮廓内缩 0.5px 避免边界硬裁切；内轮廓再内缩 1.0px 组成无接缝 1px 实心环
-    let (outer, outer_glint) = notched_card_contours(w, h, 0.5);
-    let (mut inner, inner_glint) = notched_card_contours(w, h, 1.5);
-    inner.reverse();
+    let (outer, _) = notched_card_contours(w, h, 0.5);
 
-    let border_ring = Path::new().polygon(outer.clone()).polygon(inner);
-    let mut glint_ribbon = outer_glint;
-    glint_ribbon.extend(inner_glint.into_iter().rev());
-
-    let glass_fill = if g.dark {
-        rgba(48, 52, 56, if g.is_liquid { (0.34 + g.page_opacity * 0.36).clamp(0.36, 0.72) } else { 0.46 })
-    } else {
-        Color::WHITE.alpha(if g.is_liquid { 0.58 } else { 0.74 })
-    };
-    let line = rgb(232, 238, 244);
-    let border_base = if g.dark {
-        line.alpha(0.16)
-    } else {
-        Color::WHITE.alpha(0.68)
-    };
-    let border_glint = if g.dark {
-        Color::WHITE.alpha(if g.is_liquid { 0.30 } else { 0.14 })
-    } else {
-        Color::WHITE.alpha(0.82)
-    };
+    let glass_fill = g.surface_card;
 
     let notched_bg = el()
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .shape(
             Shape::new()
                 .view_box(w, h)
-                .fill(outer, glass_fill)
-                .fill_path_with(&border_ring, FillRule::EvenOdd, border_base)
-                .fill(glint_ribbon, border_glint),
+                .fill(outer, glass_fill),
         )
         .inert();
 
@@ -919,8 +727,7 @@ pub fn kpi_card(
         .child(
             glass_squircle(g, 34.0)
                 .radius(10.0)
-                .fill(if g.dark { Color::WHITE.alpha(0.08) } else { g.accent_soft })
-                .border_gradient(1.0, g.rim_top, g.rim_bottom)
+                .fill(if g.dark { Color::WHITE.alpha(0.09) } else { g.accent_soft })
                 .child({
                     let fg = if g.dark { Color::WHITE.alpha(0.92) } else { g.accent };
                     match icon_glyph {
@@ -964,42 +771,25 @@ pub fn kpi_card(
         .pin(None, Some(0.0), Some(0.0), None)
         .on_press_tx(on_action);
 
-    let mut card = el()
-        .key(key)
+    el().key(key)
         .grow(1.0)
         .h(154.0)
-        .shadow(12.0, 30.0, g.shadow_card)
-        .child(notched_bg);
-    if g.is_liquid {
-        card = card
-            .child(
-                el().pin(Some(22.0), Some(1.0), Some(68.0), None)
-                    .h(1.0)
-                    .fill(g.specular_top)
-                    .inert(),
-            )
-            .child(
-                el().pin(Some(22.0), None, Some(22.0), Some(1.0))
-                    .h(1.0)
-                    .fill(g.specular_bottom)
-                    .inert(),
-            );
-    }
-    card.child(
-        col()
-            .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-            .padding(14.0)
-            .justify_between()
-            .child(header)
-            .child(
-                RollingText::new(format!("{key}-val"), big_value)
-                    .font(TextStyle::new(28.0, 500.0).features("'tnum' 1"))
-                    .color(g.text_primary)
-                    .build(k),
-            )
-            .child(footer),
-    )
-    .child(jump_btn)
+        .child(notched_bg)
+        .child(
+            col()
+                .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
+                .padding(14.0)
+                .justify_between()
+                .child(header)
+                .child(
+                    RollingText::new(format!("{key}-val"), big_value)
+                        .font(TextStyle::new(28.0, 500.0).features("'tnum' 1"))
+                        .color(g.text_primary)
+                        .build(k),
+                )
+                .child(footer),
+        )
+        .child(jump_btn)
 }
 
 /// 4 柱实时播放频谱动画条（Prism 光谱色渐变）

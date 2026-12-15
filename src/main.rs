@@ -343,7 +343,7 @@ mod tests {
         assert_eq!(default_cfg.theme_preset, "liquid_glass_3d");
         assert_eq!(default_cfg.dark_mode, 2);
         assert_eq!(default_cfg.glass_material, "liquid_glass");
-        assert!((default_cfg.window_opacity - 0.35).abs() < 0.001);
+        assert!((default_cfg.window_opacity - 0.25).abs() < 0.001);
         assert!(!default_cfg.bookshelf_settings.hide_rotate_button);
         assert!(default_cfg.apply_theme_preset("porcelain_light"));
         assert_eq!(default_cfg.dark_mode, 1);
