@@ -156,13 +156,31 @@ impl BackdropSeam for RealBackdropSeam {
             DwmExtendFrameIntoClientArea, DwmSetWindowAttribute,
         };
         use windows_sys::Win32::UI::Controls::MARGINS;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GWL_STYLE, GetWindowLongPtrW, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+            SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, WS_SYSMENU,
+        };
         // SAFETY: `hwnd` is a live top-level window handle owned by this thread; `value` is a
         // 4-byte `DWM_SYSTEMBACKDROP_TYPE` (`i32`) matching `DWMWA_SYSTEMBACKDROP_TYPE`.
         // Windows 11 requires `DwmExtendFrameIntoClientArea(-1)` so DWM Acrylic/Mica paints
-        // live blurred transparency across the entire borderless client area, and disabling
-        // winit's legacy empty-region `DwmEnableBlurBehindWindow` avoids DWM conflict.
+        // live blurred transparency across the entire borderless client area, disabling winit's
+        // legacy empty-region `DwmEnableBlurBehindWindow`, and stripping `WS_SYSMENU` prevents
+        // DWM from painting non-interactive ghost caption buttons (`_`, `□`, `×`) in the top-right.
         unsafe {
             if value != DWMSBT_NONE {
+                let style = GetWindowLongPtrW(hwnd as HWND, GWL_STYLE) as u32;
+                if (style & WS_SYSMENU) != 0 {
+                    SetWindowLongPtrW(hwnd as HWND, GWL_STYLE, (style & !WS_SYSMENU) as isize);
+                    SetWindowPos(
+                        hwnd as HWND,
+                        core::ptr::null_mut(),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                    );
+                }
                 let bb = DWM_BLURBEHIND {
                     dwFlags: DWM_BB_ENABLE,
                     fEnable: 0,

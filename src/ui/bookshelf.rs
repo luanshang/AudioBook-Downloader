@@ -1197,28 +1197,6 @@ fn render_spine_book(
         .size(front_w, h)
         .radius(1.0)
         .gradient(grad_top, grad_bot)
-        .border(
-            if selected { 1.8 } else { 0.5 },
-            if selected {
-                g.accent
-            } else {
-                Color::BLACK.alpha(0.48)
-            },
-        )
-        .shadow(
-            2.0 + 9.0 * t,
-            6.0 + 16.0 * t,
-            if selected {
-                g.shadow_glow
-            } else {
-                Color {
-                    r: 0.0,
-                    g: 0.0,
-                    b: 0.0,
-                    a: (if g.dark { 0.48 } else { 0.20 }) + 0.28 * t,
-                }
-            },
-        )
         .cursor(Cursor::Grab)
         .on_drag(move |s: &mut AppState, d: &mut Drag, tx: &mut Tx| {
             s.handle_bookshelf_drag(idx, &layout, row_stride_y, edit_mode, d, tx);
@@ -1409,8 +1387,7 @@ fn render_flat_book(
         _ => None,
     };
     let (plat_label, _) = platform_meta(g, &item.platform);
-    let border_c = if selected { g.accent } else { Color::WHITE.alpha(0.20) };
-    let border_w = if selected { 1.8 } else { 0.8 };
+    let _ = selected;
 
     let rot_visible = !bs.hide_rotate_button && (pulled || edit_mode);
     let rot_btn = row()
@@ -1477,17 +1454,7 @@ fn render_flat_book(
                 .w(flat_w)
                 .h(flat_h)
                 .radius(4.0)
-                .gradient(top_c, bot_c)
-                .border(border_w, border_c)
-                .shadow(
-                    if pulled { 9.0 } else { 4.0 },
-                    if pulled { 18.0 } else { 10.0 },
-                    if selected {
-                        g.shadow_glow
-                    } else {
-                        Color { r: 0.0, g: 0.0, b: 0.0, a: if g.dark { 0.62 } else { 0.24 } }
-                    },
-                );
+                .gradient(top_c, bot_c);
             if let Some(img) = bg_img {
                 spine_box = spine_box
                     .child(
@@ -1670,45 +1637,29 @@ fn shelf_board(g: &GlassTheme, row_idx: usize, is_3d: bool) -> El {
     }
 
     // 立体搁板：顶面（深色磨砂斜坡面）+ 1px 棱边高光 + 前立面（厚实立面 + 底部深投影）
-    let (ledge_top, ledge_bot, face_top, face_bot, edge_hi, shadow_c) = if g.dark {
-        (
-            rgb(44, 46, 54),
-            rgb(30, 32, 38),
-            rgb(26, 28, 34),
-            rgb(14, 15, 20),
-            Color::WHITE.alpha(0.18),
-            Color { r: 0.0, g: 0.0, b: 0.0, a: 0.78 },
-        )
+    let (ledge_fill, face_fill) = if g.dark {
+        (Color::WHITE.alpha(0.08), Color::WHITE.alpha(0.13))
     } else {
-        (
-            Color::WHITE.alpha(0.98),
-            rgb(232, 235, 242).alpha(0.92),
-            rgb(218, 222, 232).alpha(0.92),
-            rgb(194, 199, 212).alpha(0.82),
-            Color::WHITE,
-            rgb(16, 20, 40).alpha(0.18),
-        )
+        (Color::BLACK.alpha(0.06), Color::BLACK.alpha(0.10))
     };
 
     col()
         .key(format!("shelf-board-{row_idx}"))
         .w_full()
         .gap(0.0)
-        .shadow(10.0, 24.0, shadow_c)
-        // 顶面搁板面（更深沉的磨砂顶面，承托书脊底部接触影）
+        // 顶面搁板面（简洁无描边纯色微透板面）
+        .child(
+            el().w_full()
+                .h(6.0)
+                .radius(2.0)
+                .fill(ledge_fill),
+        )
+        // 前立面厚度（无描边、无阴影、无高光线）
         .child(
             el().w_full()
                 .h(7.0)
                 .radius(2.0)
-                .gradient(ledge_bot, ledge_top),
-        )
-        // 前立面厚度（顶部单一锐利 1px 棱边高光）
-        .child(
-            el().w_full()
-                .h(8.0)
-                .radius(2.0)
-                .gradient(face_top, face_bot)
-                .border_sides([1.0, 0.0, 0.0, 0.0], edge_hi),
+                .fill(face_fill),
         )
 }
 
@@ -1719,7 +1670,7 @@ fn shelf_book_cover_inner(
     bs: &BookshelfSettings,
     idx: usize,
     item: &BookshelfItem,
-    selected: bool,
+    _selected: bool,
     edit_mode: bool,
     show_pose_btn: bool,
     cover_w: f32,
@@ -1829,19 +1780,6 @@ fn shelf_book_cover_inner(
         .size(cover_w, cover_h)
         .radius(6.0)
         .gradient(jacket_top, jacket_bot)
-        .border(
-            if selected { 2.0 } else { 1.0 },
-            if selected { g.accent } else { Color::WHITE.alpha(0.24) },
-        )
-        .shadow(
-            6.0,
-            16.0,
-            if selected {
-                g.shadow_glow
-            } else {
-                Color { r: 0.0, g: 0.0, b: 0.0, a: if g.dark { 0.56 } else { 0.24 } }
-            },
-        )
         .cursor(Cursor::Grab)
         .motion(motion::SNAPPY)
         .hover(jacket_top.alpha(0.92))
