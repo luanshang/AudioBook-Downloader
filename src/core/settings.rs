@@ -249,8 +249,10 @@ pub struct AppConfig {
     pub wallpaper_image_path: String,
     /// 自定义动态视频路径
     pub wallpaper_video_path: String,
-    /// 玻璃背景模式："transparent"(透明，默认，Windows 11 原生 Acrylic) | "system"(系统，Windows 11 原生 Mica)
+    /// 玻璃背景模式："transparent"(透明，默认，纯透明窗口，由「玻璃」滑块控制阴影浓度) | "system"(系统，使用 Windows 玻璃样式)
     pub glass_backdrop: String,
+    /// Windows 玻璃样式（当 glass_backdrop == "system" 时生效）："acrylic" | "accent" | "mica" | "mica-alt"
+    pub windows_backdrop_style: String,
     /// 玻璃深度 (0.0 .. 100.0，默认 0.0，控制容器轮廓线与层次对比度)
     pub glass_blur: f32,
     /// 玻璃透明度/霜感 (0.04 .. 0.36)
@@ -312,12 +314,13 @@ impl Default for AppConfig {
             wallpaper_image_path: String::new(),
             wallpaper_video_path: String::new(),
             glass_backdrop: "transparent".to_string(),
+            windows_backdrop_style: "acrylic".to_string(),
             glass_blur: 0.0,
             glass_opacity: 0.12,
             wallpaper_dim: 0.0,
             glass_material: "liquid_glass".to_string(),
-            window_opacity: 0.25,
-            page_opacity: 0.25,
+            window_opacity: 0.35,
+            page_opacity: 0.35,
             accent_index: 5,
             shortcuts: ShortcutSettings::default(),
         }
@@ -527,13 +530,14 @@ impl AppConfig {
                 self.dark_mode = 2;
                 self.glass_material = "liquid_glass".to_string();
                 self.glass_backdrop = "transparent".to_string();
-                self.window_opacity = 0.25;
-                self.page_opacity = 0.25;
+                self.windows_backdrop_style = "acrylic".to_string();
+                self.window_opacity = 0.35;
+                self.page_opacity = 0.35;
                 self.glass_blur = 0.0;
                 self.glass_opacity = 0.12;
                 self.wallpaper_dim = 0.0;
                 self.wallpaper_mode = "dynamic".to_string();
-                self.wallpaper_preset = 3; // 纯净通透：直通桌面透明，零多余光斑与卡顿
+                self.wallpaper_preset = 3; // 纯净通透：直通桌面透明，由「玻璃」滑块控制暗度/可视度
                 self.accent_index = 5; // 液态冰川 #b7ead4
                 true
             }
@@ -584,9 +588,10 @@ impl AppConfig {
                 self.dark_mode = 0;
                 self.glass_material = "acrylic".to_string();
                 self.glass_backdrop = "system".to_string();
-                self.window_opacity = 0.50;
-                self.page_opacity = 0.50;
-                self.glass_blur = 20.0;
+                self.windows_backdrop_style = "acrylic".to_string();
+                self.window_opacity = 0.35;
+                self.page_opacity = 0.35;
+                self.glass_blur = 0.0;
                 self.glass_opacity = 0.12;
                 self.wallpaper_dim = 0.0;
                 self.wallpaper_mode = "dynamic".to_string();

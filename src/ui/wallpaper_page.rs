@@ -376,6 +376,76 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
                 ),
         );
 
+    let win_styles: [(&str, &str, &str); 4] = [
+        ("acrylic", "Acrylic (亚克力)", "Windows 11 原生亚克力半透明毛玻璃背景。"),
+        (
+            "accent",
+            "Accent Blur (实验性)",
+            "让背景保持通透模糊，即使窗口未聚焦也会持续显示。",
+        ),
+        ("mica", "Mica (云母)", "以桌面壁纸色彩着色的不透明背景。"),
+        ("mica-alt", "Mica Alt (云母变体)", "以桌面壁纸色彩着色的不透明背景。"),
+    ];
+    let cur_win_style = s.config.windows_backdrop_style.as_str();
+    let windows_style_block = if !is_transparent_backdrop {
+        let mut style_list = col().w_full().gap(6.0);
+        for (sid, sname, sdesc) in win_styles {
+            let active = cur_win_style == sid
+                || (sid == "acrylic" && !matches!(cur_win_style, "accent" | "mica" | "mica-alt"));
+            style_list = style_list.child(
+                glass_row(g, active)
+                    .key(format!("win-style-{sid}"))
+                    .w_full()
+                    .px(10.0)
+                    .py(8.0)
+                    .gap(4.0)
+                    .cursor(Cursor::Pointer)
+                    .on_press_tx(move |s: &mut AppState, tx: &mut Tx| {
+                        s.set_windows_backdrop_style(sid, tx);
+                    })
+                    .child(
+                        col()
+                            .w_full()
+                            .gap(2.0)
+                            .child(
+                                row()
+                                    .w_full()
+                                    .center_y()
+                                    .justify_between()
+                                    .child(
+                                        text(sname)
+                                            .font(TextStyle::new(12.5, if active { 600.0 } else { 500.0 }))
+                                            .color(g.text_primary),
+                                    )
+                                    .child(if active {
+                                        glass_badge(g, "当前", Some(g.accent))
+                                    } else {
+                                        el()
+                                    }),
+                            )
+                            .child(
+                                text(sdesc)
+                                    .font(TextStyle::new(11.0, 400.0))
+                                    .color(g.text_muted)
+                                    .wrap()
+                                    .w_full(),
+                            ),
+                    ),
+            );
+        }
+        col()
+            .w_full()
+            .gap(6.0)
+            .child(
+                text("Windows 玻璃样式")
+                    .font(TextStyle::new(13.0, 600.0))
+                    .color(g.text_primary),
+            )
+            .child(style_list)
+    } else {
+        el()
+    };
+
     let bg_img_label = if s.config.wallpaper_mode == "image" && !s.config.wallpaper_image_path.is_empty() {
         std::path::Path::new(&s.config.wallpaper_image_path)
             .file_name()
@@ -432,7 +502,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
                 .px(10.0)
                 .on_press(|s: &mut AppState| s.clear_wallpaper_image())
                 .child(
-                    text("清除")
+                    text("移除")
                         .font(TextStyle::new(11.5, 500.0))
                         .color(g.text_secondary),
                 )
@@ -453,8 +523,20 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
                         .font(TextStyle::new(13.0, 600.0))
                         .color(g.text_primary),
                 )
-                .child(backdrop_pills),
+                .child(backdrop_pills)
+                .child(
+                    text(if is_transparent_backdrop {
+                        "完全透明模式：直接透出桌面，通过下方「玻璃」滑动条调节暗色/浅色阴影浓度与文字可视度。"
+                    } else {
+                        "系统材质模式：由 Windows 原生提供毛玻璃或云母背景，可在下方切换 4 种 Windows 玻璃样式。"
+                    })
+                    .font(TextStyle::new(11.0, 400.0))
+                    .color(g.text_muted)
+                    .wrap()
+                    .w_full(),
+                ),
         )
+        .child(windows_style_block)
         .child(
             slider_row(
                 g,

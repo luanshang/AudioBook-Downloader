@@ -155,19 +155,14 @@ fn main() {
     let app = App::new(spec)
         .titlebar(Titlebar::new(54.0).controls(false))
         .window_options(win_opts)
-        .window_backdrop(WindowBackdrop::Acrylic)
+        .window_backdrop(WindowBackdrop::None)
         .on_focus(|s, focused, _| s.window_focused = focused);
     let handle = app.handle();
     app.on_ready(move |_| {
         handle.update(move |s, tx| {
             apply_chinese_fonts(tx);
             tx.set_color_scheme(s.appearance);
-            let bd = if s.config.glass_backdrop == "system" {
-                WindowBackdrop::Mica
-            } else {
-                WindowBackdrop::Acrylic
-            };
-            tx.set_window_backdrop(bd);
+            tx.set_window_backdrop(s.resolved_window_backdrop());
             if s.config.disclaimer_acked && !s.config.onboarding_done {
                 s.start_onboarding();
             }
@@ -347,8 +342,9 @@ mod tests {
         let mut default_cfg = crate::core::settings::AppConfig::default();
         assert_eq!(default_cfg.theme_preset, "liquid_glass_3d");
         assert_eq!(default_cfg.dark_mode, 2);
+        assert_eq!(default_cfg.glass_backdrop, "transparent");
         assert_eq!(default_cfg.glass_material, "liquid_glass");
-        assert!((default_cfg.window_opacity - 0.25).abs() < 0.001);
+        assert!((default_cfg.window_opacity - 0.35).abs() < 0.001);
         assert!(!default_cfg.bookshelf_settings.hide_rotate_button);
         assert!(default_cfg.apply_theme_preset("porcelain_light"));
         assert_eq!(default_cfg.dark_mode, 1);

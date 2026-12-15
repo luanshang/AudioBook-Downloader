@@ -1176,16 +1176,37 @@ impl AppState {
         }
     }
 
+    pub fn resolved_window_backdrop(&self) -> rune::WindowBackdrop {
+        if self.config.glass_backdrop != "system" {
+            return rune::WindowBackdrop::None;
+        }
+        match self.config.windows_backdrop_style.as_str() {
+            "accent" => rune::WindowBackdrop::Blur,
+            "mica" => rune::WindowBackdrop::Mica,
+            "mica-alt" => rune::WindowBackdrop::MicaAlt,
+            _ => rune::WindowBackdrop::Acrylic,
+        }
+    }
+
     pub fn set_glass_backdrop(&mut self, mode: &str, tx: &mut Tx) {
         let normalized = if mode == "system" { "system" } else { "transparent" };
         self.config.glass_backdrop = normalized.to_string();
         self.config.theme_preset = "custom".to_string();
-        let bd = if normalized == "system" {
-            rune::WindowBackdrop::Mica
-        } else {
-            rune::WindowBackdrop::Acrylic
+        tx.set_window_backdrop(self.resolved_window_backdrop());
+        self.worker.save_config_async(self.config.clone());
+    }
+
+    pub fn set_windows_backdrop_style(&mut self, style: &str, tx: &mut Tx) {
+        let normalized = match style {
+            "accent" => "accent",
+            "mica" => "mica",
+            "mica-alt" => "mica-alt",
+            _ => "acrylic",
         };
-        tx.set_window_backdrop(bd);
+        self.config.windows_backdrop_style = normalized.to_string();
+        self.config.glass_backdrop = "system".to_string();
+        self.config.theme_preset = "custom".to_string();
+        tx.set_window_backdrop(self.resolved_window_backdrop());
         self.worker.save_config_async(self.config.clone());
     }
 
@@ -1246,12 +1267,7 @@ impl AppState {
         };
         self.appearance = scheme;
         tx.set_color_scheme(scheme);
-        let bd = if self.config.glass_backdrop == "system" {
-            rune::WindowBackdrop::Mica
-        } else {
-            rune::WindowBackdrop::Acrylic
-        };
-        tx.set_window_backdrop(bd);
+        tx.set_window_backdrop(self.resolved_window_backdrop());
         tx.color_motion(rune::tok::motion::CALM);
         self.worker.save_config_async(self.config.clone());
         if let Some(info) = crate::core::settings::THEME_PRESETS

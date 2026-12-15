@@ -94,7 +94,10 @@ pub(crate) const fn windows_supported_mask(inputs: BackdropInputs) -> u8 {
 pub(crate) const fn eligible_backdrop(inputs: BackdropInputs) -> Option<WindowBackdrop> {
     if !matches!(
         inputs.requested,
-        WindowBackdrop::Mica | WindowBackdrop::MicaAlt | WindowBackdrop::Acrylic
+        WindowBackdrop::Mica
+            | WindowBackdrop::MicaAlt
+            | WindowBackdrop::Acrylic
+            | WindowBackdrop::Blur
     ) {
         return None;
     }
@@ -105,13 +108,17 @@ pub(crate) const fn eligible_backdrop(inputs: BackdropInputs) -> Option<WindowBa
     }
 }
 
+/// Internal sentinel for Windows `Accent Blur (experimental)`.
+const WIN_ACCENT_BLUR_SENTINEL: i32 = 99;
+
 /// Maps a [`WindowBackdrop`] to its documented `DWM_SYSTEMBACKDROP_TYPE` (`i32`) constant.
 pub(crate) const fn dwm_backdrop_value(backdrop: WindowBackdrop) -> i32 {
     match backdrop {
-        WindowBackdrop::None | WindowBackdrop::Blur => DWMSBT_NONE,
+        WindowBackdrop::None => DWMSBT_NONE,
         WindowBackdrop::Mica => DWMSBT_MAINWINDOW,
         WindowBackdrop::MicaAlt => DWMSBT_TABBEDWINDOW,
         WindowBackdrop::Acrylic => DWMSBT_TRANSIENTWINDOW,
+        WindowBackdrop::Blur => WIN_ACCENT_BLUR_SENTINEL,
     }
 }
 
@@ -152,52 +159,167 @@ impl BackdropSeam for RealBackdropSeam {
     fn set_system_backdrop(&mut self, hwnd: isize, value: i32) -> i32 {
         use windows_sys::Win32::Foundation::HWND;
         use windows_sys::Win32::Graphics::Dwm::{
-            DWM_BB_ENABLE, DWM_BLURBEHIND, DWMWA_SYSTEMBACKDROP_TYPE, DwmEnableBlurBehindWindow,
-            DwmExtendFrameIntoClientArea, DwmSetWindowAttribute,
+            DWM_BB_BLURREGION, DWM_BB_ENABLE, DWM_BB_TRANSITIONONMAXIMIZED, DWM_BLURBEHIND,
+            DWMWA_SYSTEMBACKDROP_TYPE, DwmEnableBlurBehindWindow, DwmExtendFrameIntoClientArea,
+            DwmSetWindowAttribute,
         };
+        use windows_sys::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject};
+        use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
         use windows_sys::Win32::UI::Controls::MARGINS;
         use windows_sys::Win32::UI::WindowsAndMessaging::{
             GWL_STYLE, GetWindowLongPtrW, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
             SWP_NOSIZE, SWP_NOZORDER, SetWindowLongPtrW, SetWindowPos, WS_SYSMENU,
         };
-        // SAFETY: `hwnd` is a live top-level window handle owned by this thread; `value` is a
-        // 4-byte `DWM_SYSTEMBACKDROP_TYPE` (`i32`) matching `DWMWA_SYSTEMBACKDROP_TYPE`.
-        // Windows 11 requires `DwmExtendFrameIntoClientArea(-1)` so DWM Acrylic/Mica paints
-        // live blurred transparency across the entire borderless client area, disabling winit's
-        // legacy empty-region `DwmEnableBlurBehindWindow`, and stripping `WS_SYSMENU` prevents
-        // DWM from painting non-interactive ghost caption buttons (`_`, `□`, `×`) in the top-right.
+
+        #[repr(C)]
+        struct AccentPolicy {
+            accent_state: i32,
+            accent_flags: i32,
+            gradient_color: u32,
+            animation_id: i32,
+        }
+        #[repr(C)]
+        struct WindowCompositionAttribData {
+            attrib: u32,
+            pv_data: *mut core::ffi::c_void,
+            cb_data: usize,
+        }
+        type SetWcaFn = unsafe extern "system" fn(HWND, *mut WindowCompositionAttribData) -> i32;
+
+        unsafe fn apply_accent_policy(hwnd: HWND, state: i32, argb: u32) -> bool {
+            let user32 = unsafe { GetModuleHandleA(c"user32.dll".as_ptr().cast()) };
+            if user32.is_null() {
+                return false;
+            }
+            let proc = unsafe {
+                GetProcAddress(user32, c"SetWindowCompositionAttribute".as_ptr().cast())
+            };
+            let Some(func) = proc else {
+                return false;
+            };
+            let set_wca: SetWcaFn = unsafe { core::mem::transmute(func) };
+            let mut policy = AccentPolicy {
+                accent_state: state,
+                accent_flags: 0,
+                gradient_color: argb,
+                animation_id: 0,
+            };
+            let mut data = WindowCompositionAttribData {
+                attrib: 19, // WCA_ACCENT_POLICY
+                pv_data: (&raw mut policy).cast(),
+                cb_data: size_of::<AccentPolicy>(),
+            };
+            unsafe { set_wca(hwnd, &raw mut data) != 0 }
+        }
+
         unsafe {
-            if value != DWMSBT_NONE {
-                let style = GetWindowLongPtrW(hwnd as HWND, GWL_STYLE) as u32;
-                if (style & WS_SYSMENU) != 0 {
-                    SetWindowLongPtrW(hwnd as HWND, GWL_STYLE, (style & !WS_SYSMENU) as isize);
-                    SetWindowPos(
-                        hwnd as HWND,
-                        core::ptr::null_mut(),
-                        0,
-                        0,
-                        0,
-                        0,
-                        SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
-                    );
-                }
-                let bb = DWM_BLURBEHIND {
-                    dwFlags: DWM_BB_ENABLE,
-                    fEnable: 0,
-                    hRgnBlur: core::ptr::null_mut(),
-                    fTransitionOnMaximized: 0,
+            let h = hwnd as HWND;
+            // Always clear any prior AccentBlurBehind policy before switching materials.
+            let _ = apply_accent_policy(h, 0, 0);
+
+            if value == DWMSBT_NONE {
+                // Pure Transparent mode: disable system DWM backdrop and restore winit's
+                // empty blur region so DirectComposition alpha=0 reveals the desktop cleanly.
+                let none_val = DWMSBT_NONE;
+                let hr = DwmSetWindowAttribute(
+                    h,
+                    DWMWA_SYSTEMBACKDROP_TYPE as u32,
+                    (&raw const none_val).cast(),
+                    size_of::<i32>() as u32,
+                );
+                let zero = MARGINS {
+                    cxLeftWidth: 0,
+                    cxRightWidth: 0,
+                    cyTopHeight: 0,
+                    cyBottomHeight: 0,
                 };
-                let _ = DwmEnableBlurBehindWindow(hwnd as HWND, &raw const bb);
+                let _ = DwmExtendFrameIntoClientArea(h, &raw const zero);
+                let region = CreateRectRgn(0, 0, -1, -1);
+                if !region.is_null() {
+                    let bb = DWM_BLURBEHIND {
+                        dwFlags: DWM_BB_ENABLE | DWM_BB_BLURREGION,
+                        fEnable: 1,
+                        hRgnBlur: region,
+                        fTransitionOnMaximized: 0,
+                    };
+                    let _ = DwmEnableBlurBehindWindow(h, &raw const bb);
+                    let _ = DeleteObject(region);
+                }
+                return hr;
+            }
+
+            // Strip WS_SYSMENU so DWM never paints ghost non-interactive caption icons on extended frames.
+            let style = GetWindowLongPtrW(h, GWL_STYLE) as u32;
+            if (style & WS_SYSMENU) != 0 {
+                SetWindowLongPtrW(h, GWL_STYLE, (style & !WS_SYSMENU) as isize);
+                SetWindowPos(
+                    h,
+                    core::ptr::null_mut(),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+            }
+
+            if value == WIN_ACCENT_BLUR_SENTINEL {
+                // Accent Blur (experimental): stays blurred even when unfocused (matches token-monitor).
+                let none_val = DWMSBT_NONE;
+                let _ = DwmSetWindowAttribute(
+                    h,
+                    DWMWA_SYSTEMBACKDROP_TYPE as u32,
+                    (&raw const none_val).cast(),
+                    size_of::<i32>() as u32,
+                );
+                let region = CreateRectRgn(0, 0, -1, -1);
+                if !region.is_null() {
+                    let bb = DWM_BLURBEHIND {
+                        dwFlags: DWM_BB_ENABLE | DWM_BB_BLURREGION | DWM_BB_TRANSITIONONMAXIMIZED,
+                        fEnable: 1,
+                        hRgnBlur: region,
+                        fTransitionOnMaximized: 1,
+                    };
+                    let _ = DwmEnableBlurBehindWindow(h, &raw const bb);
+                    let _ = DeleteObject(region);
+                }
                 let margins = MARGINS {
                     cxLeftWidth: -1,
                     cxRightWidth: -1,
                     cyTopHeight: -1,
                     cyBottomHeight: -1,
                 };
-                let _ = DwmExtendFrameIntoClientArea(hwnd as HWND, &raw const margins);
+                let _ = DwmExtendFrameIntoClientArea(h, &raw const margins);
+                // ACCENT_ENABLE_ACRYLICBLURBEHIND = 4, DEFAULT_ACCENT_ARGB = 0x3a232323
+                if apply_accent_policy(h, 4, 0x3a23_2323) {
+                    return 0;
+                }
+                let fallback = DWMSBT_TRANSIENTWINDOW;
+                return DwmSetWindowAttribute(
+                    h,
+                    DWMWA_SYSTEMBACKDROP_TYPE as u32,
+                    (&raw const fallback).cast(),
+                    size_of::<i32>() as u32,
+                );
             }
+
+            // Standard Windows 11 DWM materials: Acrylic / Mica / Mica Alt.
+            let bb = DWM_BLURBEHIND {
+                dwFlags: DWM_BB_ENABLE,
+                fEnable: 0,
+                hRgnBlur: core::ptr::null_mut(),
+                fTransitionOnMaximized: 0,
+            };
+            let _ = DwmEnableBlurBehindWindow(h, &raw const bb);
+            let margins = MARGINS {
+                cxLeftWidth: -1,
+                cxRightWidth: -1,
+                cyTopHeight: -1,
+                cyBottomHeight: -1,
+            };
+            let _ = DwmExtendFrameIntoClientArea(h, &raw const margins);
             DwmSetWindowAttribute(
-                hwnd as HWND,
+                h,
                 DWMWA_SYSTEMBACKDROP_TYPE as u32,
                 (&raw const value).cast(),
                 size_of::<i32>() as u32,

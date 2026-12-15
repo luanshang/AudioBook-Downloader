@@ -27,7 +27,7 @@ pub fn view(s: &AppState, dark: bool, backdrop_active: bool) -> El {
         .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
         .inert();
 
-    let win_op = s.config.window_opacity.clamp(0.05, 1.0);
+    let win_op = s.config.window_opacity.clamp(0.0, 1.0);
     let accent_spec = ACCENT_SPECS
         .get(s.config.accent_index)
         .unwrap_or(&ACCENT_SPECS[0]);
@@ -182,36 +182,36 @@ fn dynamic_preset(
             Color { r: 0.94, g: 0.54, b: 0.74, a: 0.30 },
             Color { r: 0.50, g: 0.72, b: 0.96, a: 0.28 },
         ),
-        // 3: 纯净通透
+        // 3: 纯净通透（复刻 token-monitor：深色 rgb(48, 52, 56) / 浅色 rgb(246, 248, 252) 均匀烟熏玻璃底）
         (_, true) => (
-            rgb(10, 12, 18),
-            rgb(14, 16, 22),
+            rgb(48, 52, 56),
+            rgb(48, 52, 56),
             Color::TRANSPARENT,
             Color::TRANSPARENT,
             Color::TRANSPARENT,
         ),
         (_, false) => (
-            rgb(240, 242, 248),
-            rgb(232, 236, 244),
+            rgb(246, 248, 252),
+            rgb(246, 248, 252),
             Color::TRANSPARENT,
             Color::TRANSPARENT,
             Color::TRANSPARENT,
         ),
     };
 
-    // 核心：Windows 11 DWM 原生透明毛玻璃（Acrylic + DwmExtendFrameIntoClientArea(-1)）激活时，
-    // 窗口底层直接清澈透出系统实时高斯模糊背景；window_opacity <= 10% 时为 0% 附加着色（纯原生透明模糊），
-    // 默认 25% 仅叠加约 10% 轻盈烟熏着色，零额外 GPU 模糊开销！
+    // 核心（1:1 复刻 token-monitor）：
+    // - 玻璃背景 =「透明」(WindowBackdrop::None)：窗口完全透明，直接用「玻璃」(win_op 0..100%)
+    //   控制烟熏着色深度（0% = 完全透明，100% = 不透明），调节前景文字可视度；
+    // - 玻璃背景 =「系统」(Acrylic / Accent Blur / Mica / Mica Alt)：由 Windows 系统提供毛玻璃/云母背景，
+    //   「玻璃」滑块在系统材质之上柔和叠加着色浓度。
     let (top_c, bot_c, orb_scale) = if backdrop_active {
-        let base_a = if win_op <= 0.10 {
-            0.0
-        } else {
-            ((win_op - 0.10) * 0.70).clamp(0.0, 0.88)
-        };
+        let base_a = (win_op * 0.72).clamp(0.0, 0.92);
         let o_scale = (win_op * 0.45).clamp(0.08, 0.55);
         (base_top.alpha(base_a), base_bot.alpha(base_a), o_scale)
     } else {
-        (base_top, base_bot, 1.0)
+        let base_a = win_op.clamp(0.0, 1.0);
+        let o_scale = (0.25 + win_op * 0.75).clamp(0.0, 1.0);
+        (base_top.alpha(base_a), base_bot.alpha(base_a), o_scale)
     };
 
     let mut canvas = el()
