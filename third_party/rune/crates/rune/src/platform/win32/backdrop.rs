@@ -151,10 +151,33 @@ pub(crate) struct RealBackdropSeam;
 impl BackdropSeam for RealBackdropSeam {
     fn set_system_backdrop(&mut self, hwnd: isize, value: i32) -> i32 {
         use windows_sys::Win32::Foundation::HWND;
-        use windows_sys::Win32::Graphics::Dwm::{DWMWA_SYSTEMBACKDROP_TYPE, DwmSetWindowAttribute};
+        use windows_sys::Win32::Graphics::Dwm::{
+            DWM_BB_ENABLE, DWM_BLURBEHIND, DWMWA_SYSTEMBACKDROP_TYPE, DwmEnableBlurBehindWindow,
+            DwmExtendFrameIntoClientArea, DwmSetWindowAttribute,
+        };
+        use windows_sys::Win32::UI::Controls::MARGINS;
         // SAFETY: `hwnd` is a live top-level window handle owned by this thread; `value` is a
         // 4-byte `DWM_SYSTEMBACKDROP_TYPE` (`i32`) matching `DWMWA_SYSTEMBACKDROP_TYPE`.
+        // Windows 11 requires `DwmExtendFrameIntoClientArea(-1)` so DWM Acrylic/Mica paints
+        // live blurred transparency across the entire borderless client area, and disabling
+        // winit's legacy empty-region `DwmEnableBlurBehindWindow` avoids DWM conflict.
         unsafe {
+            if value != DWMSBT_NONE {
+                let bb = DWM_BLURBEHIND {
+                    dwFlags: DWM_BB_ENABLE,
+                    fEnable: 0,
+                    hRgnBlur: core::ptr::null_mut(),
+                    fTransitionOnMaximized: 0,
+                };
+                let _ = DwmEnableBlurBehindWindow(hwnd as HWND, &raw const bb);
+                let margins = MARGINS {
+                    cxLeftWidth: -1,
+                    cxRightWidth: -1,
+                    cyTopHeight: -1,
+                    cyBottomHeight: -1,
+                };
+                let _ = DwmExtendFrameIntoClientArea(hwnd as HWND, &raw const margins);
+            }
             DwmSetWindowAttribute(
                 hwnd as HWND,
                 DWMWA_SYSTEMBACKDROP_TYPE as u32,

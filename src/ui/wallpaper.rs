@@ -199,10 +199,15 @@ fn dynamic_preset(
         ),
     };
 
-    // 核心：Windows 11 DWM 原生透明毛玻璃激活时，直接使用轻量透明着色层，
-    // 让真实桌面直接清澈透出、零额外 GPU 模糊开销；文字与控件保持 100% 不透明！
+    // 核心：Windows 11 DWM 原生透明毛玻璃（Acrylic + DwmExtendFrameIntoClientArea(-1)）激活时，
+    // 窗口底层直接清澈透出系统实时高斯模糊背景；window_opacity <= 10% 时为 0% 附加着色（纯原生透明模糊），
+    // 默认 25% 仅叠加约 10% 轻盈烟熏着色，零额外 GPU 模糊开销！
     let (top_c, bot_c, orb_scale) = if backdrop_active {
-        let base_a = (win_op * 0.55).clamp(0.03, 0.88);
+        let base_a = if win_op <= 0.10 {
+            0.0
+        } else {
+            ((win_op - 0.10) * 0.70).clamp(0.0, 0.88)
+        };
         let o_scale = (win_op * 0.45).clamp(0.08, 0.55);
         (base_top.alpha(base_a), base_bot.alpha(base_a), o_scale)
     } else {

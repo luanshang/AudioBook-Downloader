@@ -32,8 +32,27 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
 
     let g = GlassTheme::from_state(s, dark);
     let mut k = Kit::neutral(dark);
+    k.c.bg_base = if dark {
+        Color::WHITE.alpha(0.085)
+    } else {
+        Color::BLACK.alpha(0.055)
+    };
+    k.c.bg_deep = g.surface_sunken;
+    k.c.layer_01 = g.surface_card;
+    k.c.layer_02 = g.glass_strong;
+    k.c.layer_03 = g.surface_pill;
+    k.c.bg_button_neutral = g.surface_pill;
     k.c.bg_accent = g.accent_solid;
-    k.c.border_focus = g.accent;
+    k.c.hover = g.surface_row_hover;
+    k.c.pressed = g.accent_soft;
+    k.c.text_base = g.text_primary;
+    k.c.text_muted = g.text_secondary;
+    k.c.text_faint = g.text_muted;
+    k.c.border_muted = Color::TRANSPARENT;
+    k.c.border_base = Color::TRANSPARENT;
+    k.c.border_strong = Color::TRANSPARENT;
+    k.c.border_focus = g.accent.alpha(0.65);
+    k.elevation = rune_kit::Elevation::default().with_input(Vec::new());
 
     let mut layer = Vec::new();
     let icons = s.icons.as_ref();
