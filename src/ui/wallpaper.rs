@@ -200,11 +200,11 @@ fn dynamic_preset(
     };
 
     // 核心：Windows 11 DWM 原生透明毛玻璃激活时，底层按 window_opacity 缩放不透明度，
-    // 默认 20% 即可让整扇窗口如示例图般清澈通透，真实桌面色彩与光影柔和穿透整块液态玻璃！
+    // 同时保留高饱和弥散光池折射，让 3D 液态玻璃在任意桌面上都呈现立体冷暖光影层次！
     let (top_c, bot_c, orb_scale) = if backdrop_active {
-        let base_a_top = (win_op * 0.48).clamp(0.02, 0.92);
-        let base_a_bot = (win_op * 0.62).clamp(0.03, 0.96);
-        let o_scale = (0.20 + win_op * 0.45).clamp(0.18, 0.75);
+        let base_a_top = (0.14 + win_op * 0.54).clamp(0.14, 0.92);
+        let base_a_bot = (0.20 + win_op * 0.62).clamp(0.20, 0.96);
+        let o_scale = (0.45 + win_op * 0.55).clamp(0.42, 0.92);
         (base_top.alpha(base_a_top), base_bot.alpha(base_a_bot), o_scale)
     } else {
         (base_top, base_bot, 1.0)

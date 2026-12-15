@@ -253,24 +253,24 @@ impl GlassTheme {
                 specular_bottom,
                 specular_sheen,
             ) = if is_liquid {
-                let card_a = (0.24 + page_opacity * 0.46 + op * 0.16).clamp(0.26, 0.84);
+                let card_a = (0.28 + page_opacity * 0.44 + op * 0.14).clamp(0.30, 0.86);
                 (
-                    rgba(58, 63, 68, (0.20 + page_opacity * 0.56).clamp(0.22, 0.90)),
-                    rgba(34, 38, 43, (0.26 + page_opacity * 0.60).clamp(0.28, 0.94)),
-                    rgba(64, 69, 75, (0.58 + page_opacity * 0.34).clamp(0.62, 0.94)),
-                    rgba(36, 40, 46, (0.66 + page_opacity * 0.28).clamp(0.70, 0.96)),
-                    rgba(64, 70, 77, card_a),
-                    rgba(36, 40, 46, (card_a + 0.06).clamp(0.30, 0.88)),
-                    rgba(60, 65, 72, (sidebar_a - 0.04).clamp(0.24, 0.90)),
-                    rgba(34, 38, 44, (sidebar_a + 0.06).clamp(0.30, 0.94)),
+                    rgba(56, 62, 70, (0.22 + page_opacity * 0.48).clamp(0.24, 0.88)),
+                    rgba(26, 30, 36, (0.28 + page_opacity * 0.52).clamp(0.30, 0.92)),
+                    rgba(68, 74, 82, (0.64 + page_opacity * 0.30).clamp(0.68, 0.95)),
+                    rgba(34, 38, 45, (0.72 + page_opacity * 0.24).clamp(0.76, 0.97)),
+                    rgba(70, 77, 86, card_a),
+                    rgba(34, 39, 46, (card_a + 0.08).clamp(0.34, 0.90)),
+                    rgba(64, 70, 78, (sidebar_a - 0.03).clamp(0.28, 0.90)),
+                    rgba(30, 34, 41, (sidebar_a + 0.07).clamp(0.34, 0.94)),
                     rgba(48, 52, 56, card_a),
-                    rgba(4, 8, 13, (0.36 + page_opacity * 0.28).clamp(0.38, 0.68)),
-                    line.alpha(0.26),
-                    line.alpha(0.08),
-                    line.alpha(0.145),
-                    Color::WHITE.alpha(0.20),
-                    Color::WHITE.alpha(0.05),
-                    Color::WHITE.alpha(0.065),
+                    rgba(4, 8, 13, (0.42 + page_opacity * 0.26).clamp(0.44, 0.72)),
+                    Color::WHITE.alpha(0.42),
+                    line.alpha(0.14),
+                    line.alpha(0.18),
+                    Color::WHITE.alpha(0.36),
+                    rgba(183, 234, 212, 0.14),
+                    Color::WHITE.alpha(0.11),
                 )
             } else {
                 // Windows Fluent 亚克力磨砂深色：均匀雾面哑光 + 克制细边
@@ -338,8 +338,8 @@ impl GlassTheme {
                 text_primary: rgb(238, 245, 251),   // #eef5fb token-monitor --text
                 text_secondary: rgb(194, 205, 218), // #c2cdda
                 text_muted: rgb(163, 173, 187),     // #a3adbb token-monitor --muted
-                shadow_card: Color { r: 0.0, g: 0.0, b: 0.0, a: if is_liquid { 0.38 } else { 0.34 } },
-                shadow_glow: accent.alpha(0.32),
+                shadow_card: Color { r: 0.0, g: 0.0, b: 0.0, a: if is_liquid { 0.48 } else { 0.34 } },
+                shadow_glow: accent.alpha(0.38),
                 danger: rgb(244, 119, 136),         // #f47788 token-monitor --red
                 warning: rgb(244, 160, 115),        // #f4a073 token-monitor --orange
                 success: rgb(183, 234, 212),        // #b7ead4 token-monitor --success
@@ -465,14 +465,14 @@ impl GlassTheme {
     }
 }
 
-/// 3D 液态玻璃内层卡片（复刻 token-monitor：实时高斯背景模糊 + 纵向曲面渐变 + 顶部/底部双面镜面高光 + 空间悬浮投影）
+/// 3D 液态玻璃内层卡片（复刻 token-monitor：实时高斯背景模糊 + 纵向曲面渐变 + 顶部/底部双面镜面折射高光 + 顶部弧面反光带 + 深度悬浮投影）
 pub fn glass_card(g: &GlassTheme) -> El {
     let mut c = col()
         .radius(g.card_radius)
         .backdrop_blur(g.card_blur)
         .gradient(g.card_top, g.card_bot)
-        .border_gradient(g.rim_w, g.rim_top, g.rim_bottom)
-        .shadow(12.0, 32.0, g.shadow_card)
+        .border_gradient(if g.is_liquid { 1.25 } else { g.rim_w }, g.rim_top, g.rim_bottom)
+        .shadow(16.0, 40.0, g.shadow_card)
         .padding(14.0)
         .gap(10.0)
         .min_h(0.0)
@@ -481,20 +481,20 @@ pub fn glass_card(g: &GlassTheme) -> El {
         let inset = g.card_radius.max(10.0);
         c = c
             .child(
-                el().pin(Some(inset), Some(0.0), Some(inset), None)
-                    .h(1.0)
+                el().pin(Some(inset), Some(0.5), Some(inset), None)
+                    .h(1.5)
                     .fill(g.specular_top)
                     .inert(),
             )
             .child(
-                el().pin(Some(inset), None, Some(inset), Some(0.0))
+                el().pin(Some(inset), None, Some(inset), Some(0.5))
                     .h(1.0)
                     .fill(g.specular_bottom)
                     .inert(),
             )
             .child(
                 el().pin(Some(0.0), Some(0.0), Some(0.0), None)
-                    .h(26.0)
+                    .h(34.0)
                     .radius(g.card_radius)
                     .gradient(g.specular_sheen, Color::TRANSPARENT)
                     .inert(),
@@ -587,23 +587,23 @@ pub fn glass_pill(g: &GlassTheme, active: bool) -> El {
             .hover(g.accent_solid.alpha(0.88))
             .press(g.accent_solid.alpha(0.75))
             .border_gradient(
-                1.0,
-                Color::WHITE.alpha(if g.is_liquid { 0.36 } else { 0.24 }),
-                g.accent_solid.alpha(0.25),
+                if g.is_liquid { 1.25 } else { 1.0 },
+                Color::WHITE.alpha(if g.is_liquid { 0.52 } else { 0.24 }),
+                g.accent_solid.alpha(0.30),
             )
-            .shadow(4.0, 14.0, g.shadow_glow);
+            .shadow(6.0, 18.0, g.shadow_glow);
     } else if g.is_liquid {
         let (p_top, p_bot) = if g.dark {
-            (Color::WHITE.alpha(0.085), Color::WHITE.alpha(0.032))
+            (Color::WHITE.alpha(0.13), Color::WHITE.alpha(0.035))
         } else {
-            (Color::WHITE.alpha(0.72), Color::WHITE.alpha(0.44))
+            (Color::WHITE.alpha(0.78), Color::WHITE.alpha(0.46))
         };
         e = e
             .gradient(p_top, p_bot)
             .hover(g.surface_row_hover)
             .press(g.accent_soft)
             .border_gradient(1.0, g.rim_top, g.rim_bottom)
-            .shadow(2.0, 8.0, Color::BLACK.alpha(if g.dark { 0.20 } else { 0.06 }));
+            .shadow(4.0, 12.0, Color::BLACK.alpha(if g.dark { 0.28 } else { 0.08 }));
     } else {
         e = e
             .fill(g.surface_pill)

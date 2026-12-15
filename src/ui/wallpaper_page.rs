@@ -1,5 +1,6 @@
 //! 「壁纸与液态玻璃工坊」页面：自定义动态/静态壁纸、实时玻璃模糊/透光/遮罩与强调色调节。
 
+use crate::core::settings::THEME_PRESETS;
 use crate::ui::glass::{ACCENT_PRESETS, GlassTheme, glass_badge, glass_card, glass_pill, glass_row};
 use crate::ui::scrollable_box;
 use crate::ui::state::AppState;
@@ -8,6 +9,74 @@ use rune::{Color, ColorScheme, Cursor, El, FileDialogOptions, TextStyle, Tx, col
 use rune_kit::{Kit, Slider};
 
 pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
+    // 顶部：主题预设一键切换画廊（默认「3D 液态玻璃」，复刻示例图视觉效果）
+    let mut theme_preset_list = col().w_full().gap(8.0);
+    for p in THEME_PRESETS.iter() {
+        let active = s.config.theme_preset == p.id;
+        let pid = p.id;
+        theme_preset_list = theme_preset_list.child(
+            glass_row(g, active)
+                .key(format!("theme-preset-{pid}"))
+                .w_full()
+                .padding(10.0)
+                .gap(10.0)
+                .center_y()
+                .cursor(Cursor::Pointer)
+                .on_press_tx(move |s: &mut AppState, tx: &mut Tx| s.apply_theme_preset(pid, tx))
+                .child(theme_preset_swatch(pid))
+                .child(
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .gap(3.0)
+                        .child(
+                            row()
+                                .center_y()
+                                .gap(6.0)
+                                .child(
+                                    text(p.name)
+                                        .font(TextStyle::new(13.0, 600.0))
+                                        .color(g.text_primary),
+                                )
+                                .child(if active {
+                                    glass_badge(g, "使用中", Some(g.accent))
+                                } else {
+                                    el()
+                                }),
+                        )
+                        .child(
+                            text(p.desc)
+                                .font(TextStyle::new(11.0, 400.0))
+                                .color(g.text_secondary)
+                                .wrap()
+                                .w_full(),
+                        ),
+                ),
+        );
+    }
+
+    let theme_presets_card = glass_card(g)
+        .key("wp-theme-presets-card")
+        .w_full()
+        .gap(10.0)
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .justify_between()
+                .child(
+                    text("主题预设（一键切换风格）")
+                        .font(TextStyle::new(14.5, 600.0))
+                        .color(g.text_primary),
+                )
+                .child(if s.config.theme_preset == "custom" {
+                    glass_badge(g, "自定义微调中", Some(g.warning))
+                } else {
+                    glass_badge(g, "已同步", Some(g.success))
+                }),
+        )
+        .child(theme_preset_list);
+
     // 左侧：内置动态壁纸画廊 + 自定义静态图片/动态视频壁纸
     let mut presets_grid = col().w_full().gap(10.0);
     for pair in WALLPAPER_PRESETS.chunks(2).enumerate() {
@@ -158,6 +227,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
         .w_full()
         .gap(12.0)
         .pb(4.0)
+        .child(theme_presets_card)
         .child(
             glass_card(g)
                 .w_full()
@@ -259,7 +329,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
                 .h(34.0)
                 .on_press(|s: &mut AppState| s.set_glass_material("liquid_glass"))
                 .child(
-                    text("iOS 液态玻璃")
+                    text("3D 液态玻璃")
                         .font(TextStyle::new(12.0, 600.0))
                         .color(if is_liquid { g.accent_contrast } else { g.text_primary }),
                 ),
@@ -286,7 +356,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
                 .w_full()
                 .gap(6.0)
                 .child(
-                    text("页面玻璃材质（默认 iOS 液态玻璃）")
+                    text("页面玻璃材质（默认 3D 液态玻璃）")
                         .font(TextStyle::new(13.0, 600.0))
                         .color(g.text_primary),
                 )
@@ -300,7 +370,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
                     slider_row(
                         g,
                         k,
-                        "整窗透明度 / 玻璃浓度（默认 20%）",
+                        "整窗透明度 / 玻璃浓度（默认 35%）",
                         &format!("{:.0}%", s.config.window_opacity * 100.0),
                         Slider::new("window-opacity-slider", s.config.window_opacity)
                             .range(0.05..=1.0)
@@ -315,9 +385,9 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
                     row()
                         .w_full()
                         .gap(6.0)
-                        .child(opacity_quick_pill(g, "12% 极透", 0.12, (s.config.window_opacity - 0.12).abs() < 0.03))
-                        .child(opacity_quick_pill(g, "20% 默认", 0.20, (s.config.window_opacity - 0.20).abs() < 0.03))
-                        .child(opacity_quick_pill(g, "45% 轻雾", 0.45, (s.config.window_opacity - 0.45).abs() < 0.04))
+                        .child(opacity_quick_pill(g, "18% 极透", 0.18, (s.config.window_opacity - 0.18).abs() < 0.03))
+                        .child(opacity_quick_pill(g, "35% 默认", 0.35, (s.config.window_opacity - 0.35).abs() < 0.03))
+                        .child(opacity_quick_pill(g, "55% 轻雾", 0.55, (s.config.window_opacity - 0.55).abs() < 0.04))
                         .child(opacity_quick_pill(g, "80% 沉稳", 0.80, (s.config.window_opacity - 0.80).abs() < 0.05)),
                 ),
         )
@@ -479,4 +549,46 @@ fn preset_swatch(idx: usize, dark: bool) -> El {
         .radius(12.0)
         .gradient(top, bot)
         .border(1.0, Color::WHITE.alpha(0.35))
+}
+
+fn theme_preset_swatch(id: &str) -> El {
+    let (top, bot, dot) = match id {
+        "liquid_glass_3d" => (
+            Color { r: 0.18, g: 0.34, b: 0.56, a: 1.0 },
+            Color { r: 0.24, g: 0.18, b: 0.18, a: 1.0 },
+            Color { r: 183.0 / 255.0, g: 234.0 / 255.0, b: 212.0 / 255.0, a: 1.0 },
+        ),
+        "obsidian_prism" => (
+            Color { r: 0.34, g: 0.24, b: 0.72, a: 1.0 },
+            Color { r: 0.14, g: 0.10, b: 0.26, a: 1.0 },
+            Color { r: 142.0 / 255.0, g: 140.0 / 255.0, b: 1.0, a: 1.0 },
+        ),
+        "aurora_ocean" => (
+            Color { r: 0.14, g: 0.44, b: 0.78, a: 1.0 },
+            Color { r: 0.06, g: 0.20, b: 0.28, a: 1.0 },
+            Color { r: 79.0 / 255.0, g: 211.0 / 255.0, b: 238.0 / 255.0, a: 1.0 },
+        ),
+        "porcelain_light" => (
+            Color { r: 0.88, g: 0.92, b: 0.97, a: 1.0 },
+            Color { r: 0.94, g: 0.89, b: 0.86, a: 1.0 },
+            Color { r: 0.15, g: 0.15, b: 0.17, a: 1.0 },
+        ),
+        _ => (
+            Color { r: 0.18, g: 0.20, b: 0.24, a: 1.0 },
+            Color { r: 0.10, g: 0.12, b: 0.16, a: 1.0 },
+            Color { r: 47.0 / 255.0, g: 196.0 / 255.0, b: 137.0 / 255.0, a: 1.0 },
+        ),
+    };
+    row()
+        .size(40.0, 40.0)
+        .center()
+        .radius(12.0)
+        .gradient(top, bot)
+        .border_gradient(1.25, Color::WHITE.alpha(0.55), Color::WHITE.alpha(0.15))
+        .child(
+            el().size(12.0, 12.0)
+                .radius(6.0)
+                .fill(dot)
+                .border(1.0, Color::WHITE.alpha(0.65)),
+        )
 }

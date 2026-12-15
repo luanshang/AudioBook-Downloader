@@ -1184,6 +1184,7 @@ impl AppState {
 
     pub fn set_wallpaper_dim(&mut self, dim: f32, save: bool) {
         self.config.wallpaper_dim = dim.clamp(0.0, 0.65);
+        self.config.theme_preset = "custom".to_string();
         if save {
             self.worker.save_config_async(self.config.clone());
         }
@@ -1194,6 +1195,7 @@ impl AppState {
             "acrylic" => "acrylic".to_string(),
             _ => "liquid_glass".to_string(),
         };
+        self.config.theme_preset = "custom".to_string();
         self.worker.save_config_async(self.config.clone());
     }
 
@@ -1201,8 +1203,31 @@ impl AppState {
         let clamped = opacity.clamp(0.05, 1.0);
         self.config.window_opacity = clamped;
         self.config.page_opacity = clamped;
+        self.config.theme_preset = "custom".to_string();
         if save {
             self.worker.save_config_async(self.config.clone());
+        }
+    }
+
+    pub fn apply_theme_preset(&mut self, preset_id: &str, tx: &mut Tx) {
+        if !self.config.apply_theme_preset(preset_id) {
+            return;
+        }
+        let scheme = match self.config.dark_mode {
+            1 => ColorScheme::Light,
+            2 => ColorScheme::Dark,
+            _ => ColorScheme::System,
+        };
+        self.appearance = scheme;
+        tx.set_color_scheme(scheme);
+        tx.color_motion(rune::tok::motion::CALM);
+        self.worker.save_config_async(self.config.clone());
+        if let Some(info) = crate::core::settings::THEME_PRESETS
+            .iter()
+            .find(|p| p.id == preset_id)
+        {
+            self.wallpaper_status = format!("已应用主题预设：{}", info.name);
+            self.push_toast(format!("已切换主题预设：{}", info.name), self.bg_phase);
         }
     }
 
@@ -1496,6 +1521,7 @@ impl AppState {
 
     pub fn set_accent_index(&mut self, idx: usize) {
         self.config.accent_index = idx.min(crate::ui::glass::ACCENT_PRESETS.len().saturating_sub(1));
+        self.config.theme_preset = "custom".to_string();
         self.worker.save_config_async(self.config.clone());
     }
 
@@ -1506,6 +1532,7 @@ impl AppState {
             ColorScheme::Light => 1,
             ColorScheme::Dark => 2,
         };
+        self.config.theme_preset = "custom".to_string();
         tx.set_color_scheme(scheme);
         tx.color_motion(rune::tok::motion::CALM);
         self.worker.save_config_async(self.config.clone());

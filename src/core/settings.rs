@@ -140,6 +140,41 @@ impl Default for ShortcutSettings {
     }
 }
 
+/// 主题预设元信息（用于「壁纸与外观 → 主题预设」一键切换）
+pub struct ThemePresetInfo {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub desc: &'static str,
+}
+
+pub const THEME_PRESETS: [ThemePresetInfo; 5] = [
+    ThemePresetInfo {
+        id: "liquid_glass_3d",
+        name: "3D 液态玻璃（默认）",
+        desc: "复刻示例图：深色烟熏 3D 立体玻璃 · 镜面折射高光 · 全圆角透镜胶囊 · 冰川薄荷点缀",
+    },
+    ThemePresetInfo {
+        id: "obsidian_prism",
+        name: "黑曜石棱镜",
+        desc: "深邃黑曜石液态玻璃 · 棱镜紫蓝强调色 · 紫晶幻境流光",
+    },
+    ThemePresetInfo {
+        id: "aurora_ocean",
+        name: "深海极光",
+        desc: "通透深海电光蓝玻璃 · 极光青强调色 · 深海极光流光",
+    },
+    ThemePresetInfo {
+        id: "porcelain_light",
+        name: "瓷白液态玻璃",
+        desc: "明亮通透瓷白浅色 3D 液态玻璃 · 纯白折射高光 · 高对比墨黑文字",
+    },
+    ThemePresetInfo {
+        id: "fluent_acrylic",
+        name: "Fluent 亚克力",
+        desc: "Windows 11 经典哑光磨砂亚克力 · 跟随系统深浅色 · 翡翠绿强调色",
+    },
+];
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
@@ -204,6 +239,8 @@ pub struct AppConfig {
     pub downloads_group_by_album: bool,
 
     // 液态玻璃与壁纸个性化配置
+    /// 主题预设："liquid_glass_3d"(默认，复刻示例图) | "obsidian_prism" | "aurora_ocean" | "porcelain_light" | "fluent_acrylic" | "custom"
+    pub theme_preset: String,
     /// "dynamic" | "image" | "video"
     pub wallpaper_mode: String,
     /// 内置动态壁纸预设索引：0=液态流光 1=深海极光 2=紫晶幻境 3=极简纯色
@@ -267,6 +304,7 @@ impl Default for AppConfig {
             ximalaya_auto_downgrade: false,
             qidian_auto_downgrade: true,
             downloads_group_by_album: true,
+            theme_preset: "liquid_glass_3d".to_string(),
             wallpaper_mode: "dynamic".to_string(),
             wallpaper_preset: 0,
             wallpaper_image_path: String::new(),
@@ -477,11 +515,104 @@ pub fn write_ximalaya_auth_file(auth: &Map<String, Value>) {
     }
 }
 
+impl AppConfig {
+    /// 一键应用主题预设（同步更新深浅色、玻璃材质、透明度、模糊度、壁纸与强调色）。
+    pub fn apply_theme_preset(&mut self, preset_id: &str) -> bool {
+        match preset_id {
+            "liquid_glass_3d" => {
+                self.theme_preset = "liquid_glass_3d".to_string();
+                self.dark_mode = 2;
+                self.glass_material = "liquid_glass".to_string();
+                self.window_opacity = 0.35;
+                self.page_opacity = 0.35;
+                self.glass_blur = 28.0;
+                self.glass_opacity = 0.14;
+                self.wallpaper_dim = 0.0;
+                self.wallpaper_mode = "dynamic".to_string();
+                self.wallpaper_preset = 0;
+                self.accent_index = 5; // 液态冰川 #b7ead4
+                true
+            }
+            "obsidian_prism" => {
+                self.theme_preset = "obsidian_prism".to_string();
+                self.dark_mode = 2;
+                self.glass_material = "liquid_glass".to_string();
+                self.window_opacity = 0.42;
+                self.page_opacity = 0.42;
+                self.glass_blur = 24.0;
+                self.glass_opacity = 0.14;
+                self.wallpaper_dim = 0.05;
+                self.wallpaper_mode = "dynamic".to_string();
+                self.wallpaper_preset = 2;
+                self.accent_index = 0; // 棱镜紫蓝
+                true
+            }
+            "aurora_ocean" => {
+                self.theme_preset = "aurora_ocean".to_string();
+                self.dark_mode = 2;
+                self.glass_material = "liquid_glass".to_string();
+                self.window_opacity = 0.32;
+                self.page_opacity = 0.32;
+                self.glass_blur = 26.0;
+                self.glass_opacity = 0.13;
+                self.wallpaper_dim = 0.0;
+                self.wallpaper_mode = "dynamic".to_string();
+                self.wallpaper_preset = 1;
+                self.accent_index = 1; // 极光青
+                true
+            }
+            "porcelain_light" => {
+                self.theme_preset = "porcelain_light".to_string();
+                self.dark_mode = 1;
+                self.glass_material = "liquid_glass".to_string();
+                self.window_opacity = 0.38;
+                self.page_opacity = 0.38;
+                self.glass_blur = 26.0;
+                self.glass_opacity = 0.14;
+                self.wallpaper_dim = 0.0;
+                self.wallpaper_mode = "dynamic".to_string();
+                self.wallpaper_preset = 0;
+                self.accent_index = 5;
+                true
+            }
+            "fluent_acrylic" => {
+                self.theme_preset = "fluent_acrylic".to_string();
+                self.dark_mode = 0;
+                self.glass_material = "acrylic".to_string();
+                self.window_opacity = 0.50;
+                self.page_opacity = 0.50;
+                self.glass_blur = 20.0;
+                self.glass_opacity = 0.12;
+                self.wallpaper_dim = 0.0;
+                self.wallpaper_mode = "dynamic".to_string();
+                self.wallpaper_preset = 3;
+                self.accent_index = 2; // 翡翠绿
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
 pub fn load_config() -> AppConfig {
-    let mut cfg = std::fs::read_to_string(settings_file())
-        .ok()
-        .and_then(|s| serde_json::from_str::<AppConfig>(&s).ok())
+    let raw_text = std::fs::read_to_string(settings_file()).ok();
+    let had_theme_preset = raw_text
+        .as_deref()
+        .and_then(|s| serde_json::from_str::<Value>(s).ok())
+        .and_then(|v| v.get("theme_preset").and_then(|t| t.as_str()).map(|s| !s.is_empty()))
+        .unwrap_or(false);
+
+    let mut cfg = raw_text
+        .as_deref()
+        .and_then(|s| serde_json::from_str::<AppConfig>(s).ok())
         .unwrap_or_default();
+
+    // 从 v0.1.0 及更早版本升级时，旧 settings.json 尚未包含 theme_preset，
+    // 自动迁移到默认「3D 液态玻璃」主题预设（保留所有账号/书架/目录/快捷键配置）
+    if raw_text.is_some() && !had_theme_preset {
+        cfg.apply_theme_preset("liquid_glass_3d");
+        save_config(&cfg);
+    }
 
     // 优先同步 config/lrts_app_auth.json（与原 Python 版行为一致）
     if let Some(file_auth) = read_lrts_auth_file() {

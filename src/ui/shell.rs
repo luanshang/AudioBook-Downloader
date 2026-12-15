@@ -455,13 +455,42 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     }
     .transition(Transition::blur_replace());
 
-    // 右侧主内容区直接与透明背景融合（无独立外框颜色、无边框线、无顶部分割横线，仅保留左侧边栏作为独立玻璃色块）
-    let content_sheet = col()
+    // 右侧主内容区：在 3D 液态玻璃模式下呈现与左侧栏呼应的立体烟熏液态玻璃主壳层（带顶底镜面折射高光与深度投影）
+    let mut content_sheet = col()
         .key("prism-sheet")
         .grow(1.0)
         .min_w(0.0)
         .h_full()
-        .min_h(0.0)
+        .min_h(0.0);
+    if g.is_liquid {
+        let inset = g.sheet_radius.max(12.0);
+        content_sheet = content_sheet
+            .radius(g.sheet_radius)
+            .backdrop_blur(g.sheet_blur)
+            .gradient(g.sheet_top, g.sheet_bot)
+            .border_gradient(1.25, g.rim_top, g.rim_bottom)
+            .shadow(16.0, 44.0, g.shadow_card)
+            .child(
+                el().pin(Some(inset), Some(0.5), Some(inset), None)
+                    .h(1.5)
+                    .fill(g.specular_top)
+                    .inert(),
+            )
+            .child(
+                el().pin(Some(inset), None, Some(inset), Some(0.5))
+                    .h(1.0)
+                    .fill(g.specular_bottom)
+                    .inert(),
+            )
+            .child(
+                el().pin(Some(0.0), Some(0.0), Some(0.0), None)
+                    .h(34.0)
+                    .radius(g.sheet_radius)
+                    .gradient(g.specular_sheen, Color::TRANSPARENT)
+                    .inert(),
+            );
+    }
+    let content_sheet = content_sheet
         .child(sheet_header)
         .child(
             col()
