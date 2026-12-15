@@ -1168,13 +1168,39 @@ impl AppState {
         }
     }
 
-    pub fn set_glass_blur(&mut self, sigma: f32, save: bool) {
-        self.config.glass_blur = sigma.clamp(0.0, 36.0);
+    pub fn set_glass_blur(&mut self, depth: f32, save: bool) {
+        self.config.glass_blur = depth.clamp(0.0, 100.0);
+        self.config.theme_preset = "custom".to_string();
         if save {
             self.worker.save_config_async(self.config.clone());
         }
     }
 
+    pub fn set_glass_backdrop(&mut self, mode: &str, tx: &mut Tx) {
+        let normalized = if mode == "system" { "system" } else { "transparent" };
+        self.config.glass_backdrop = normalized.to_string();
+        self.config.theme_preset = "custom".to_string();
+        let bd = if normalized == "system" {
+            rune::WindowBackdrop::Mica
+        } else {
+            rune::WindowBackdrop::Acrylic
+        };
+        tx.set_window_backdrop(bd);
+        self.worker.save_config_async(self.config.clone());
+    }
+
+    pub fn clear_wallpaper_image(&mut self) {
+        self.custom_bg_image = None;
+        self.config.wallpaper_image_path.clear();
+        if self.config.wallpaper_mode == "image" {
+            self.config.wallpaper_mode = "dynamic".to_string();
+            self.config.wallpaper_preset = 3;
+        }
+        self.wallpaper_status = "已清除背景图片".to_string();
+        self.worker.save_config_async(self.config.clone());
+    }
+
+    #[allow(dead_code)]
     pub fn set_glass_opacity(&mut self, alpha: f32, save: bool) {
         self.config.glass_opacity = alpha.clamp(0.04, 0.36);
         if save {
@@ -1200,7 +1226,7 @@ impl AppState {
     }
 
     pub fn set_window_opacity(&mut self, opacity: f32, save: bool) {
-        let clamped = opacity.clamp(0.05, 1.0);
+        let clamped = opacity.clamp(0.0, 1.0);
         self.config.window_opacity = clamped;
         self.config.page_opacity = clamped;
         self.config.theme_preset = "custom".to_string();
@@ -1220,6 +1246,12 @@ impl AppState {
         };
         self.appearance = scheme;
         tx.set_color_scheme(scheme);
+        let bd = if self.config.glass_backdrop == "system" {
+            rune::WindowBackdrop::Mica
+        } else {
+            rune::WindowBackdrop::Acrylic
+        };
+        tx.set_window_backdrop(bd);
         tx.color_motion(rune::tok::motion::CALM);
         self.worker.save_config_async(self.config.clone());
         if let Some(info) = crate::core::settings::THEME_PRESETS

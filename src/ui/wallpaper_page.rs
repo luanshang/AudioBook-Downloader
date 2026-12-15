@@ -347,85 +347,176 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
                 ),
         );
 
+    let is_transparent_backdrop = s.config.glass_backdrop != "system";
+    let backdrop_pills = row()
+        .w_full()
+        .gap(8.0)
+        .child(
+            glass_pill(g, !is_transparent_backdrop)
+                .key("backdrop-system")
+                .grow(1.0)
+                .h(32.0)
+                .on_press_tx(|s: &mut AppState, tx: &mut Tx| s.set_glass_backdrop("system", tx))
+                .child(
+                    text("系统")
+                        .font(TextStyle::new(12.0, 600.0))
+                        .color(if !is_transparent_backdrop { g.accent_contrast } else { g.text_primary }),
+                ),
+        )
+        .child(
+            glass_pill(g, is_transparent_backdrop)
+                .key("backdrop-transparent")
+                .grow(1.0)
+                .h(32.0)
+                .on_press_tx(|s: &mut AppState, tx: &mut Tx| s.set_glass_backdrop("transparent", tx))
+                .child(
+                    text("透明")
+                        .font(TextStyle::new(12.0, 600.0))
+                        .color(if is_transparent_backdrop { g.accent_contrast } else { g.text_primary }),
+                ),
+        );
+
+    let bg_img_label = if s.config.wallpaper_mode == "image" && !s.config.wallpaper_image_path.is_empty() {
+        std::path::Path::new(&s.config.wallpaper_image_path)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(&s.config.wallpaper_image_path)
+            .to_string()
+    } else {
+        "尚未选择图片".to_string()
+    };
+
+    let bg_image_row = row()
+        .w_full()
+        .center_y()
+        .gap(8.0)
+        .child(
+            text(bg_img_label)
+                .font(TextStyle::new(12.0, 400.0))
+                .color(if s.config.wallpaper_mode == "image" && !s.config.wallpaper_image_path.is_empty() {
+                    g.text_primary
+                } else {
+                    g.text_muted
+                })
+                .grow(1.0)
+                .min_w(0.0)
+                .truncate(),
+        )
+        .child(
+            glass_pill(g, false)
+                .key("bg-glass-pick-image")
+                .h(30.0)
+                .px(12.0)
+                .on_press_tx(|_: &mut AppState, tx: &mut Tx| {
+                    let opts = FileDialogOptions {
+                        title: "选择背景图片".into(),
+                        ..Default::default()
+                    }
+                    .filter("图片文件", &["png", "jpg", "jpeg", "webp"]);
+                    tx.open_file(opts, |s: &mut AppState, res, _| {
+                        if let Ok(Some(path)) = res {
+                            s.load_custom_image_wallpaper(path.to_string_lossy().to_string(), true);
+                        }
+                    });
+                })
+                .child(
+                    text("选择图片...")
+                        .font(TextStyle::new(12.0, 500.0))
+                        .color(g.text_primary),
+                ),
+        )
+        .child(if s.config.wallpaper_mode == "image" && !s.config.wallpaper_image_path.is_empty() {
+            glass_pill(g, false)
+                .key("bg-glass-clear-image")
+                .h(30.0)
+                .px(10.0)
+                .on_press(|s: &mut AppState| s.clear_wallpaper_image())
+                .child(
+                    text("清除")
+                        .font(TextStyle::new(11.5, 500.0))
+                        .color(g.text_secondary),
+                )
+        } else {
+            el()
+        });
+
     let controls_inner = col()
         .w_full()
-        .gap(12.0)
+        .gap(14.0)
         .pb(6.0)
         .child(
             col()
                 .w_full()
                 .gap(6.0)
                 .child(
-                    text("页面玻璃材质（默认 3D 液态玻璃）")
+                    text("玻璃背景")
                         .font(TextStyle::new(13.0, 600.0))
                         .color(g.text_primary),
                 )
-                .child(material_pills),
+                .child(backdrop_pills),
         )
-        .child(
-            col()
-                .w_full()
-                .gap(6.0)
-                .child(
-                    slider_row(
-                        g,
-                        k,
-                        "整窗透明度 / 玻璃浓度（默认 35%）",
-                        &format!("{:.0}%", s.config.window_opacity * 100.0),
-                        Slider::new("window-opacity-slider", s.config.window_opacity)
-                            .range(0.05..=1.0)
-                            .width(260.0)
-                            .label("整窗透明度")
-                            .hide_label()
-                            .on_change(|s: &mut AppState, v, done| s.set_window_opacity(v, done))
-                            .build(k),
-                    ),
-                )
-                .child(
-                    row()
-                        .w_full()
-                        .gap(6.0)
-                        .child(opacity_quick_pill(g, "18% 极透", 0.18, (s.config.window_opacity - 0.18).abs() < 0.03))
-                        .child(opacity_quick_pill(g, "35% 默认", 0.35, (s.config.window_opacity - 0.35).abs() < 0.03))
-                        .child(opacity_quick_pill(g, "55% 轻雾", 0.55, (s.config.window_opacity - 0.55).abs() < 0.04))
-                        .child(opacity_quick_pill(g, "80% 沉稳", 0.80, (s.config.window_opacity - 0.80).abs() < 0.05)),
-                ),
-        )
-        .child(
-            text("深浅主题（改变背景氛围，保持玻璃组件通透）")
-                .font(TextStyle::new(13.0, 600.0))
-                .color(g.text_primary),
-        )
-        .child(bg_mode_pills)
         .child(
             slider_row(
                 g,
                 k,
-                "玻璃模糊强度",
-                &format!("{:.0} pt", s.config.glass_blur),
-                Slider::new("glass-blur-slider", s.config.glass_blur)
-                    .range(0.0..=36.0)
+                "玻璃",
+                &format!("{:.0}", s.config.window_opacity * 100.0),
+                Slider::new("window-opacity-slider", s.config.window_opacity * 100.0)
+                    .range(0.0..=100.0)
                     .width(260.0)
-                    .label("玻璃模糊强度")
+                    .label("玻璃")
+                    .hide_label()
+                    .on_change(|s: &mut AppState, v, done| s.set_window_opacity(v / 100.0, done))
+                    .build(k),
+            ),
+        )
+        .child(
+            slider_row(
+                g,
+                k,
+                "深度",
+                &format!("{:.0}", s.config.glass_blur),
+                Slider::new("glass-blur-slider", s.config.glass_blur)
+                    .range(0.0..=100.0)
+                    .width(260.0)
+                    .label("深度")
                     .hide_label()
                     .on_change(|s: &mut AppState, v, done| s.set_glass_blur(v, done))
                     .build(k),
             ),
         )
         .child(
-            slider_row(
-                g,
-                k,
-                "玻璃磨砂透光",
-                &format!("{:.0}%", s.config.glass_opacity * 100.0),
-                Slider::new("glass-opacity-slider", s.config.glass_opacity)
-                    .range(0.04..=0.36)
-                    .width(260.0)
-                    .label("玻璃磨砂透光")
-                    .hide_label()
-                    .on_change(|s: &mut AppState, v, done| s.set_glass_opacity(v, done))
-                    .build(k),
-            ),
+            col()
+                .w_full()
+                .gap(6.0)
+                .child(
+                    text("背景图片")
+                        .font(TextStyle::new(13.0, 600.0))
+                        .color(g.text_primary),
+                )
+                .child(bg_image_row),
+        )
+        .child(
+            col()
+                .w_full()
+                .gap(6.0)
+                .child(
+                    text("深浅主题")
+                        .font(TextStyle::new(13.0, 600.0))
+                        .color(g.text_primary),
+                )
+                .child(bg_mode_pills),
+        )
+        .child(
+            col()
+                .w_full()
+                .gap(6.0)
+                .child(
+                    text("页面玻璃材质")
+                        .font(TextStyle::new(13.0, 600.0))
+                        .color(g.text_primary),
+                )
+                .child(material_pills),
         )
         .child(
             slider_row(
@@ -460,7 +551,7 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
         .min_w(0.0)
         .h_full()
         .child(
-            text("玻璃材质与透明度参数")
+            text("背景和玻璃")
                 .font(TextStyle::new(14.5, 600.0))
                 .color(g.text_primary),
         )
@@ -480,19 +571,6 @@ pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
                 .gap(12.0)
                 .child(left_col)
                 .child(right_col),
-        )
-}
-
-fn opacity_quick_pill(g: &GlassTheme, label: &'static str, value: f32, active: bool) -> El {
-    glass_pill(g, active)
-        .grow(1.0)
-        .h(26.0)
-        .px(6.0)
-        .on_press(move |s: &mut AppState| s.set_window_opacity(value, true))
-        .child(
-            text(label)
-                .font(TextStyle::new(11.0, if active { 600.0 } else { 500.0 }))
-                .color(if active { g.accent_contrast } else { g.text_secondary }),
         )
 }
 

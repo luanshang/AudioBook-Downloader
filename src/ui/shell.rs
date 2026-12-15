@@ -656,7 +656,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     }
 
     // ===================================================================== //
-    // 5. 组合：底层统一透明画布 + 侧栏（无描边，与页面同色同透）+ 1px 极细分隔线 + 右侧主内容区
+    // 5. 组合：底层统一透明画布 + 侧栏（无描边无竖线，与页面自然融合）+ 右侧主内容区
     // ===================================================================== //
     let foreground = row()
         .key("glass-shell")
@@ -666,13 +666,6 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         .padding(8.0)
         .gap(8.0)
         .child(sidebar)
-        .child(
-            el().w(1.0)
-                .h_full()
-                .my(8.0)
-                .fill(g.divider)
-                .inert(),
-        )
         .child(content_sheet);
 
     let backdrop_active = cx.window_backdrop().is_active();

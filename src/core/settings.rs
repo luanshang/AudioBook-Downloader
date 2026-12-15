@@ -249,7 +249,9 @@ pub struct AppConfig {
     pub wallpaper_image_path: String,
     /// 自定义动态视频路径
     pub wallpaper_video_path: String,
-    /// 玻璃模糊半径 sigma (0.0 .. 36.0)
+    /// 玻璃背景模式："transparent"(透明，默认，Windows 11 原生 Acrylic) | "system"(系统，Windows 11 原生 Mica)
+    pub glass_backdrop: String,
+    /// 玻璃深度 (0.0 .. 100.0，默认 0.0，控制容器轮廓线与层次对比度)
     pub glass_blur: f32,
     /// 玻璃透明度/霜感 (0.04 .. 0.36)
     pub glass_opacity: f32,
@@ -309,6 +311,7 @@ impl Default for AppConfig {
             wallpaper_preset: 3,
             wallpaper_image_path: String::new(),
             wallpaper_video_path: String::new(),
+            glass_backdrop: "transparent".to_string(),
             glass_blur: 0.0,
             glass_opacity: 0.12,
             wallpaper_dim: 0.0,
@@ -523,6 +526,7 @@ impl AppConfig {
                 self.theme_preset = "liquid_glass_3d".to_string();
                 self.dark_mode = 2;
                 self.glass_material = "liquid_glass".to_string();
+                self.glass_backdrop = "transparent".to_string();
                 self.window_opacity = 0.25;
                 self.page_opacity = 0.25;
                 self.glass_blur = 0.0;
@@ -579,6 +583,7 @@ impl AppConfig {
                 self.theme_preset = "fluent_acrylic".to_string();
                 self.dark_mode = 0;
                 self.glass_material = "acrylic".to_string();
+                self.glass_backdrop = "system".to_string();
                 self.window_opacity = 0.50;
                 self.page_opacity = 0.50;
                 self.glass_blur = 20.0;

@@ -201,8 +201,9 @@ impl GlassTheme {
             (spec.light_text, spec.light_solid, spec.light_contrast)
         };
         let is_liquid = s.config.glass_material != "acrylic";
-        let page_opacity = s.config.window_opacity.clamp(0.05, 1.0);
-        let blur = s.config.glass_blur.clamp(0.0, 40.0);
+        let page_opacity = s.config.window_opacity.clamp(0.0, 1.0);
+        let blur = s.config.glass_blur.clamp(0.0, 100.0);
+        let depth = (blur / 100.0).clamp(0.0, 1.0);
         let op = s.config.glass_opacity.clamp(0.04, 0.36);
 
         let (sheet_blur, card_blur, modal_blur, sheet_radius, card_radius, pill_radius, rim_w) = if is_liquid {
@@ -231,10 +232,11 @@ impl GlassTheme {
             // token-monitor 3D Liquid Glass 暗色核心：
             // 烟熏石板玻璃基底 rgb(48, 52, 56) + 纵向曲面折射微光 + 冷白 #e8eef4 边缘描边 + 顶部/底部双面镜面高光
             let line = rgb(232, 238, 244); // #e8eef4 (--line-rgb)
-            // 复刻 token-monitor menu-bar.png：整窗统一透明底色，卡片与控件仅用极细 1px 淡冷白轮廓线区分层级，无阴影无嵌套模糊
-            let card_a = (0.018 + op * 0.06).clamp(0.015, 0.05);
-            let hairline = line.alpha(0.105);       // 容器极细轮廓线 (~10.5%)
-            let hairline_ctrl = line.alpha(0.145);  // 按钮/胶囊极细轮廓线 (~14.5%)
+            // 复刻 token-monitor：整窗统一透明底色，卡片与控件仅用极细 1px 淡冷白轮廓线区分层级，深度(0..100)平滑调节轮廓与层次感
+            let card_a = (0.015 + depth * 0.045 + op * 0.04).clamp(0.012, 0.09);
+            let hairline = line.alpha((0.095 + depth * 0.09).clamp(0.09, 0.22));
+            let hairline_ctrl = line.alpha((0.135 + depth * 0.13).clamp(0.13, 0.30));
+            let ctrl_bg = Color::WHITE.alpha((0.032 + depth * 0.048).clamp(0.03, 0.10));
             let (
                 sheet_top,
                 sheet_bot,
@@ -302,8 +304,8 @@ impl GlassTheme {
                 surface_card: card_bg,
                 surface_sunken: sunken_bg,
                 surface_row: Color::TRANSPARENT,
-                surface_row_hover: Color::WHITE.alpha(0.065),
-                surface_pill: Color::WHITE.alpha(0.048),
+                surface_row_hover: Color::WHITE.alpha((0.055 + depth * 0.045).clamp(0.05, 0.12)),
+                surface_pill: ctrl_bg,
                 glass_sidebar: Color::TRANSPARENT,
                 glass_strong: rgba(24, 28, 34, (0.82 + page_opacity * 0.12).clamp(0.82, 0.96)),
                 rim_top,
@@ -322,9 +324,9 @@ impl GlassTheme {
             }
         } else {
             let ink = rgb(24, 26, 32);
-            let card_a = (0.10 + op * 0.16).clamp(0.08, 0.22);
-            let hairline = ink.alpha(0.095);
-            let hairline_ctrl = ink.alpha(0.13);
+            let card_a = (0.08 + depth * 0.10 + op * 0.12).clamp(0.08, 0.26);
+            let hairline = ink.alpha((0.09 + depth * 0.08).clamp(0.08, 0.20));
+            let hairline_ctrl = ink.alpha((0.12 + depth * 0.10).clamp(0.11, 0.26));
             let (
                 sheet_top,
                 sheet_bot,

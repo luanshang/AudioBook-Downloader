@@ -162,7 +162,12 @@ fn main() {
         handle.update(move |s, tx| {
             apply_chinese_fonts(tx);
             tx.set_color_scheme(s.appearance);
-            tx.set_window_backdrop(WindowBackdrop::Acrylic);
+            let bd = if s.config.glass_backdrop == "system" {
+                WindowBackdrop::Mica
+            } else {
+                WindowBackdrop::Acrylic
+            };
+            tx.set_window_backdrop(bd);
             if s.config.disclaimer_acked && !s.config.onboarding_done {
                 s.start_onboarding();
             }
