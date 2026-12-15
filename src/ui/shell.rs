@@ -285,15 +285,31 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         .min_h(0.0)
         .radius(g.sheet_radius)
         .backdrop_blur(g.sheet_blur)
-        .fill(g.glass_sidebar)
+        .gradient(g.sidebar_top, g.sidebar_bot)
         .border_gradient(g.rim_w, g.rim_top, g.rim_bottom)
-        .shadow(8.0, 26.0, g.shadow_card);
+        .shadow(14.0, 38.0, g.shadow_card);
     if g.is_liquid {
-        sidebar = sidebar.child(
-            el().pin(Some(18.0), Some(0.0), Some(18.0), None)
-                .h(1.0)
-                .fill(Color::WHITE.alpha(if g.dark { 0.36 } else { 0.92 })),
-        );
+        let inset = g.sheet_radius.max(12.0);
+        sidebar = sidebar
+            .child(
+                el().pin(Some(inset), Some(0.0), Some(inset), None)
+                    .h(1.0)
+                    .fill(g.specular_top)
+                    .inert(),
+            )
+            .child(
+                el().pin(Some(inset), None, Some(inset), Some(0.0))
+                    .h(1.0)
+                    .fill(g.specular_bottom)
+                    .inert(),
+            )
+            .child(
+                el().pin(Some(0.0), Some(0.0), Some(0.0), None)
+                    .h(32.0)
+                    .radius(g.sheet_radius)
+                    .gradient(g.specular_sheen, Color::TRANSPARENT)
+                    .inert(),
+            );
     }
     let sidebar = sidebar
         .child(brand)
@@ -480,7 +496,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                     )
                     .child(glass_badge(
                         &g,
-                        if g.is_liquid { "iOS 液态玻璃" } else { "亚克力磨砂" },
+                        if g.is_liquid { "3D 液态玻璃" } else { "亚克力磨砂" },
                         Some(g.accent),
                     )),
             )
@@ -731,7 +747,7 @@ fn side_nav_item(
         .px(10.0)
         .gap(9.0)
         .center_y()
-        .radius(if g.is_liquid { 11.0 } else { 8.0 })
+        .radius(if g.is_liquid { 999.0 } else { 8.0 })
         .cursor(Cursor::Pointer)
         .motion(motion::SNAPPY)
         .on_press(move |s: &mut AppState| {
@@ -739,16 +755,21 @@ fn side_nav_item(
         });
 
     if active && g.is_liquid {
-        // 参考示例 .dark-pill-active / .glass-pill-active 液态高光胶囊
-        let (pill_a, pill_b, pill_rim) = if g.dark {
-            (Color::WHITE.alpha(0.18), Color::WHITE.alpha(0.06), Color::WHITE.alpha(0.32))
+        // 复刻 token-monitor .tab-indicator 3D 透镜高光胶囊 + 顶部镜面折射边 + 轻悬浮阴影
+        let (pill_a, pill_b) = if g.dark {
+            (Color::WHITE.alpha(0.15), Color::WHITE.alpha(0.065))
         } else {
-            (Color::WHITE.alpha(0.76), Color::WHITE.alpha(0.42), Color::WHITE.alpha(0.95))
+            (Color::WHITE.alpha(0.80), Color::WHITE.alpha(0.48))
         };
         item = item
             .gradient(pill_a, pill_b)
-            .hover(if g.dark { Color::WHITE.alpha(0.22) } else { Color::WHITE.alpha(0.84) })
-            .border(1.0, pill_rim);
+            .hover(if g.dark { Color::WHITE.alpha(0.20) } else { Color::WHITE.alpha(0.88) })
+            .border_gradient(
+                1.0,
+                Color::WHITE.alpha(if g.dark { 0.30 } else { 0.96 }),
+                Color::WHITE.alpha(if g.dark { 0.08 } else { 0.36 }),
+            )
+            .shadow(3.0, 10.0, Color::BLACK.alpha(if g.dark { 0.24 } else { 0.08 }));
     } else {
         let bg = if active { g.accent_soft } else { Color::TRANSPARENT };
         let border = if active { g.accent_border } else { Color::TRANSPARENT };
@@ -810,7 +831,7 @@ fn side_nav_tool_item(
         .px(10.0)
         .gap(9.0)
         .center_y()
-        .radius(if g.is_liquid { 11.0 } else { 8.0 })
+        .radius(if g.is_liquid { 999.0 } else { 8.0 })
         .cursor(Cursor::Pointer)
         .motion(motion::SNAPPY)
         .on_press(move |s: &mut AppState| {
@@ -819,15 +840,20 @@ fn side_nav_tool_item(
         });
 
     if active && g.is_liquid {
-        let (pill_a, pill_b, pill_rim) = if g.dark {
-            (Color::WHITE.alpha(0.18), Color::WHITE.alpha(0.06), Color::WHITE.alpha(0.32))
+        let (pill_a, pill_b) = if g.dark {
+            (Color::WHITE.alpha(0.15), Color::WHITE.alpha(0.065))
         } else {
-            (Color::WHITE.alpha(0.76), Color::WHITE.alpha(0.42), Color::WHITE.alpha(0.95))
+            (Color::WHITE.alpha(0.80), Color::WHITE.alpha(0.48))
         };
         item = item
             .gradient(pill_a, pill_b)
-            .hover(if g.dark { Color::WHITE.alpha(0.22) } else { Color::WHITE.alpha(0.84) })
-            .border(1.0, pill_rim);
+            .hover(if g.dark { Color::WHITE.alpha(0.20) } else { Color::WHITE.alpha(0.88) })
+            .border_gradient(
+                1.0,
+                Color::WHITE.alpha(if g.dark { 0.30 } else { 0.96 }),
+                Color::WHITE.alpha(if g.dark { 0.08 } else { 0.36 }),
+            )
+            .shadow(3.0, 10.0, Color::BLACK.alpha(if g.dark { 0.24 } else { 0.08 }));
     } else {
         let bg = if active { g.accent_soft } else { Color::TRANSPARENT };
         let border = if active { g.accent_border } else { Color::TRANSPARENT };

@@ -338,10 +338,11 @@ mod tests {
             });
         }
 
-        // 默认液态玻璃、20% 整窗透明度与关闭「隐藏旋转按钮」检查
+        // 默认深色 3D 液态玻璃、35% 整窗透明度（复刻 token-monitor README 效果）与关闭「隐藏旋转按钮」检查
         let default_cfg = crate::core::settings::AppConfig::default();
+        assert_eq!(default_cfg.dark_mode, 2);
         assert_eq!(default_cfg.glass_material, "liquid_glass");
-        assert!((default_cfg.window_opacity - 0.20).abs() < 0.001);
+        assert!((default_cfg.window_opacity - 0.35).abs() < 0.001);
         assert!(!default_cfg.bookshelf_settings.hide_rotate_button);
 
         let mut rt = Runtime::new(state, shell::view, (1420.0, 860.0), Env::new(true, 1.0));

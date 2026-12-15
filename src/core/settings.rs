@@ -233,7 +233,7 @@ pub struct AppConfig {
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
-            dark_mode: 0, // 默认跟随系统浅色/深色主题，用户可在设置或侧栏左下角手动切换
+            dark_mode: 2, // 默认深色 3D 液态玻璃主题（复刻 token-monitor README 示例效果），用户可在设置或侧栏左下角随时切换浅色/跟随系统
             save_dir: String::new(),
             cache_dir: String::new(),
             disclaimer_acked: false,
@@ -272,11 +272,11 @@ impl Default for AppConfig {
             wallpaper_image_path: String::new(),
             wallpaper_video_path: String::new(),
             glass_blur: 28.0,
-            glass_opacity: 0.12,
+            glass_opacity: 0.14,
             wallpaper_dim: 0.0,
             glass_material: "liquid_glass".to_string(),
-            window_opacity: 0.20,
-            page_opacity: 0.20,
+            window_opacity: 0.35,
+            page_opacity: 0.35,
             accent_index: 5,
             shortcuts: ShortcutSettings::default(),
         }
