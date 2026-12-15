@@ -10,10 +10,10 @@ use crate::ui::state::AppState;
 use rune::{Color, El, SurfaceFit, el};
 
 pub const WALLPAPER_PRESETS: [(&str, &str); 4] = [
-    ("液态暮光", "参考示例液态磨砂通透画布：冷调钢蓝 + 暖琥珀暮光柔晕"),
+    ("液态暮光", "冷调钢蓝 + 暖琥珀暮光柔晕"),
     ("深海极光", "电光蓝与极光青雾面流光"),
     ("紫晶幻境", "深邃紫罗兰与玫瑰霓虹渐变"),
-    ("纯净通透", "无叠加光斑，最大化透出桌面毛玻璃质感"),
+    ("无", "不使用动态流光壁纸，仅由「玻璃」滑块调节纯黑/纯白透明阴影深浅"),
 ];
 
 /// 构建全屏壁纸 / 窗口底层通透层（inert，不阻挡任何交互）。
@@ -182,17 +182,17 @@ fn dynamic_preset(
             Color { r: 0.94, g: 0.54, b: 0.74, a: 0.30 },
             Color { r: 0.50, g: 0.72, b: 0.96, a: 0.28 },
         ),
-        // 3: 纯净通透（复刻 token-monitor：深色 rgb(48, 52, 56) / 浅色 rgb(246, 248, 252) 均匀烟熏玻璃底）
+        // 3: 纯净通透（暗色为纯黑透明阴影遮罩 rgba(0,0,0,a)，浅色为纯净白纱遮罩，滑块直接调节黑影深浅）
         (_, true) => (
-            rgb(48, 52, 56),
-            rgb(48, 52, 56),
+            Color::BLACK,
+            Color::BLACK,
             Color::TRANSPARENT,
             Color::TRANSPARENT,
             Color::TRANSPARENT,
         ),
         (_, false) => (
-            rgb(246, 248, 252),
-            rgb(246, 248, 252),
+            Color::WHITE,
+            Color::WHITE,
             Color::TRANSPARENT,
             Color::TRANSPARENT,
             Color::TRANSPARENT,
