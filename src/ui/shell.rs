@@ -33,9 +33,9 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let g = GlassTheme::from_state(s, dark);
     let mut k = Kit::neutral(dark);
     k.c.bg_base = if dark {
-        Color::WHITE.alpha(0.085)
+        Color::WHITE.alpha(0.045)
     } else {
-        Color::BLACK.alpha(0.055)
+        Color::BLACK.alpha(0.035)
     };
     k.c.bg_deep = g.surface_sunken;
     k.c.layer_01 = g.surface_card;
@@ -48,10 +48,10 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     k.c.text_base = g.text_primary;
     k.c.text_muted = g.text_secondary;
     k.c.text_faint = g.text_muted;
-    k.c.border_muted = Color::TRANSPARENT;
-    k.c.border_base = Color::TRANSPARENT;
-    k.c.border_strong = Color::TRANSPARENT;
-    k.c.border_focus = g.accent.alpha(0.65);
+    k.c.border_muted = g.rim_subtle;
+    k.c.border_base = g.rim_subtle;
+    k.c.border_strong = g.rim_top;
+    k.c.border_focus = g.accent.alpha(0.55);
     k.elevation = rune_kit::Elevation::default().with_input(Vec::new());
 
     let mut layer = Vec::new();
@@ -656,7 +656,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     }
 
     // ===================================================================== //
-    // 5. 组合：底层环境光画布 + 8px 间距双栏壳层
+    // 5. 组合：底层统一透明画布 + 侧栏（无描边，与页面同色同透）+ 1px 极细分隔线 + 右侧主内容区
     // ===================================================================== //
     let foreground = row()
         .key("glass-shell")
@@ -666,6 +666,13 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         .padding(8.0)
         .gap(8.0)
         .child(sidebar)
+        .child(
+            el().w(1.0)
+                .h_full()
+                .my(8.0)
+                .fill(g.divider)
+                .inert(),
+        )
         .child(content_sheet);
 
     let backdrop_active = cx.window_backdrop().is_active();
@@ -928,7 +935,8 @@ fn build_sidebar_status_card(s: &AppState, g: &GlassTheme) -> El {
         .padding(11.0)
         .gap(8.0)
         .radius(11.0)
-        .fill(g.surface_sunken)
+        .fill(g.surface_card)
+        .border(1.0, g.rim_subtle)
         .child(header)
         .child(body)
 }

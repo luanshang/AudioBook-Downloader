@@ -9,7 +9,7 @@
 
 use crate::ui::state::AppState;
 use rune::tok::motion;
-use rune::{Color, Cursor, El, LineCap, Shape, TextStyle, Tx, col, el, row, text};
+use rune::{Color, Cursor, El, FillRule, LineCap, Path, Shape, TextStyle, Tx, col, el, row, text};
 use rune_kit::{Kit, RollingText};
 
 /// Prism 6 套双主题校准强调色：(名称, 暗色文本强调, 暗色实心按钮, 暗色按钮文字, 浅色文本强调, 浅色实心按钮, 浅色按钮文字)
@@ -231,8 +231,10 @@ impl GlassTheme {
             // token-monitor 3D Liquid Glass 暗色核心：
             // 烟熏石板玻璃基底 rgb(48, 52, 56) + 纵向曲面折射微光 + 冷白 #e8eef4 边缘描边 + 顶部/底部双面镜面高光
             let line = rgb(232, 238, 244); // #e8eef4 (--line-rgb)
-            let sidebar_a = (0.12 + page_opacity * 0.48).clamp(0.14, 0.78);
-            let card_a = (0.06 + page_opacity * 0.24 + op * 0.12).clamp(0.06, 0.46);
+            // 复刻 token-monitor menu-bar.png：整窗统一透明底色，卡片与控件仅用极细 1px 淡冷白轮廓线区分层级，无阴影无嵌套模糊
+            let card_a = (0.018 + op * 0.06).clamp(0.015, 0.05);
+            let hairline = line.alpha(0.105);       // 容器极细轮廓线 (~10.5%)
+            let hairline_ctrl = line.alpha(0.145);  // 按钮/胶囊极细轮廓线 (~14.5%)
             let (
                 sheet_top,
                 sheet_bot,
@@ -251,19 +253,19 @@ impl GlassTheme {
                 specular_bottom,
                 specular_sheen,
             ) = (
-                rgba(20, 24, 32, (0.10 + page_opacity * 0.40).clamp(0.10, 0.75)),
-                rgba(16, 20, 28, (0.12 + page_opacity * 0.44).clamp(0.12, 0.80)),
-                rgba(22, 26, 34, (0.76 + page_opacity * 0.18).clamp(0.78, 0.96)),
-                rgba(18, 22, 30, (0.80 + page_opacity * 0.16).clamp(0.82, 0.97)),
-                rgba(255, 255, 255, card_a),
-                rgba(255, 255, 255, card_a),
-                rgba(16, 20, 28, sidebar_a),
-                rgba(16, 20, 28, sidebar_a),
-                rgba(255, 255, 255, card_a),
-                rgba(0, 0, 0, (0.20 + page_opacity * 0.24).clamp(0.18, 0.52)),
                 Color::TRANSPARENT,
                 Color::TRANSPARENT,
+                rgba(24, 28, 34, (0.82 + page_opacity * 0.12).clamp(0.82, 0.96)),
+                rgba(24, 28, 34, (0.84 + page_opacity * 0.10).clamp(0.84, 0.97)),
+                rgba(255, 255, 255, card_a),
+                rgba(255, 255, 255, card_a),
                 Color::TRANSPARENT,
+                Color::TRANSPARENT,
+                rgba(255, 255, 255, card_a),
+                rgba(0, 0, 0, 0.16),
+                hairline_ctrl,
+                hairline,
+                hairline,
                 Color::TRANSPARENT,
                 Color::TRANSPARENT,
                 Color::TRANSPARENT,
@@ -283,9 +285,9 @@ impl GlassTheme {
                 accent,
                 accent_solid,
                 accent_contrast,
-                accent_soft: accent.alpha(0.18),
-                accent_border: Color::TRANSPARENT,
-                sheet_bg: sheet_bot,
+                accent_soft: accent.alpha(0.14),
+                accent_border: accent.alpha(0.36),
+                sheet_bg: Color::TRANSPARENT,
                 sheet_top,
                 sheet_bot,
                 modal_top,
@@ -299,15 +301,15 @@ impl GlassTheme {
                 specular_sheen,
                 surface_card: card_bg,
                 surface_sunken: sunken_bg,
-                surface_row: Color::WHITE.alpha(0.045),
-                surface_row_hover: Color::WHITE.alpha(0.10),
-                surface_pill: Color::WHITE.alpha(0.09),
-                glass_sidebar: rgba(16, 20, 28, sidebar_a),
-                glass_strong: rgba(20, 24, 32, (0.78 + page_opacity * 0.16).clamp(0.80, 0.96)),
+                surface_row: Color::TRANSPARENT,
+                surface_row_hover: Color::WHITE.alpha(0.065),
+                surface_pill: Color::WHITE.alpha(0.048),
+                glass_sidebar: Color::TRANSPARENT,
+                glass_strong: rgba(24, 28, 34, (0.82 + page_opacity * 0.12).clamp(0.82, 0.96)),
                 rim_top,
                 rim_bottom,
                 rim_subtle,
-                divider: line.alpha(0.08),
+                divider: line.alpha(0.085),
                 text_primary: rgb(242, 246, 252),   // 100% 不透明高对比纯白文字
                 text_secondary: rgb(206, 214, 226), // 100% 不透明次级文字
                 text_muted: rgb(168, 178, 194),     // 100% 不透明辅助文字
@@ -320,8 +322,9 @@ impl GlassTheme {
             }
         } else {
             let ink = rgb(24, 26, 32);
-            let sidebar_a = (0.20 + page_opacity * 0.48).clamp(0.22, 0.84);
-            let card_a = (0.24 + page_opacity * 0.36 + op * 0.12).clamp(0.24, 0.72);
+            let card_a = (0.10 + op * 0.16).clamp(0.08, 0.22);
+            let hairline = ink.alpha(0.095);
+            let hairline_ctrl = ink.alpha(0.13);
             let (
                 sheet_top,
                 sheet_bot,
@@ -340,19 +343,19 @@ impl GlassTheme {
                 specular_bottom,
                 specular_sheen,
             ) = (
-                rgba(255, 255, 255, (0.18 + page_opacity * 0.44).clamp(0.20, 0.82)),
-                rgba(248, 250, 255, (0.18 + page_opacity * 0.44).clamp(0.20, 0.82)),
-                rgba(252, 253, 255, (0.82 + page_opacity * 0.14).clamp(0.84, 0.97)),
-                rgba(248, 250, 255, (0.84 + page_opacity * 0.12).clamp(0.86, 0.97)),
-                rgba(255, 255, 255, card_a),
-                rgba(255, 255, 255, card_a),
-                rgba(255, 255, 255, sidebar_a),
-                rgba(255, 255, 255, sidebar_a),
-                rgba(255, 255, 255, card_a),
-                rgba(20, 24, 36, (0.06 + page_opacity * 0.08).clamp(0.05, 0.18)),
                 Color::TRANSPARENT,
                 Color::TRANSPARENT,
+                rgba(250, 252, 255, (0.86 + page_opacity * 0.10).clamp(0.86, 0.97)),
+                rgba(250, 252, 255, (0.88 + page_opacity * 0.08).clamp(0.88, 0.97)),
+                rgba(255, 255, 255, card_a),
+                rgba(255, 255, 255, card_a),
                 Color::TRANSPARENT,
+                Color::TRANSPARENT,
+                rgba(255, 255, 255, card_a),
+                ink.alpha(0.045),
+                hairline_ctrl,
+                hairline,
+                hairline,
                 Color::TRANSPARENT,
                 Color::TRANSPARENT,
                 Color::TRANSPARENT,
@@ -372,9 +375,9 @@ impl GlassTheme {
                 accent,
                 accent_solid,
                 accent_contrast,
-                accent_soft: accent_solid.alpha(0.14),
-                accent_border: Color::TRANSPARENT,
-                sheet_bg: sheet_bot,
+                accent_soft: accent_solid.alpha(0.12),
+                accent_border: accent_solid.alpha(0.28),
+                sheet_bg: Color::TRANSPARENT,
                 sheet_top,
                 sheet_bot,
                 modal_top,
@@ -388,15 +391,15 @@ impl GlassTheme {
                 specular_sheen,
                 surface_card: card_bg,
                 surface_sunken: sunken_bg,
-                surface_row: ink.alpha(0.04),
-                surface_row_hover: ink.alpha(0.08),
-                surface_pill: ink.alpha(0.075),
-                glass_sidebar: rgba(255, 255, 255, sidebar_a),
-                glass_strong: rgba(252, 253, 255, (0.82 + page_opacity * 0.14).clamp(0.84, 0.97)),
+                surface_row: Color::TRANSPARENT,
+                surface_row_hover: ink.alpha(0.055),
+                surface_pill: ink.alpha(0.045),
+                glass_sidebar: Color::TRANSPARENT,
+                glass_strong: rgba(250, 252, 255, (0.86 + page_opacity * 0.10).clamp(0.86, 0.97)),
                 rim_top,
                 rim_bottom,
                 rim_subtle,
-                divider: ink.alpha(0.08),
+                divider: ink.alpha(0.085),
                 text_primary: rgb(20, 22, 28),
                 text_secondary: rgb(62, 66, 76),
                 text_muted: rgb(92, 98, 112),
@@ -411,38 +414,40 @@ impl GlassTheme {
     }
 }
 
-/// 纯净透明内层卡片（无边框描边、无阴影、无嵌套模糊，仅靠柔和半透明底色分层，丝滑不卡顿）
+/// 极简透明容器卡片（与主窗口同色同透，仅保留 1px 极细淡色轮廓线，无阴影、无模糊）
 pub fn glass_card(g: &GlassTheme) -> El {
     col()
         .radius(g.card_radius)
         .fill(g.surface_card)
+        .border(1.0, g.rim_subtle)
         .padding(14.0)
         .gap(10.0)
         .min_h(0.0)
         .motion(motion::DEFAULT)
 }
 
-/// 悬浮弹窗容器（高对比半透明底色，无边框描边、无阴影、无高开销模糊）
+/// 悬浮弹窗容器（1px 极细轮廓线 + 高对比半透明底，无阴影、无模糊）
 pub fn glass_modal_panel(g: &GlassTheme) -> El {
     col()
         .radius(g.sheet_radius)
         .fill(g.modal_top)
+        .border(1.0, g.rim_top)
         .min_h(0.0)
 }
 
-/// 列表行（纯净无描边微透行，悬停/选中柔和提亮）
+/// 列表行（不额外加边框线，保持清爽通透，仅悬停/选中时柔和提亮）
 pub fn glass_row(g: &GlassTheme, selected: bool) -> El {
     let fill = if selected { g.accent_soft } else { g.surface_row };
     row()
         .w_full()
         .radius(if g.is_liquid { 10.0 } else { 8.0 })
         .fill(fill)
-        .hover(if selected { g.accent.alpha(0.22) } else { g.surface_row_hover })
-        .press(g.accent.alpha(0.26))
+        .hover(if selected { g.accent.alpha(0.20) } else { g.surface_row_hover })
+        .press(g.accent.alpha(0.24))
         .motion(motion::SNAPPY)
 }
 
-/// 胶囊按钮（纯净无描边、无阴影，文字 100% 不透明清晰锐利）
+/// 胶囊按钮（极细 1px 淡色轮廓线 + 微透玻璃填充，无阴影）
 pub fn glass_pill(g: &GlassTheme, active: bool) -> El {
     let mut e = row()
         .center()
@@ -455,17 +460,19 @@ pub fn glass_pill(g: &GlassTheme, active: bool) -> El {
         e = e
             .fill(g.accent_solid)
             .hover(g.accent_solid.alpha(0.88))
-            .press(g.accent_solid.alpha(0.76));
+            .press(g.accent_solid.alpha(0.76))
+            .border(1.0, g.rim_top);
     } else {
         e = e
             .fill(g.surface_pill)
             .hover(g.surface_row_hover)
-            .press(g.accent_soft);
+            .press(g.accent_soft)
+            .border(1.0, g.rim_subtle);
     }
     e
 }
 
-/// 图标按钮（纯净无描边、无阴影）
+/// 图标按钮（极细 1px 淡色轮廓线，无阴影）
 pub fn glass_squircle(g: &GlassTheme, size: f32) -> El {
     row()
         .size(size, size)
@@ -474,14 +481,15 @@ pub fn glass_squircle(g: &GlassTheme, size: f32) -> El {
         .fill(g.surface_pill)
         .hover(g.surface_row_hover)
         .press(g.accent_soft)
+        .border(1.0, g.rim_subtle)
         .cursor(Cursor::Pointer)
         .motion(motion::SNAPPY)
 }
 
-/// 状态标签徽标（纯净无描边微透胶囊）
+/// 状态标签徽标（微透胶囊，无多余描边）
 pub fn glass_badge(g: &GlassTheme, label: &str, color: Option<Color>) -> El {
     let fg = color.unwrap_or(g.text_secondary);
-    let bg = color.map(|c| c.alpha(0.16)).unwrap_or(g.surface_pill);
+    let bg = color.map(|c| c.alpha(0.14)).unwrap_or(g.surface_pill);
     row()
         .px(8.0)
         .h(22.0)
@@ -619,14 +627,14 @@ pub fn arrow_right_icon(size: f32, color: Color) -> El {
     el().size(size, size).shape(shape).inert()
 }
 
-/// 圆形透明跳转按钮（无描边、无阴影、无模糊，丝滑轻量）
+/// 圆形透明跳转按钮（极细 1px 淡色轮廓线，无阴影无模糊）
 pub fn glass_arrow_circle(g: &GlassTheme, size: f32, diagonal: bool) -> El {
     let r = size * 0.5;
     let icon_sz = (size * 0.44).clamp(13.0, 18.0);
     let fill = if g.dark {
-        Color::WHITE.alpha(0.09)
+        Color::WHITE.alpha(0.05)
     } else {
-        Color::WHITE.alpha(0.48)
+        Color::WHITE.alpha(0.32)
     };
     let hover_bg = g.accent_solid.alpha(0.92);
     let icon_color = if g.dark { Color::WHITE } else { g.text_primary };
@@ -638,6 +646,7 @@ pub fn glass_arrow_circle(g: &GlassTheme, size: f32, diagonal: bool) -> El {
         .fill(fill)
         .hover(hover_bg)
         .press(g.accent_solid)
+        .border(1.0, g.rim_subtle)
         .cursor(Cursor::Pointer)
         .motion(motion::SNAPPY)
         .child(if diagonal {
@@ -707,6 +716,9 @@ pub fn kpi_card(
 ) -> El {
     let (w, h) = (278.0, 154.0);
     let (outer, _) = notched_card_contours(w, h, 0.5);
+    let (mut inner, _) = notched_card_contours(w, h, 1.5);
+    inner.reverse();
+    let border_ring = Path::new().polygon(outer.clone()).polygon(inner);
 
     let glass_fill = g.surface_card;
 
@@ -715,7 +727,8 @@ pub fn kpi_card(
         .shape(
             Shape::new()
                 .view_box(w, h)
-                .fill(outer, glass_fill),
+                .fill(outer, glass_fill)
+                .fill_path_with(&border_ring, FillRule::EvenOdd, g.rim_subtle),
         )
         .inert();
 
