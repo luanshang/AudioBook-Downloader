@@ -1,5 +1,6 @@
 pub mod guide;
 pub mod login_config;
+mod shelf;
 pub mod state;
 use crate::core::{converter::*, settings::cover_cache_key};
 use cpui::{Appearance, Ui};
@@ -55,59 +56,7 @@ pub fn content(ui: &mut Ui, s: &mut AppState) {
     }
     match s.page {
         Overview => overview(ui, s),
-        Bookshelf => {
-            heading(ui, "我的书架");
-            if ui.button("导入本地文件夹").primary().clicked() {
-                if let Some(p) = FileDialog::new().pick_folder() {
-                    s.import_local_audiobook(p)
-                }
-            }
-            if s.book_edit_index.is_some() {
-                ui.text_input(&mut s.book_edit_title).w_fill();
-                ui.text_input(&mut s.book_edit_subtitle).w_fill();
-                ui.text_input(&mut s.book_edit_cover_url).w_fill();
-                if ui.button("保存书籍").clicked() {
-                    s.save_book_editor()
-                }
-                if ui.button("取消").clicked() {
-                    s.book_edit_index = None
-                }
-            }
-            for i in 0..s.config.bookshelf.len() {
-                let Some(b) = s.config.bookshelf.get(i).cloned() else {
-                    break;
-                };
-                ui.row().w_fill().items_center().gap(8).children(|ui| {
-                    if let Some(img) = s
-                        .book_covers
-                        .get(&cover_cache_key(&b.platform, &b.album_id))
-                    {
-                        ui.image(img).w(48).h(60);
-                    }
-                    if ui.button(&b.title).clicked() {
-                        s.open_bookshelf_item(i)
-                    }
-                    ui.text(&b.platform).muted();
-                    if ui.button("编辑").ghost().clicked() {
-                        s.open_book_editor(i)
-                    }
-                    if ui.button("上移").ghost().clicked() {
-                        s.move_bookshelf_item(i, i.saturating_sub(1))
-                    }
-                    if ui.button("移出书架").ghost().clicked() {
-                        s.remove_from_bookshelf_with_option(&b.platform, &b.album_id, false)
-                    }
-                });
-            }
-            if !s.local_tracks.is_empty() {
-                heading(ui, &s.local_album_title);
-            }
-            for i in 0..s.local_tracks.len() {
-                if ui.button(&s.local_tracks[i].title).ghost().clicked() {
-                    s.local_play_track(i)
-                }
-            }
-        }
+        Bookshelf => shelf::show(ui, s),
         LoginConfig => {
             heading(ui, "登录配置");
             for p in login_config::LoginConfigPlatform::ALL {

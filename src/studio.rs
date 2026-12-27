@@ -14,9 +14,9 @@ pub fn palette(dark: bool) -> Theme {
     t.secondary = t.muted;
     t.secondary_foreground = t.foreground;
     t.ring = col(0x147572, 0xb7ead4);
-    t.radius = 7.;
+    t.radius = 16.;
     t.radius_lg = 14.;
-    t.radius_sm = 7.;
+    t.radius_sm = 14.;
     t.control_height = 32.;
     t.control_height_lg = 40.;
     t.font_size_heading = 18.;
@@ -143,7 +143,7 @@ impl Scene {
 
         ui.stack().fill().children(|ui| {
             ui.image(&bg).w(w).h(h);
-            ui.row().fill().children(|ui| {
+            ui.row().fill().px(8).py(6).gap(8).children(|ui| {
                 sidebar(ui, s);
                 ui.column().fill().px(12).pb(12).gap(4).children(|ui| {
                     titlebar(ui, s);
@@ -339,7 +339,7 @@ fn sidebar(ui: &mut Ui, s: &mut AppState) {
                 ui.stack()
                     .w_fill()
                     .h(34)
-                    .rounded(7)
+                    .rounded(17)
                     .border(
                         1,
                         if active {

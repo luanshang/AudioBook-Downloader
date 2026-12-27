@@ -58,6 +58,45 @@ mod tests {
     fn navigation_and_frame() {
         let mut state = AppState::new();
         state.show_disclaimer_modal = false;
+        if std::env::var_os("AUDIOBOOK_PREVIEW").is_some() {
+            let s = &mut state;
+            s.config.bookshelf.clear();
+            for (i, (plat, title, style)) in [
+                ("lrts", "深空彼岸", "bunko"),
+                ("lrts", "仙逆", "minimal_foil"),
+                ("ximalaya", "牧神记", "oriental_gold"),
+                ("qidian", "斗罗大陆外传", "colorblock"),
+                ("lrts", "凡人修仙传", "avant_garde"),
+                ("ximalaya", "诡秘之主", "oriental_gold"),
+                ("qidian", "剑来", "bunko"),
+                ("lrts", "雪中悍刀行", "colorblock"),
+                ("ximalaya", "大奉打更人", "minimal_foil"),
+                ("qidian", "庆余年", "avant_garde"),
+            ]
+            .iter()
+            .enumerate()
+            {
+                s.config
+                    .bookshelf
+                    .push(crate::core::settings::BookshelfItem {
+                        platform: (*plat).to_string(),
+                        album_id: format!("demo_{i}"),
+                        title: (*title).to_string(),
+                        subtitle: "精品有声书".to_string(),
+                        added_at: "2026-12-09".to_string(),
+                        pose: "upright".to_string(),
+                        cover_url: String::new(),
+                        cover_local_path: String::new(),
+                        spine_url: String::new(),
+                        spine_local_path: String::new(),
+                        spine_style: (*style).to_string(),
+                        custom_width: None,
+                        custom_cover_width: None,
+                        custom_height: if i == 2 { Some(238.0) } else { None },
+                    });
+            }
+        }
+
         let mut h = Harness::with(
             Setup::new().theme(cpui::Theme::dark()).size(1420, 860),
             Desktop {
