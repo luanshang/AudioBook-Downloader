@@ -1,11 +1,11 @@
 ; 有声书下载器 EXE 安装程序（Inno Setup 6 / 7）
-; 编译：ISCC.exe /DMyAppVersion=0.1.1 installer.iss
-; 产物：Release\AudioBook Downloader_v0.1.1-Lite-Setup.exe / Full-FFmpeg_<ver>-Setup.exe
+; 编译：ISCC.exe /DMyAppVersion=0.1.2 installer.iss
+; 产物：Release\AudioBook Downloader_v0.1.2-Lite-Setup.exe / Full-FFmpeg_<ver>-Setup.exe
 
 #define MyAppName "有声书下载器"
 #define MyAppSlug "AudioBook Downloader"
 #ifndef MyAppVersion
-#define MyAppVersion "0.1.1"
+#define MyAppVersion "0.1.2"
 #endif
 #ifndef MyOutputBaseName
 #define MyOutputBaseName "AudioBook Downloader_v" + MyAppVersion + "-Lite-Setup"
@@ -22,6 +22,8 @@ AppName={cm:AppDisplayName}
 AppVersion={#MyAppVersion}
 AppVerName={cm:AppDisplayName} {#MyAppVersion}
 AppPublisher={#MyAppPublisher}
+VersionInfoVersion={#MyAppVersion}.0
+VersionInfoProductVersion={#MyAppVersion}.0
 VersionInfoProductName={#MyAppSlug}
 VersionInfoDescription={#MyAppSlug} Setup
 DefaultDirName={autopf}\{#MyAppInstallDir}

@@ -6,6 +6,8 @@
 
 > 请仅在拥有合法授权的范围内使用本项目。下载内容的版权归原权利人所有，使用者应遵守相关法律法规、平台规则和版权要求。
 
+[v0.1.2 更新内容](v0.1.2.md) · 首个使用 CPUI 替代 Rune 的正式版本。
+
 ## 旧版界面存档
 
 以下截图和特性说明来自历史安装包。CPUI 版本已恢复三种书架视图、动态流光和图片壁纸。书脊装饰、倾斜姿态、视频壁纸和原生玻璃模糊尚未与旧版完全一致。
@@ -171,7 +173,7 @@ cargo build --release --offline
 python build\packaging\build_all.py --offline
 ```
 
-安装程序输出至 `Release/AudioBook Downloader_v0.1.1-Lite-Setup.exe` 与 `Release/AudioBook Downloader_v0.1.1-Full-FFmpeg_<ver>-Setup.exe`（`Release/` 目录已由 `.gitignore` 忽略，发布包统一托管于 [GitHub Releases](https://github.com/luanshang/AudioBook-Downloader/releases/latest)）。
+安装程序输出至 `Release/AudioBook Downloader_v0.1.2-Lite-Setup.exe` 与 `Release/AudioBook Downloader_v0.1.2-Full-FFmpeg_<ver>-Setup.exe`（`Release/` 目录已由 `.gitignore` 忽略，发布包统一托管于 [GitHub Releases](https://github.com/luanshang/AudioBook-Downloader/releases/latest)）。
 
 ## 隐私与安全提示
 
