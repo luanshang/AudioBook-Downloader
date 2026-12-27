@@ -792,7 +792,7 @@ pub fn preferences(ui: &mut Ui, s: &mut AppState) {
 
                 folder(ui, "默认保存目录", &mut s.save_dir_edit);
                 folder(ui, "缓存目录", &mut s.cache_dir_edit);
-                let before = serde_json::to_string(&s.config).ok();
+                let mut changed = false;
                 let c = &mut s.config;
                 for (label, val) in [
                     ("懒人听书间隔", &mut c.lrts_download_delay),
@@ -810,6 +810,7 @@ pub fn preferences(ui: &mut Ui, s: &mut AppState) {
                         ] {
                             let b = ui.button(name);
                             if (if val == code { b.primary() } else { b }).clicked() {
+                                changed = true;
                                 *val = code.into()
                             }
                         }
@@ -825,6 +826,7 @@ pub fn preferences(ui: &mut Ui, s: &mut AppState) {
                         for n in [1, 2, 3, 4, 6, 8] {
                             let b = ui.button(format!("{n} 并发"));
                             if (if n == *val { b.primary() } else { b }).clicked() {
+                                changed = true;
                                 *val = n
                             }
                         }
@@ -835,7 +837,7 @@ pub fn preferences(ui: &mut Ui, s: &mut AppState) {
                     ("喜马拉雅自动降级", &mut c.ximalaya_auto_downgrade),
                     ("起点听书自动降级", &mut c.qidian_auto_downgrade),
                 ] {
-                    ui.checkbox(v, label);
+                    changed |= ui.checkbox(v, label).changed();
                 }
                 ui.row().items_center().gap(10).children(|ui| {
                     ui.text("下载格式");
@@ -844,13 +846,17 @@ pub fn preferences(ui: &mut Ui, s: &mut AppState) {
                         .position(|o| o.1 == c.default_download_format)
                         .unwrap_or(0);
                     options(ui, "下载格式", DOWNLOAD_FORMAT_OPTIONS, &mut idx);
-                    c.default_download_format = DOWNLOAD_FORMAT_OPTIONS[idx].1.into();
+                    if c.default_download_format != DOWNLOAD_FORMAT_OPTIONS[idx].1 {
+                        changed = true;
+                        c.default_download_format = DOWNLOAD_FORMAT_OPTIONS[idx].1.into();
+                    }
                     if ui.button("保存目录").clicked() {
+                        changed = true;
                         c.save_dir = s.save_dir_edit.trim().into();
                         c.cache_dir = s.cache_dir_edit.trim().into();
                     }
                 });
-                if before != serde_json::to_string(c).ok() {
+                if changed {
                     s.worker.save_config_async(c.clone());
                 }
             }
@@ -883,35 +889,7 @@ pub fn preferences(ui: &mut Ui, s: &mut AppState) {
                     ));
                 }
             }
-            Wallpaper => {
-                heading(ui, "壁纸与外观");
-                for preset in crate::core::settings::THEME_PRESETS {
-                    if ui.button(preset.name).clicked() {
-                        s.config.apply_theme_preset(preset.id);
-                        s.appearance = match s.config.dark_mode {
-                            1 => Appearance::Light,
-                            2 => Appearance::Dark,
-                            _ => Appearance::System,
-                        };
-                        ui.set_appearance(s.appearance);
-                        s.worker.save_config_async(s.config.clone())
-                    }
-                    ui.text(preset.desc).muted();
-                }
-                let mut changed = false;
-                for (label, v) in [
-                    ("玻璃", &mut s.config.glass_opacity),
-                    ("背景暗度", &mut s.config.wallpaper_dim),
-                ] {
-                    ui.text(label);
-                    if ui.slider(v, 0.0..=1.0).w_fill().changed() {
-                        changed = true
-                    }
-                }
-                if changed {
-                    s.worker.save_config_async(s.config.clone())
-                }
-            }
+            Wallpaper => appearance(ui, s),
             Shortcuts => {
                 heading(ui, "快捷键与鼠标侧键");
                 for a in state::ShortcutAction::GLOBAL
@@ -1346,5 +1324,178 @@ fn downloads(ui: &mut Ui, s: &mut AppState) {
                 }
             }
         }
+    });
+}
+
+fn appearance(ui: &mut Ui, s: &mut AppState) {
+    let t = ui.theme();
+    ui.row().w_fill().gap(12).items_start().children(|ui| {
+        ui.column().fill().gap(10).children(|ui| {
+            panel(ui, |ui| {
+                heading(ui, "主题预设（一键切换风格）");
+                for (i, preset) in crate::core::settings::THEME_PRESETS.iter().enumerate() {
+                    let active = s.config.theme_preset == preset.id;
+                    let (_, r) = ui
+                        .row()
+                        .w_fill()
+                        .items_center()
+                        .gap(10)
+                        .rounded(10)
+                        .p(8)
+                        .bg(if active { t.muted } else { t.muted.alpha(0.) })
+                        .hover(|a| a.border(1, t.border))
+                        .children_with_response(|ui| {
+                            ui.column()
+                                .w(42)
+                                .h(42)
+                                .rounded(12)
+                                .bg_gradient(cpui::Gradient::linear(
+                                    135.,
+                                    Color::hex(
+                                        [0x83abb8, 0xae90e0, 0x81d1ec, 0xffffff, 0xf1f1f3][i],
+                                    ),
+                                    Color::hex(
+                                        [0x4b495b, 0x504467, 0x1b5774, 0xdddddd, 0x636575][i],
+                                    ),
+                                ))
+                                .center()
+                                .children(|ui| {
+                                    ui.icon(if active { I::Check } else { I::Circle }).size(14);
+                                });
+                            ui.column().fill().gap(4).children(|ui| {
+                                ui.text(preset.name).font_bold();
+                                ui.text(preset.desc).text_size(11).muted();
+                            });
+                        });
+                    if r.clicked() {
+                        s.config.apply_theme_preset(preset.id);
+                        s.appearance = match s.config.dark_mode {
+                            1 => Appearance::Light,
+                            2 => Appearance::Dark,
+                            _ => Appearance::System,
+                        };
+                        ui.set_appearance(s.appearance);
+                        s.worker.save_config_async(s.config.clone())
+                    }
+                }
+            });
+            panel(ui, |ui| {
+                heading(ui, "内置动态流光壁纸");
+                for row in 0..2 {
+                    ui.row().w_fill().gap(6).children(|ui| {
+                        for i in row * 2..row * 2 + 2 {
+                            let b = ui.button(["液态暮光", "深海极光", "紫晶幻境", "无"][i]);
+                            if (if s.config.wallpaper_preset == i
+                                && s.config.wallpaper_mode == "dynamic"
+                            {
+                                b.primary()
+                            } else {
+                                b
+                            })
+                            .clicked()
+                            {
+                                s.config.wallpaper_mode = "dynamic".into();
+                                s.config.wallpaper_preset = i;
+                                s.worker.save_config_async(s.config.clone())
+                            }
+                        }
+                    });
+                }
+            });
+        });
+        ui.column().fill().gap(10).children(|ui| {
+            panel(ui, |ui| {
+                heading(ui, "背景和玻璃");
+                let mut changed = false;
+                ui.text("玻璃背景");
+                ui.row().gap(8).children(|ui| {
+                    for (code, label) in [("system", "系统底色"), ("transparent", "透明")] {
+                        let b = ui.button(label);
+                        if (if code == s.config.glass_backdrop {
+                            b.primary()
+                        } else {
+                            b
+                        })
+                        .clicked()
+                        {
+                            s.config.glass_backdrop = code.into();
+                            changed = true
+                        }
+                    }
+                });
+                for (label, v) in [
+                    ("玻璃", &mut s.config.window_opacity),
+                    ("面板浓度", &mut s.config.glass_opacity),
+                    ("背景暗度", &mut s.config.wallpaper_dim),
+                ] {
+                    ui.text(format!("{label}     {:.0}%", *v * 100.));
+                    changed |= ui.slider(v, 0.0..=1.0).w_fill().changed();
+                }
+                ui.text("背景图片");
+                if ui.button("选择图片…").icon(I::Image).clicked() {
+                    if let Some(path) = FileDialog::new()
+                        .add_filter("图片", &["jpg", "png", "webp", "bmp"])
+                        .pick_file()
+                    {
+                        s.load_background(path.display().to_string(), true)
+                    }
+                }
+                ui.text("深浅主题");
+                ui.row().gap(5).children(|ui| {
+                    for (label, a) in [
+                        ("暗色", Appearance::Dark),
+                        ("浅色", Appearance::Light),
+                        ("跟随系统", Appearance::System),
+                    ] {
+                        if ui.button(label).small().clicked() {
+                            s.set_appearance(a, ui)
+                        }
+                    }
+                });
+                ui.text("页面玻璃材质");
+                ui.row().gap(4).children(|ui| {
+                    for (label, key) in [("3D 液态玻璃", "liquid_glass"), ("磨砂玻璃", "frosted")]
+                    {
+                        if ui.button(label).small().clicked() {
+                            s.config.glass_material = key.into();
+                            changed = true
+                        }
+                    }
+                });
+                ui.text("强调色点缀");
+                for row in 0..2 {
+                    ui.row().gap(4).children(|ui| {
+                        for i in row * 3..row * 3 + 3 {
+                            let b = ui
+                                .button(
+                                    [
+                                        "棱镜紫蓝",
+                                        "极光青",
+                                        "翡翠绿",
+                                        "琥珀金",
+                                        "玫瑰红",
+                                        "液态冰川",
+                                    ][i],
+                                )
+                                .small();
+                            if (if s.config.accent_index == i {
+                                b.primary()
+                            } else {
+                                b
+                            })
+                            .clicked()
+                            {
+                                s.config.accent_index = i;
+                                changed = true
+                            }
+                        }
+                    });
+                }
+                if changed {
+                    s.config.theme_preset = "custom".into();
+                    s.worker.save_config_async(s.config.clone())
+                }
+            });
+        });
     });
 }

@@ -751,11 +751,30 @@ impl AppState {
         }
     }
 
+    pub fn load_background(&mut self, path: String, persist: bool) {
+        let Some(img) = image::open(&path).ok().and_then(|img| {
+            let img = img.thumbnail(2560, 1600).to_rgba8();
+            Image::from_rgba(img.width(), img.height(), img.into_raw())
+        }) else {
+            self.push_toast_now("无法读取所选壁纸");
+            return;
+        };
+        self.custom_bg_image = Some(img);
+        self.config.wallpaper_mode = "image".into();
+        self.config.wallpaper_image_path = path;
+        if persist {
+            self.worker.save_config_async(self.config.clone())
+        }
+    }
     pub fn setup(&mut self, waker: Waker) {
         self.worker.set_waker(waker.clone());
         self.global_hotkeys.set_waker(waker.clone());
         self.sync_global_hotkeys();
         self.icons = Some(AppIcons { cache: ImageCache });
+        if self.config.wallpaper_mode == "image" {
+            self.load_background(self.config.wallpaper_image_path.clone(), false);
+        }
+
         self.worker.scan_local_library(self.config.save_dir.clone());
         self.ensure_bookshelf_covers();
     }
@@ -2294,14 +2313,14 @@ impl AppState {
         }
     }
 
-    pub fn open_download_dir(&self, album_title: &str, tx: &mut Tx) {
+    pub fn open_download_dir(&self, album_title: &str, _tx: &mut Tx) {
         let dir = resolve_download_dir(&self.config.save_dir, album_title);
         let dir_clone = dir.clone();
         std::thread::spawn(move || ensure_dir(&dir_clone));
         let _ = open(&dir);
     }
 
-    pub fn open_cache_dir(&self, tx: &mut Tx) {
+    pub fn open_cache_dir(&self, _tx: &mut Tx) {
         let dir = settings::tmp_play_dir_with_custom(&self.config.cache_dir);
         let dir_clone = dir.clone();
         std::thread::spawn(move || ensure_dir(&dir_clone));
@@ -3465,6 +3484,7 @@ impl AppState {
         };
         self.last_anim_now = now;
         self.last_now = now;
+        self.bg_phase = now;
         let mut changed = self.player.poll(tx);
 
         // 响应 Windows 系统级全局快捷键（窗口最小化/后台同样生效）

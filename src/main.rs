@@ -20,6 +20,7 @@ fn main() {
         .icon(icon)
         .appearance(state.appearance)
         .decorations(false)
+        .transparent(true)
         .resizable(true);
     if let Err(e) = cpui::run(
         options,
@@ -150,6 +151,12 @@ mod tests {
                 .unwrap();
             }
             if page == Settings {
+                h.click(Role::Button, "壁纸与外观");
+                h.settle();
+                assert_eq!(
+                    h.app.state.settings_cat,
+                    ui::state::SettingsCategory::Wallpaper
+                );
                 h.click(Role::Button, "关闭设置");
                 h.settle();
             }

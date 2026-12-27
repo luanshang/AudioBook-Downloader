@@ -123,15 +123,81 @@ fn tool(ui: &mut Ui, name: &str, icon: I) -> bool {
 }
 impl Scene {
     pub fn draw(&mut self, ui: &mut Ui, s: &mut AppState) {
-        ui.set_themes(palette(false), palette(true));
+        let styled = |dark| {
+            let mut t = palette(dark);
+            if let Some(&c) =
+                [0x6461f2, 0x36c5e6, 0x2fc489, 0xf2b54a, 0xd03a64].get(s.config.accent_index)
+            {
+                t = t.with_accent(Color::hex(c));
+            }
+            if s.config.glass_material != "liquid_glass" {
+                t.radius = 7.;
+                t.radius_sm = 6.;
+            }
+            t
+        };
+        ui.set_themes(styled(false), styled(true));
         let t = ui.theme();
         let dark = t.is_dark();
         let (w, h) = ui.window_size();
-        let bg = self.image(dark);
+        let clear = s.config.glass_backdrop == "transparent"
+            && s.config.wallpaper_preset == 3
+            && s.config.wallpaper_mode == "dynamic";
+        let shade = Color::hex(if dark { 0x000000 } else { 0xffffff });
 
         ui.stack().fill().children(|ui| {
-            ui.image(&bg).w(w).h(h);
-            ui.row().fill().px(8).py(6).gap(8).children(|ui| {
+            let c = &s.config;
+            if clear {
+                ui.column()
+                    .fill()
+                    .bg(shade.alpha(c.window_opacity.clamp(0.05, 1.)))
+                    .children(|_| {});
+            } else if let Some(img) = s
+                .custom_bg_image
+                .as_ref()
+                .filter(|_| c.wallpaper_mode == "image")
+            {
+                ui.image(img).w(w).h(h);
+            } else {
+                let bg = self.image(dark);
+                ui.image(&bg).w(w).h(h);
+                if let Some(cols) = [
+                    [0x2c76ec, 0xd47e48, 0x369ab6],
+                    [0x3d7afa, 0x19b8c2, 0x579cff],
+                    [0xad80f5, 0xf08abd, 0x80b8f5],
+                ]
+                .get(c.wallpaper_preset)
+                {
+                    let phase = s.bg_phase as f32 * 0.22;
+                    for (i, (x, y)) in [(0.14, 0.14), (0.85, 0.25), (0.5, 0.85)]
+                        .into_iter()
+                        .enumerate()
+                    {
+                        let k = phase + i as f32 * 2.;
+                        let orb = Color::hex(cols[i]);
+                        ui.column()
+                            .absolute()
+                            .left(w * (x - 0.55 + 0.04 * k.sin()))
+                            .top(h * (y - 0.71 + 0.04 * k.cos()))
+                            .w(w * 1.1)
+                            .h(h * 1.42)
+                            .bg_gradient(Gradient::radial(
+                                orb.alpha(if dark { 0.43 } else { 0.32 }),
+                                orb.alpha(0.),
+                            ))
+                            .children(|_| {});
+                    }
+                    ui.request_repaint_after(std::time::Duration::from_millis(50));
+                }
+            }
+            if c.wallpaper_dim > 0. {
+                ui.column()
+                    .fill()
+                    .bg(shade.alpha(c.wallpaper_dim.clamp(0., 1.) * 0.7))
+                    .children(|_| {});
+            }
+
+            ui.row().fill().px(8).py(8).gap(8).children(|ui| {
                 sidebar(ui, s);
                 ui.column().fill().px(12).pb(12).gap(4).children(|ui| {
                     titlebar(ui, s);
@@ -286,9 +352,9 @@ fn sidebar(ui: &mut Ui, s: &mut AppState) {
         .pb(8)
         .gap(2)
         .bg(if dark {
-            Color::hex(0x23252f).alpha(0.87)
+            Color::hex(0x23252f).alpha((s.config.glass_opacity + 0.48).min(1.))
         } else {
-            Color::hex(0xffffff).alpha(0.52)
+            Color::hex(0xffffff).alpha((s.config.glass_opacity + 0.36).min(1.))
         })
         .children(|ui| {
             ui.row()
