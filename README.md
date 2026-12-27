@@ -1,12 +1,14 @@
 # 有声书下载器
 
-基于 **Rust + Rune** 原生 GPU 渲染 UI 框架打造的多平台有声书检索、试听、收藏、并发下载与多格式转码桌面工具，采用 **全窗真透明玻璃**、极细 `1px` 轮廓线与极简空心细线条视觉设计，支持一键切换 5 套主题预设及 Windows 11 原生透明 / 亚克力 / Accent Blur / 云母玻璃材质。
+基于 **Rust + CPUI** 的 Windows 有声书工具，提供检索、试听、收藏、下载和转码。播放使用 Windows Media，界面支持系统、浅色和深色主题。
 
 [English README](docs/README_EN.md) · [下载最新版（Latest Release）](https://github.com/luanshang/AudioBook-Downloader/releases/latest) · [历史版本与更新日志](https://github.com/luanshang/AudioBook-Downloader/releases) · [软件使用说明](docs/guide/%E8%BD%AF%E4%BB%B6%E4%BD%BF%E7%94%A8%E8%AF%B4%E6%98%8E.md) · [抓包 Skill 文档](docs/SKILL.md)
 
 > 请仅在拥有合法授权的范围内使用本项目。下载内容的版权归原权利人所有，使用者应遵守相关法律法规、平台规则和版权要求。
 
-## 效果预览
+## 旧版界面存档
+
+以下截图和特性说明来自历史安装包。当前源码使用 CPUI 列表书架，尚未迁移 3D 书架、动态壁纸和玻璃材质设置。
 
 ### 1. 3D 实体仿真书架 · 悬停抽书、右键姿态菜单与本地导入
 > 支持「实体仿真 / 网格封面 / 行卡列表」三种视图、60fps 平滑抽书、拖拽自由排序、右键弹出液态玻璃摆放姿态菜单（竖立 / 平躺 / 左倾 / 右倾 / 展陈 / 左右移位 / 批量摆放）与本地有声书文件夹一键导入。
@@ -148,7 +150,7 @@ cargo build --release
 
 - Windows 10/11（64 位）
 - Rust 工具链（Edition 2024）
-- 内置 Rune 依赖目录：`third_party/rune/`（已随项目内嵌，无需额外外部路径）
+- 本地 [CPUI](https://cpui.io/zh-cn/guides/guide/) 源码位于 `../../第三方库/Rust/cpui`，需要 `crates/cpui` 和 `crates/cpui-test`。首次编译请先运行 `cargo fetch`。
 - 打包安装程序需安装 Inno Setup 6 或 7（`ISCC.exe`）
 - 音频格式转换可选依赖 `ffmpeg.exe`（放入 `assets/`、系统 `PATH`，或在「设置 → 环境检测」中一键自动下载）
 - QQ 音乐 hook 兜底（可选）需本机已安装并**正在运行** QQ 音乐客户端（32 位）；详见上文「QQ 音乐加密音频」
@@ -159,7 +161,7 @@ cargo build --release
 # 开发运行
 cargo run
 
-# 运行单元测试与 Rune 无头界面测试（29 项测试）
+# 运行单元测试及 CPUI 无头交互测试
 cargo test --offline
 
 # 发布版构建
@@ -170,69 +172,6 @@ python build\packaging\build_all.py --offline
 ```
 
 安装程序输出至 `Release/AudioBook Downloader_v0.1.1-Lite-Setup.exe` 与 `Release/AudioBook Downloader_v0.1.1-Full-FFmpeg_<ver>-Setup.exe`（`Release/` 目录已由 `.gitignore` 忽略，发布包统一托管于 [GitHub Releases](https://github.com/luanshang/AudioBook-Downloader/releases/latest)）。
-
-### Rune 无头渲染截图调试
-
-```powershell
-cargo run -- --snap overview.png --scene overview
-cargo run -- --snap overview-light.png --scene overview-light
-cargo run -- --snap bookshelf.png --scene bookshelf
-cargo run -- --snap lrts.png --scene lrts
-cargo run -- --snap ximalaya.png --scene ximalaya
-cargo run -- --snap qidian.png --scene qidian
-cargo run -- --snap guide.png --scene guide
-cargo run -- --snap settings.png --scene settings
-```
-
-## 项目结构
-
-```text
-Cargo.toml               Rust 工程与内置 third_party/rune 依赖配置（当前版本 0.1.1）
-build.rs                 Windows 可执行文件资源与图标嵌入脚本
-third_party/rune/        内嵌的 Rune 框架源码与 vendor 补丁（含 WSOLA 变速不变调）
-assets/                  内嵌应用图标、SVG 图标、README 预览图与 Leon Sans 字体资源
-config/                  本地认证与运行配置（*auth*.json 与 settings.json 已忽略）
-docs/
-  README_EN.md           英文 README
-  SKILL.md               Reqable 抓包与 MCP 协作 Skill 文档
-  guide/                 内置「使用说明」Markdown 教程与配图（原始抓包样本目录已忽略）
-build/
-  scripts/build_release.py   编译并整理打包暂存目录（含教程与配图，排除敏感样本）
-  packaging/build_all.py     编译并调用 Inno Setup 生成安装程序（保留历史版本）
-  packaging/installer.iss    中英双语 Inno Setup 安装脚本（语言与明暗主题默认跟随系统）
-src/
-  main.rs                Rune 无边框应用入口、字体加载、无头场景与 29 项单元/UI 测试
-  player.rs              基于 rune::Player::audio 的原生音频播放（在线流 + 本地文件断点续播）
-  worker.rs              后台并发下载池、自动退避重试、连续失败暂停、增量缓存、封面拉取与 Waker 通道
-  core/
-    global_hotkey.rs     Windows 原生系统级全局热键管理器（RegisterHotKey）
-    lrts_api.rs          懒人听书 API（移动端 App / 微信小程序）
-    ximalaya_api.rs      喜马拉雅 PC 客户端 / 扫码登录、免登录搜索、专辑解析与下载接口
-    qidian_api.rs        起点听书网页 / App 搜索、章节与播放接口
-    decrypt.rs           喜马拉雅 AES-128-ECB / mpay 加密音频链接解密
-    music_decrypt.rs     多平台音频解密引擎（QQ 音乐 QMC v1/v2、酷狗 KGM/VPR、酷我 KWM、网易云 NCM）
-    downloader.rs        HTTP/1.1 流式断点续传下载器（Range + .part + 300s 超时 + 416 自恢复）
-    converter.rs         FFmpeg 多格式批量音频转换器（自动探测原码率、64k~512k 档位、单文件/目录支持）
-    settings.rs          设置、书架、壁纸、快捷键、各平台并发/间隔/降级与搜索缓存持久化
-    logger.rs            文件与控制台日志（%LOCALAPPDATA%\AudioBook Downloader\logs\）
-  ui/
-    shell.rs             无边框顶栏、统一悬停极简细线侧栏、弹出式设置、播放列表抽屉与 Toast
-    mod.rs               无外壳融合底部播放器（含播放列表按钮）、可排序/调宽表头与双向滚动
-    glass.rs             iOS 液态玻璃 / 亚克力材质体系、1080P 抗锯齿圆角与极简矢量图标库
-    wallpaper.rs         动态流光 / 静态图片 / 循环视频壁纸渲染层
-    wallpaper_page.rs    壁纸与外观自定义页面（集成于设置弹窗）
-    overview.rs          首页（使用说明首位直达、本地有声书库、缓存与任务分布）
-    bookshelf.rs         3D 拟真书架、右键摆放姿态菜单、本地导入、移除确认弹窗、拖拽排序与书籍编辑窗
-    convert.rs           独立「音频转码」页面（拖放上传框、多平台筛选、跟随原码率与可复制日志）
-    downloads.rs         独立「下载进度」页面（按专辑分组/折叠、紧凑表格、排序、筛选与重试）
-    login_config.rs      独立「登录配置」页面（智能解析 cURL/HTTP/JSON/Cookie + 中文注释键值对）
-    guide.rs             左右可折叠图文 Markdown 使用说明中心与 7 步交互式新手引导
-    state.rs             应用全局状态、自动拉齐全集下载、全局/应用内快捷键与后台事件轮询
-    lrts.rs              懒人听书页面、登录弹窗与全部下载音质确认窗
-    ximalaya.rs          喜马拉雅页面、PC 抓包/扫码登录弹窗与 4 档音质确认窗
-    qidian.rs            起点听书页面与网页/App 登录弹窗
-    settings.rs          弹出式设置（通用下载策略、壁纸与外观、全局/应用内快捷键、免责声明与关于）
-```
 
 ## 隐私与安全提示
 

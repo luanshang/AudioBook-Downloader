@@ -13,7 +13,7 @@ description: 使用 Reqable 对本项目及授权服务进行 HTTP/HTTPS/WebSock
 
 ## 项目相关背景
 
-本项目是 **Rust + Rune 原生液态玻璃桌面端有声书下载器**，认证配置分别存储在 `config/lrts_app_auth.json`（懒人 App 签名）与 `config/settings.json`（各平台 Cookie 与偏好），涉及三大平台：
+本项目是 **Rust + CPUI 桌面端有声书下载器**，认证配置分别存储在 `config/lrts_app_auth.json`（懒人 App 签名）与 `config/settings.json`（各平台 Cookie 与偏好），涉及三大平台：
 
 - **懒人听书**：
   - 移动 App 接口主机为 **`shapi.mting.info`** 或 **`gzapi.mting.info`**，路径统一以 `/yyting/...` 开头（例如 `/yyting/globalfree/heartbeat` 心跳上报、专辑详情、章节列表、`batchGetListenPath` 播放地址等）。

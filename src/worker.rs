@@ -2438,7 +2438,7 @@ impl Worker {
     }
 }
 
-/// 将任意尺寸/格式的本地图片（含 12K 超高清大图）安全解码并等比缩放到 `<= max_side` 像素保存，避免超出 GPU/Rune 8192px 纹理上限。
+/// 将任意尺寸/格式的本地图片（含 12K 超高清大图）安全解码并等比缩放到 `<= max_side` 像素保存，避免超出 GPU 纹理尺寸限制。
 fn transcode_and_fit_image(src: &std::path::Path, dst: &std::path::Path, max_side: u32) -> bool {
     let mut reader = match image::ImageReader::open(src) {
         Ok(r) => match r.with_guessed_format() {

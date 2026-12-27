@@ -1,12 +1,14 @@
 # AudioBook Downloader
 
-A native GPU-rendered desktop application built with **Rust + Rune** for searching, previewing, organizing, and downloading authorized audiobooks across multiple platforms—featuring a frameless **iOS Liquid Glass** interface, minimalist hairline vector icons, and automatic OS Light/Dark theme following.
+A Windows audiobook manager built with Rust and CPUI. Playback uses Windows Media.
 
 [中文 README](../README.md) · [Download Latest Release](https://github.com/luanshang/AudioBook-Downloader/releases/latest) · [All Releases & Changelogs](https://github.com/luanshang/AudioBook-Downloader/releases) · [Reqable Capture Skill](SKILL.md)
 
 > Use this project only where you have lawful authorization. Copyright belongs to the respective rights holders.
 
-## Preview
+## Previous release preview
+
+The screenshots and feature list describe earlier installers. The CPUI build uses a list bookshelf and does not include the 3D shelf, motion wallpapers or glass controls.
 
 ### 1. 3D Realistic Bookshelf · Hover Pull-Out, Local Import & Custom Spines
 > Switch between Realistic 3D, Cover Grid, and List views; 60fps hover pull-out, drag-and-drop reordering, 5 per-book poses, and one-click local audiobook folder import.
@@ -56,7 +58,7 @@ Download the latest bilingual Windows installer (`AudioBook Downloader-v*-setup.
 
 - Windows 10/11 (64-bit)
 - Rust toolchain (Edition 2024)
-- Vendored Rune framework in `third_party/rune/` (self-contained inside the repository)
+- Local CPUI checkout at `../../第三方库/Rust/cpui` including cpui-test. Run `cargo fetch` before building offline.
 - Inno Setup 6 or 7 (`ISCC.exe`) for building the Windows installer
 - Optional `ffmpeg.exe` for audio conversion (place in `assets/`, system `PATH`, or auto-download in **Settings → Environment**)
 
@@ -66,7 +68,7 @@ Download the latest bilingual Windows installer (`AudioBook Downloader-v*-setup.
 # Run in development
 cargo run
 
-# Run unit tests and Rune headless UI tests (15 tests)
+# Run unit tests and CPUI interaction tests
 cargo test --offline
 
 # Build release binary

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""打包 Rust + Rune 便携版目录，供开发测试与 Inno Setup / WiX 安装包使用。"""
+"""打包 Rust + CPUI 便携版目录，供开发测试与 Inno Setup / WiX 安装包使用。"""
 
 from __future__ import annotations
 
@@ -99,7 +99,7 @@ def stage_qq_music_tools() -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="构建 Rust + Rune 便携版目录。")
+    parser = argparse.ArgumentParser(description="构建 Rust + CPUI 便携版目录。")
     parser.add_argument("--skip-cargo", action="store_true", help="跳过 cargo build --release，直接使用已有产物")
     parser.add_argument("--offline", action="store_true", help="以 --offline 模式运行 cargo")
     parser.add_argument("--no-ffmpeg", action="store_true", help="不打包 ffmpeg.exe（轻装版）")
