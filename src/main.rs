@@ -100,6 +100,11 @@ mod tests {
         h.settle();
         let im = h.snapshot();
         let at = |x: usize| im.pixels[330 * im.width as usize + x];
+        for y in [0, im.height as usize - 1] {
+            for x in [0, im.width as usize - 1] {
+                assert_ne!(im.pixels[y * im.width as usize + x] & 0xffffff, 0x3e72a8);
+            }
+        }
         assert_eq!(at(90), at(239));
         assert_eq!(at(90) & 0xffffff, 0x3e72a8);
     }
