@@ -59,7 +59,7 @@ mod tests {
         let mut state = AppState::new();
         state.show_disclaimer_modal = false;
         let mut h = Harness::with(
-            Setup::new().size(1100, 660),
+            Setup::new().theme(cpui::Theme::dark()).size(1420, 860),
             Desktop {
                 scene: Default::default(),
                 state,
@@ -67,21 +67,27 @@ mod tests {
             },
         );
         h.settle();
+        h.click(Role::Button, "切换主题");
+        h.settle();
         for (page, label) in [
             (Bookshelf, "我的书架"),
             (Lrts, "懒人听书"),
             (Ximalaya, "喜马拉雅"),
             (Qidian, "起点听书"),
-            (Downloads, "下载任务"),
+            (Downloads, "下载进度"),
             (Convert, "音频转码"),
             (LoginConfig, "登录配置"),
             (Guide, "使用说明"),
             (Settings, "设置"),
-            (Overview, "概览"),
+            (Overview, "首页"),
         ] {
             h.click(Role::Button, label);
             h.settle();
-            assert_eq!(h.app.state.page, page);
+            if page == Settings {
+                assert!(h.app.state.settings_open)
+            } else {
+                assert_eq!(h.app.state.page, page);
+            }
             if std::env::var_os("AUDIOBOOK_PREVIEW").is_some() {
                 let im = h.snapshot();
                 let rgba: Vec<u8> = im
@@ -97,6 +103,10 @@ mod tests {
                     image::ColorType::Rgba8,
                 )
                 .unwrap();
+            }
+            if page == Settings {
+                h.click(Role::Button, "关闭设置");
+                h.settle();
             }
         }
         assert!(h.click(Role::Button, "最小化").minimize_window);

@@ -3,18 +3,18 @@ use cpui::{Bitmap, Color, Gradient, Theme};
 pub fn palette(dark: bool) -> Theme {
     let base = if dark { Theme::dark() } else { Theme::light() };
     let col = |l, d| Color::hex(if dark { d } else { l });
-    let mut t = base.with_accent(col(0x116b68, 0x65e1cc)).with_font_size(14);
-    t.background = col(0xeaf3f5, 0x101929);
-    t.foreground = col(0x152844, 0xfffdfa);
-    t.surface = col(0xfffdf9, 0x203146).alpha(if dark { 0.48 } else { 0.68 });
+    let mut t = base.with_accent(col(0x353942, 0x494e59)).with_font_size(13);
+    t.background = col(0xeaf3f5, 0x34363e);
+    t.foreground = col(0x181a20, 0xfffdfa);
+    t.surface = col(0xfffdf9, 0x24262d).alpha(if dark { 0.48 } else { 0.68 });
     t.muted = col(0xffffff, 0xffffff).alpha(if dark { 0.085 } else { 0.48 });
-    t.muted_foreground = col(0x4a6176, 0xb8cbdc);
+    t.muted_foreground = col(0x4a6176, 0xafbbcf);
     t.border = col(0x315575, 0xffffff).alpha(if dark { 0.20 } else { 0.19 });
     t.border_strong = col(0x715d51, 0xffffff).alpha(0.45);
     t.secondary = t.muted;
     t.secondary_foreground = t.foreground;
-    t.ring = col(0x147572, 0x86eddd);
-    t.radius = 10.;
+    t.ring = col(0x147572, 0xb7ead4);
+    t.radius = 7.;
     t.radius_lg = 14.;
     t.radius_sm = 7.;
     t.control_height = 32.;
@@ -25,9 +25,9 @@ pub fn palette(dark: bool) -> Theme {
 pub fn film(dark: bool) -> Gradient {
     let c = Color::hex(0xffffff);
     if dark {
-        Gradient::linear(135., c.alpha(0.082), c.alpha(0.04)).via(c.alpha(0.065))
+        Gradient::linear(135., c.alpha(0.04), c.alpha(0.04)).via(c.alpha(0.065))
     } else {
-        Gradient::linear(135., c.alpha(0.72), c.alpha(0.39))
+        Gradient::linear(135., c.alpha(0.62), c.alpha(0.39))
     }
 }
 pub fn rim(dark: bool) -> Color {
@@ -77,13 +77,13 @@ impl Scene {
                 let blue = spot(0.16, 0.64, 0.24, 0.26);
                 let haze = spot(0.64, 0.36, 0.32, 0.5);
                 let factor = 1. + cloud * 0.44;
-                let mut rgb = [9., 15., 29.];
+                let mut rgb = [44., 45., 48.];
                 for (a, p) in [
-                    (rose, [9., 57., 59.]),
-                    (blue, [20., 22., 62.]),
-                    (green, [21., 48., 29.]),
-                    (warm, [27., 28., 80.]),
-                    (haze, [6., 21., 31.]),
+                    (rose, [7., 8., 15.]),
+                    (blue, [4., 4., 5.]),
+                    (green, [7., 8., 13.]),
+                    (warm, [3., 3., 6.]),
+                    (haze, [3., 3., 3.]),
                 ] {
                     for k in 0..3 {
                         rgb[k] += p[k] * a * factor;
@@ -93,7 +93,7 @@ impl Scene {
                     let v = if dark {
                         c + grain
                     } else {
-                        [218., 228., 236.][k] + (c - 40.) * 0.41 + grain
+                        [221., 222., 226.][k] + (c - 40.) * 0.41 + grain
                     };
                     data.push(v.clamp(0., 255.) as u8);
                 }
@@ -140,74 +140,407 @@ impl Scene {
         let dark = t.is_dark();
         let (w, h) = ui.window_size();
         let bg = self.image(dark);
-        ui.stack().fill().children(|ui|{
- ui.image(&bg).w(w).h(h);
- ui.column().fill().px(16).pb(16).pt(5).gap(10).children(|ui|{
- ui.row().w_fill().h(42).items_center().gap(5).children(|ui|{
- ui.row().fill().items_center().drag_window().gap(10).children(|ui|{
- ui.icon(I::Headphones).size(25).text_color(t.accent);
- ui.text("有声书下载器").font_bold().text_size(17);
- ui.text(concat!("v",env!("CARGO_PKG_VERSION"))).muted().text_size(12);
- });
- if tool(ui,"切换主题",if dark{I::Sun}else{I::Moon}){s.set_appearance(if dark{Appearance::Light}else{Appearance::Dark},ui)}
- if tool(ui,"最小化",I::Minus){ui.minimize_window()}
- let max=ui.window_maximized();
- if tool(ui,if max{"还原"}else{"最大化"},if max{I::WindowRestore}else{I::WindowMaximize}){ui.set_window_maximized(!max)}
- if tool(ui,"关闭",I::Close){s.save_current_playback_progress(true);ui.close_window()}
- });
- if s.show_disclaimer_modal{
- ui.column().fill().center().children(|ui|{
- ui.column().w(520).rounded(24).border(1,rim(dark)).bg_gradient(film(dark)).p(36).gap(18).children(|ui|{
- ui.icon(I::Headphones).size(44).text_color(t.accent);
- ui.text("欢迎使用有声书下载器").font_bold().text_size(26);
- ui.text("使用声明").font_bold();
- ui.text("请仅在个人学习和合法授权范围内使用音频，尊重版权与平台协议。请勿传播或用于商业用途。");
- ui.text("登录信息将保存在本地配置目录，请妥善保管。").muted();
- if ui.button("我已阅读并同意").primary().icon(I::Check).w_fill().clicked(){s.acknowledge_disclaimer()}
- });
- });return;
- }
- ui.row().fill().gap(14).children(|ui|{
- ui.column().w(184).h_fill().bg_gradient(film(dark)).border(1,rim(dark)).rounded(18).p(12).gap(3).children(|ui|{
- for (page,label,icon,group) in [
- (Overview,"概览",I::Home,"资料库"),(Bookshelf,"我的书架",I::Layers,""),
- (Lrts,"懒人听书",I::Headphones,"在线平台"),(Ximalaya,"喜马拉雅",I::Mic,""),(Qidian,"起点听书",I::Bookmark,""),
- (Downloads,"下载任务",I::Download,"工具"),(Convert,"音频转码",I::ArrowLeftRight,""),
- (LoginConfig,"登录配置",I::Key,""),(Guide,"使用说明",I::Help,""),(Settings,"设置",I::Settings,"")]{
- if !group.is_empty(){ui.row().h(25).px(10).items_center().children(|ui|{ui.text(group).text_size(12).muted();});}
- if page==LoginConfig{ui.column().fill().children(|_|{});}
- let b=ui.button(label).icon(icon).w_fill();
- if (if page==s.page{b.primary()}else{b.ghost()}).clicked(){if page==LoginConfig{s.open_login_config(None)}else{s.navigate_to(page)}}
- }
- });
- ui.column().fill().bg_gradient(film(dark)).border(1,rim(dark)).rounded(18).p(20).children(|ui|{
- ui.scroll().fill().gap(14).pr(5).children(|ui|ui::content(ui,s));
- });
- });
- if let Some(t)=&s.toast{ui.text(&t.message).truncate();}
- ui.row().w_fill().h(76).items_center().bg_gradient(film(dark)).border(1,rim(dark)).rounded(18).px(18).gap(8).children(|ui|{
- ui.column().w(44).h(44).center().rounded(12).bg(t.accent.alpha(0.17)).children(|ui|{ui.icon(I::MusicNote).size(24).text_color(t.accent);});
- ui.column().w(156).gap(3).children(|ui|{
- ui.text(if s.player.title.is_empty(){"暂未播放"}else{&s.player.title}).font_bold().truncate();
- ui.text(format!("{}  /  {}",format_seconds(s.player.position_sec),format_seconds(s.player.duration_sec))).muted().text_size(12);
- });
- if tool(ui,"上一集",I::SkipBack){s.step_active_track(-1)}
- let p=&mut s.player;
- if tool(ui,"后退 15 秒",I::Rewind){p.seek(p.position_sec-15.)}
- if ui.button(if p.is_playing{"暂停"}else{"播放"}).icon(if p.is_playing{I::Pause}else{I::Play}).icon_only().tooltip("播放 / 暂停").primary().clicked(){p.toggle()}
- if tool(ui,"前进 15 秒",I::FastForward){p.seek(p.position_sec+15.)}
- if tool(ui,"下一集",I::SkipForward){s.step_active_track(1)}
- let p=&mut s.player;
- ui.column().fill().justify_center().px(10).children(|ui|{
- let mut pos=p.position_sec as f32;
- if ui.slider(&mut pos,0.0..=(p.duration_sec as f32).max(1.)).w_fill().changed(){p.seek(pos as f64)}
- });
- if ui.button(format!("{}×",p.rate)).ghost().clicked(){p.cycle_rate();s.config.playback_rate=p.rate;s.worker.save_config_async(s.config.clone());}
- ui.icon(I::VolumeHigh).size(18);
- let mut v=p.volume;
- if ui.slider(&mut v,0.0..=1.0).w(100).changed(){p.set_volume(v)}
- });
- });
- });
+
+        ui.stack().fill().children(|ui| {
+            ui.image(&bg).w(w).h(h);
+            ui.row().fill().children(|ui| {
+                sidebar(ui, s);
+                ui.column().fill().px(12).pb(12).gap(4).children(|ui| {
+                    titlebar(ui, s);
+                    ui.scroll().fill().gap(12).children(|ui| ui::content(ui, s));
+                    if let Some(t) = &s.toast {
+                        ui.text(&t.message).truncate();
+                    }
+                    if matches!(s.page, Lrts | Ximalaya | Qidian)
+                        || s.page == Bookshelf && !s.local_tracks.is_empty()
+                    {
+                        player(ui, s)
+                    }
+                });
+            });
+        });
+        if s.show_disclaimer_modal {
+            if !ui.is_dialog_open("legal") {
+                ui.open_dialog("legal")
+            }
+            ui.dialog("legal")
+                .w(520)
+                .title("版权与免责声明")
+                .children(|ui| {
+                    ui.text(DISCLAIMER_SHORT);
+                    ui.row().w_fill().justify_end().gap(8).children(|ui| {
+                        if ui.button("退出").clicked() {
+                            ui.close_window()
+                        }
+                        if ui.button("我已阅读并同意").primary().clicked() {
+                            s.acknowledge_disclaimer();
+                            ui.close_dialog("legal")
+                        }
+                    });
+                });
+        }
+        if ui.dialog_dismissed("prefs") {
+            s.settings_open = false
+        }
+        if s.settings_open {
+            if !ui.is_dialog_open("prefs") {
+                ui.open_dialog("prefs")
+            }
+            ui.dialog("prefs")
+                .w((w - 36.).min(1140.))
+                .title("系统设置")
+                .children(|ui| {
+                    ui.row()
+                        .w_fill()
+                        .h((h - 120.).min(574.))
+                        .gap(16)
+                        .children(|ui| ui::preferences(ui, s));
+                    if ui.button("关闭设置").clicked() {
+                        ui.close_dialog("prefs");
+                        s.settings_open = false
+                    }
+                });
+        }
     }
 }
+fn titlebar(ui: &mut Ui, s: &mut AppState) {
+    let (name, sub) = match s.page {
+        Overview | Settings => (
+            "首页",
+            format!(
+                "本地 {} 个音频 · {} 条缓存",
+                s.local_audio_count, s.cache_entries
+            ),
+        ),
+        Bookshelf => (
+            "我的书架",
+            format!("已收藏 {} 本有声专辑", s.config.bookshelf.len()),
+        ),
+        Lrts => (
+            "懒人听书",
+            format!(
+                "{} · 已加载 {} 集",
+                if s.config.lrts_mode == "wechat" {
+                    "微信模式"
+                } else {
+                    "App 模式"
+                },
+                s.lrts_tracks.len()
+            ),
+        ),
+        Ximalaya => ("喜马拉雅", "专辑链接或 ID 解析".into()),
+        Qidian => ("起点听书", "书籍搜索与试听".into()),
+        Convert => (
+            "音频转码",
+            "MP3 / M4A / FLAC / WAV / WMA / AAC / OGG / OPUS 批量转换".into(),
+        ),
+        Downloads => (
+            "下载进度",
+            format!("实时队列与错误详情 · 共 {} 条记录", s.download_tasks.len()),
+        ),
+        LoginConfig => ("登录配置", "智能解析抓包请求与手动 JSON 键值对配置".into()),
+        Guide => (
+            "使用说明",
+            "快速上手 · 手动抓包步骤 · AI 协作提示词 · 新手引导".into(),
+        ),
+    };
+    ui.row()
+        .w_fill()
+        .h(48)
+        .items_center()
+        .gap(2)
+        .children(|ui| {
+            ui.row()
+                .fill()
+                .drag_window()
+                .items_center()
+                .gap(10)
+                .children(|ui| {
+                    ui.text(name).font_bold().text_size(18);
+                    ui.text(format!("·   {sub}")).muted().truncate();
+                });
+            if tool(ui, "最小化", I::Minus) {
+                ui.minimize_window()
+            }
+            let max = ui.window_maximized();
+            if tool(
+                ui,
+                if max { "还原" } else { "最大化" },
+                if max {
+                    I::WindowRestore
+                } else {
+                    I::WindowMaximize
+                },
+            ) {
+                ui.set_window_maximized(!max)
+            }
+            if tool(ui, "关闭", I::Close) {
+                s.save_current_playback_progress(true);
+                ui.close_window()
+            }
+        });
+}
+fn sidebar(ui: &mut Ui, s: &mut AppState) {
+    let t = ui.theme();
+    let dark = t.is_dark();
+    ui.column()
+        .w(224)
+        .h_fill()
+        .px(9)
+        .pb(8)
+        .gap(2)
+        .bg(if dark {
+            Color::hex(0x23252f).alpha(0.87)
+        } else {
+            Color::hex(0xffffff).alpha(0.52)
+        })
+        .children(|ui| {
+            ui.row()
+                .w_fill()
+                .h(52)
+                .drag_window()
+                .items_center()
+                .gap(9)
+                .children(|ui| {
+                    ui.icon(I::Headphones).size(26);
+                    ui.text("有声书下载器").font_bold().text_size(16);
+                    ui.text(concat!("v", env!("CARGO_PKG_VERSION")))
+                        .text_size(11)
+                        .muted();
+                });
+            for (page, label, icon, group, color) in [
+                (Overview, "首页", I::Home, "音频库", 0),
+                (Bookshelf, "我的书架", I::Bookmark, "", 0),
+                (Lrts, "懒人听书", I::Headphones, "在线平台", 0xff6741),
+                (Ximalaya, "喜马拉雅", I::Mic, "", 0xff6338),
+                (Qidian, "起点听书", I::Headphones, "", 0xffb143),
+                (Convert, "音频转码", I::ArrowLeftRight, "", 0),
+                (Downloads, "下载进度", I::Download, "", 0),
+                (LoginConfig, "登录配置", I::Key, "", 0),
+                (Guide, "使用说明", I::Help, "", 0),
+            ] {
+                if !group.is_empty() {
+                    ui.row().h(24).px(6).items_center().children(|ui| {
+                        ui.text(group).text_size(11).muted();
+                    });
+                }
+                if page == Convert {
+                    ui.column().fill().children(|_| {});
+                }
+                let active = page == s.page;
+                let n = match page {
+                    Bookshelf => s.config.bookshelf.len(),
+                    Lrts => s.lrts_tracks.len(),
+                    Ximalaya => s.xm_tracks.len(),
+                    Qidian => s.qd_chapters.len(),
+                    Downloads => s.download_tasks.len(),
+                    _ => 0,
+                };
+                ui.stack()
+                    .w_fill()
+                    .h(34)
+                    .rounded(7)
+                    .border(
+                        1,
+                        if active {
+                            t.border_strong
+                        } else {
+                            t.border.alpha(0.)
+                        },
+                    )
+                    .bg(if active { t.muted } else { t.muted.alpha(0.) })
+                    .children(|ui| {
+                        ui.row().fill().px(10).gap(9).items_center().children(|ui| {
+                            ui.icon(icon).size(16).text_color(if color == 0 {
+                                t.foreground
+                            } else {
+                                Color::hex(color)
+                            });
+                            if active {
+                                ui.text(label).font_bold();
+                            } else {
+                                ui.text(label);
+                            }
+                            ui.column().fill().children(|_| {});
+                            if n > 0 {
+                                ui.text(n).muted().text_size(11);
+                            }
+                        });
+                        if ui.button("").aria_label(label).w_fill().ghost().clicked() {
+                            if page == LoginConfig {
+                                s.open_login_config(None)
+                            } else {
+                                s.navigate_to(page)
+                            }
+                        }
+                    });
+            }
+            ui.column()
+                .w_fill()
+                .bg(if dark {
+                    Color::hex(0x191c25).alpha(0.63)
+                } else {
+                    t.muted
+                })
+                .border(1, t.border)
+                .rounded(9)
+                .p(11)
+                .gap(6)
+                .children(|ui| {
+                    if s.player.title.is_empty() {
+                        ui.text("本地有声库").muted().text_size(12);
+                        ui.text(format!("{} 个音频", s.local_audio_count))
+                            .font_bold()
+                            .text_size(17);
+                        ui.text(format!(
+                            "书架 {} 本          缓存 {} 条",
+                            s.config.bookshelf.len(),
+                            s.cache_entries
+                        ))
+                        .muted()
+                        .text_size(11);
+                    } else {
+                        ui.text(if s.player.is_playing {
+                            "播放中"
+                        } else {
+                            "已暂停"
+                        })
+                        .muted();
+                        ui.text(&s.player.title).font_bold().truncate();
+                        ui.text(format!(
+                            "{} / {}     {}×",
+                            format_seconds(s.player.position_sec),
+                            format_seconds(s.player.duration_sec),
+                            s.player.rate
+                        ))
+                        .text_size(11);
+                    }
+                });
+            ui.row().w_fill().justify_between().pt(4).children(|ui| {
+                if ui.button("设置").icon(I::Settings).clicked() {
+                    s.settings_open = true
+                }
+                if tool(ui, "切换主题", if dark { I::Sun } else { I::Moon }) {
+                    s.set_appearance(
+                        if dark {
+                            Appearance::Light
+                        } else {
+                            Appearance::Dark
+                        },
+                        ui,
+                    )
+                }
+            });
+        });
+}
+fn player(ui: &mut Ui, s: &mut AppState) {
+    let t = ui.theme();
+    let dark = t.is_dark();
+    ui.row()
+        .w_fill()
+        .h(76)
+        .items_center()
+        .bg_gradient(film(dark))
+        .border(1, rim(dark))
+        .rounded(18)
+        .px(18)
+        .gap(8)
+        .children(|ui| {
+            ui.column()
+                .w(44)
+                .h(44)
+                .center()
+                .rounded(12)
+                .bg(t.accent.alpha(0.17))
+                .children(|ui| {
+                    ui.icon(I::MusicNote).size(24).text_color(t.accent);
+                });
+            ui.column().w(156).gap(3).children(|ui| {
+                ui.text(if s.player.title.is_empty() {
+                    "暂未播放"
+                } else {
+                    &s.player.title
+                })
+                .font_bold()
+                .truncate();
+                ui.text(format!(
+                    "{}  /  {}",
+                    format_seconds(s.player.position_sec),
+                    format_seconds(s.player.duration_sec)
+                ))
+                .muted()
+                .text_size(12);
+            });
+            if tool(ui, "上一集", I::SkipBack) {
+                s.step_active_track(-1)
+            }
+            let p = &mut s.player;
+            if tool(ui, "后退 15 秒", I::Rewind) {
+                p.seek(p.position_sec - 15.)
+            }
+            if ui
+                .button(if p.is_playing { "暂停" } else { "播放" })
+                .icon(if p.is_playing { I::Pause } else { I::Play })
+                .icon_only()
+                .tooltip("播放 / 暂停")
+                .primary()
+                .clicked()
+            {
+                p.toggle()
+            }
+            if tool(ui, "前进 15 秒", I::FastForward) {
+                p.seek(p.position_sec + 15.)
+            }
+            if tool(ui, "下一集", I::SkipForward) {
+                s.step_active_track(1)
+            }
+            let p = &mut s.player;
+            ui.column().fill().justify_center().px(10).children(|ui| {
+                let mut pos = p.position_sec as f32;
+                if ui
+                    .slider(&mut pos, 0.0..=(p.duration_sec as f32).max(1.))
+                    .w_fill()
+                    .changed()
+                {
+                    p.seek(pos as f64)
+                }
+            });
+            if ui.button(format!("{}×", p.rate)).ghost().clicked() {
+                p.cycle_rate();
+                s.config.playback_rate = p.rate;
+                s.worker.save_config_async(s.config.clone());
+            }
+            ui.icon(I::VolumeHigh).size(18);
+            let mut v = p.volume;
+            if ui.slider(&mut v, 0.0..=1.0).w(100).changed() {
+                p.set_volume(v)
+            }
+        });
+}
+pub const DISCLAIMER_SHORT: &str = "本软件仅提供网络资料检索、播放和下载工具。用户必须确保所有操作及下载内容合法合规，并自行承担因侵权、传播、商业使用、账号共享、第三方网站或网络服务引发的全部责任。下载内容仅限合法的学习交流用途，请尊重作者版权并支持原创。完整条款可在设置页面的“版权与免责声明”中查看。使用本软件即表示你已阅读并同意相关声明。";
+
+pub const DISCLAIMER_FULL: &str = "\
+一、用户责任声明
+用户在使用本软件进行下载等操作时，需自行承担因自身行为而直接或间接引发的一切民事或刑事法律责任。此类责任涵盖但不限于侵权赔偿责任、因违反法律法规而产生的罚款责任，以及因传播非法内容所导致的法律后果等。特别需要强调的是，若用户故意利用本软件下载受版权保护且明确禁止下载的内容，并用于商业盈利、恶意传播等侵权行为，除需承担民事赔偿外，还可能面临刑事诉讼及侵犯著作权罪相关法律责任。
+
+二、版权声明
+（1）本软件所涉及的下载资料（包括但不限于文字、数据、图片、图表、照片、软件、音像），其版权完全归原所有者所有。未经版权所有者书面许可，用户不得对下载资料进行修改、复制、分发、传播、展示或嵌入其他作品等操作，否则将构成侵权行为。
+（2）若本软件部分内容涉及开源协议，将在相关文档中另行说明开源内容的版权和使用条件，用户应仔细阅读并遵守。
+
+三、损害免责声明
+本软件对任何直接、间接、偶然、特殊及继起的损害不承担责任，包括因不正当使用网络服务、网络交易、用户传送的信息变动，或链接网站提供的资料和服务的合法性、完整性、时效性等引发的损害。用户不得利用软件漏洞攻击服务器、传播恶意软件或垃圾邮件。
+
+四、担保免责声明
+本软件不提供任何明示或默示担保，不保证服务满足用户要求、持续不中断、及时、安全或无错误。用户通过本软件取得的信息资料的可信性由用户自行判断，并自行承担系统受损或资料丢失的风险。
+
+五、特定情况免责细则
+（1）因用户泄露密码、共享账号导致的个人资料泄露，本软件不承担责任，用户应定期更改密码并设置强密码。
+（2）因计算机问题、黑客攻击、病毒、政府管制等不可抗力导致的资料泄露、丢失、盗用或篡改，本软件将尽力保护用户资料，但无法对不可抗力后果完全负责。
+（3）因第三方网站造成的资料泄露、法律争议，以及使用第三方内容、信息和服务受到的侵害，本软件不承担责任。
+
+六、版权问题与使用限制
+因使用本软件产生的版权问题由使用者自行负责。本软件提供的内容仅可在合法合规前提下用于学习交流，禁止未经授权用于教学培训收费等商业活动。若发现软件内有侵犯版权的内容，请及时向软件开发者反馈。
+
+七、下载后处理与支持原创倡议
+（1）请用户在下载内容后的24小时内删除。软件可能采取合法合规的技术手段检查用户是否遵守此规定，发现违规时可能限制使用。
+（2）为尊重作者版权，请前往资源原始发布网站观看或收听以支持原创，并通过合法打赏、推荐等方式支持作者。";
