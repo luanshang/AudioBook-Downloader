@@ -289,7 +289,10 @@ pub fn show(ui: &mut Ui, s: &mut AppState) {
                         ],
                     )
                     .w(120);
-                    ui.checkbox(&mut cfg.delete_local_on_remove, "移除时同时删除本地文件");
+                    ui.checkbox(
+                        &mut cfg.delete_local_on_remove,
+                        "移除时提供删除本地文件选项",
+                    );
                 });
 
                 ui.row().gap(10).items_center().children(|ui| {
@@ -300,6 +303,12 @@ pub fn show(ui: &mut Ui, s: &mut AppState) {
                     ui.slider(&mut b.cover_width, 84.0..=200.0).w(106);
                     ui.text("书本高度");
                     ui.slider(&mut b.book_height, 110.0..=260.0).w(106);
+                    if ui.button("默认尺寸").clicked() {
+                        let d = crate::core::settings::BookshelfSettings::default();
+                        b.spine_width = d.spine_width;
+                        b.cover_width = d.cover_width;
+                        b.book_height = d.book_height;
+                    }
                     if ui.button("保存").clicked() {
                         s.worker.save_config_async(s.config.clone());
                         s.bookshelf_settings_open = false
@@ -312,16 +321,14 @@ pub fn show(ui: &mut Ui, s: &mut AppState) {
                         "移除《{}》？",
                         title.chars().take(14).collect::<String>()
                     ));
-                    let delete = s.config.bookshelf_settings.delete_local_on_remove;
-                    if ui
-                        .button(if delete {
-                            "确认移除并永久删除本地文件"
-                        } else {
-                            "确认移出书架"
-                        })
-                        .clicked()
+                    if ui.button("仅移出书架").clicked() {
+                        s.remove_from_bookshelf_with_option(&platform, &id, false);
+                        s.book_edit_index = None;
+                    }
+                    if s.config.bookshelf_settings.delete_local_on_remove
+                        && ui.button("移除并永久删除本地文件").clicked()
                     {
-                        s.remove_from_bookshelf_with_option(&platform, &id, delete);
+                        s.remove_from_bookshelf_with_option(&platform, &id, true);
                         s.book_edit_index = None;
                     }
                     if ui.button("取消移除").clicked() {
@@ -331,6 +338,18 @@ pub fn show(ui: &mut Ui, s: &mut AppState) {
             }
             if let Some(i) = s.book_edit_index.filter(|&i| i < s.config.bookshelf.len()) {
                 ui.row().gap(12).items_center().children(|ui| {
+                    if !s.config.bookshelf[i].cover_local_path.is_empty()
+                        && ui.button("清除本地封面").small().clicked()
+                    {
+                        s.set_book_cover_local(i, String::new());
+                    }
+                    if !s.config.bookshelf[i].spine_local_path.is_empty()
+                        && ui.button("清除本地书脊").small().clicked()
+                    {
+                        s.set_book_spine_local(i, String::new());
+                    }
+                });
+                ui.row().gap(8).items_center().children(|ui| {
                     ui.text_input(&mut s.book_edit_cover_url)
                         .w(175)
                         .placeholder("封面网址");
