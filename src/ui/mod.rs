@@ -52,33 +52,7 @@ pub fn content(ui: &mut Ui, s: &mut AppState) {
         });
     }
     match s.page {
-        Overview => {
-            heading(ui, "听书概览");
-            ui.row().gap(36).children(|ui| {
-                for (label, n) in [
-                    ("书架收藏", s.config.bookshelf.len()),
-                    ("本地音频", s.local_audio_count),
-                    ("下载记录", s.download_tasks.len()),
-                    ("缓存条目", s.cache_entries),
-                ] {
-                    ui.column().gap(6).p(12).children(|ui| {
-                        ui.text(label).muted();
-                        ui.text(n).text_size(26).font_bold();
-                    });
-                }
-            });
-            ui.text(format!(
-                "本地音频共 {:.1} MB",
-                s.local_audio_bytes as f64 / 1048576.
-            ));
-            if ui.button("打开下载目录").clicked() {
-                s.open_download_dir("", ui)
-            }
-            heading(ui, "最近文件");
-            for (a, b, _) in &s.recent_files {
-                ui.text(format!("{a}   {b}"));
-            }
-        }
+        Overview => overview(ui, s),
         Bookshelf => {
             heading(ui, "我的书架");
             if ui.button("导入本地文件夹").primary().clicked() {
@@ -548,4 +522,131 @@ fn catalog(ui: &mut Ui, s: &mut AppState) {
             }
         });
     }
+}
+
+use cpui::{Color, Gradient, IconName as I};
+fn overview(ui: &mut Ui, s: &mut AppState) {
+    let t = ui.theme();
+    let white = Color::hex(0xffffff);
+    ui.row()
+        .w_fill()
+        .h(156)
+        .items_center()
+        .px(26)
+        .rounded(18)
+        .bg_gradient(
+            Gradient::linear(110., Color::hex(0x10535c), Color::hex(0x373974))
+                .via(Color::hex(0x195366)),
+        )
+        .children(|ui| {
+            ui.column().fill().justify_center().gap(10).children(|ui| {
+                ui.text("听书概览")
+                    .text_size(26)
+                    .font_bold()
+                    .text_color(white);
+                ui.text(format!(
+                    "本地共 {} 个音频文件，占用 {:.1} MB",
+                    s.local_audio_count,
+                    s.local_audio_bytes as f64 / 1048576.
+                ))
+                .text_color(white.alpha(0.83));
+                ui.row().gap(8).children(|ui| {
+                    if ui.button("打开书架").icon(I::Layers).primary().clicked() {
+                        s.navigate_to(Bookshelf)
+                    }
+                    if ui.button("导入本地音频").icon(I::FolderPlus).clicked() {
+                        if let Some(p) = FileDialog::new().pick_folder() {
+                            s.import_local_audiobook(p);
+                            s.navigate_to(Bookshelf)
+                        }
+                    }
+                });
+            });
+            ui.row().gap(3).items_center().children(|ui| {
+                for i in 0..55 {
+                    let x = i as f32;
+                    let a = (x * 0.29).sin().abs() * 0.54 + 0.46;
+                    let b = (x * 1.37).cos().abs() * 0.65 + 0.35;
+                    let height = 5. + 113. * a * b * (x / 54. * std::f32::consts::PI).sin();
+                    ui.column()
+                        .w(3)
+                        .h(height)
+                        .rounded(2)
+                        .bg_gradient(Gradient::linear(
+                            180.,
+                            Color::hex(0x82f8de),
+                            Color::hex(0xb3abff),
+                        ))
+                        .children(|_| {});
+                }
+            });
+        });
+    ui.row().w_fill().h(94).gap(12).children(|ui| {
+        for (label, n, icon) in [
+            ("书架收藏", s.config.bookshelf.len(), I::Bookmark),
+            ("本地音频", s.local_audio_count, I::FileAudio),
+            ("下载记录", s.download_tasks.len(), I::Download),
+            ("缓存条目", s.cache_entries, I::Database),
+        ] {
+            ui.column()
+                .fill()
+                .bg(t.muted)
+                .border(1, t.border)
+                .rounded(14)
+                .p(14)
+                .gap(6)
+                .children(|ui| {
+                    ui.row().gap(8).items_center().children(|ui| {
+                        ui.icon(icon).size(17).text_color(t.accent);
+                        ui.text(label).muted();
+                    });
+                    ui.text(n).text_size(24).font_bold();
+                });
+        }
+    });
+    ui.row()
+        .w_fill()
+        .justify_between()
+        .items_center()
+        .children(|ui| {
+            ui.text("最近文件").font_bold().text_size(18);
+            if ui
+                .button("打开下载目录")
+                .icon(I::FolderOpen)
+                .ghost()
+                .clicked()
+            {
+                s.open_download_dir("", ui)
+            }
+        });
+    if s.recent_files.is_empty() {
+        empty(
+            ui,
+            I::Music,
+            "还没有本地音频",
+            "从书架导入文件夹，或在左侧选择平台搜索有声书。",
+        );
+    }
+    for (a, b, _) in &s.recent_files {
+        ui.row().w_fill().gap(10).items_center().children(|ui| {
+            ui.icon(I::FileAudio).text_color(t.accent);
+            ui.text(a).truncate();
+            ui.text(b).muted().truncate();
+        });
+    }
+}
+fn empty(ui: &mut Ui, icon: I, title: &str, hint: &str) {
+    let t = ui.theme();
+    ui.column()
+        .w_fill()
+        .rounded(16)
+        .bg(t.muted)
+        .p(24)
+        .items_center()
+        .gap(8)
+        .children(|ui| {
+            ui.icon(icon).size(30).text_color(t.accent);
+            ui.text(title).font_bold().text_size(16);
+            ui.text(hint).muted();
+        });
 }
