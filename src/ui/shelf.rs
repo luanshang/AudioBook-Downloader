@@ -1,11 +1,68 @@
 use super::*;
-use cpui::Gradient;
+use crate::core::settings::BookshelfItem;
+use cpui::{Bitmap, Gradient};
+const SPINE_STYLE_OPTIONS: [(&str, &str); 8] = [
+    ("auto", "随机混搭"),
+    ("bunko", "文库贴签"),
+    ("colorblock", "拼色头天"),
+    ("minimal_foil", "极简烫印"),
+    ("oriental_gold", "东方金丝"),
+    ("avant_garde", "先锋画册"),
+    ("cover", "封面书脊"),
+    ("custom_image", "自定义图片"),
+];
+
+fn normalize_spine_style(style: &str) -> &'static str {
+    match style {
+        "bunko" => "bunko",
+        "colorblock" => "colorblock",
+        "minimal_foil" => "minimal_foil",
+        "oriental_gold" => "oriental_gold",
+        "avant_garde" => "avant_garde",
+        "cover" => "cover",
+        "custom_image" => "custom_image",
+        _ => "auto",
+    }
+}
+
+fn resolve_spine_style(
+    item: &BookshelfItem,
+    global_cover_spine: bool,
+    has_cover: bool,
+    has_custom_spine: bool,
+) -> &'static str {
+    match normalize_spine_style(&item.spine_style) {
+        "auto" => {
+            if has_custom_spine {
+                "custom_image"
+            } else if has_cover && (global_cover_spine || !item.cover_local_path.trim().is_empty())
+            {
+                "cover"
+            } else {
+                const CURATED: [&str; 5] = [
+                    "bunko",
+                    "colorblock",
+                    "minimal_foil",
+                    "oriental_gold",
+                    "avant_garde",
+                ];
+                let mut h: usize = 37;
+                for b in item.album_id.bytes().chain(item.title.bytes()) {
+                    h = h.wrapping_mul(31).wrapping_add(b as usize);
+                }
+                CURATED[h % CURATED.len()]
+            }
+        }
+        explicit => explicit,
+    }
+}
+
 pub fn show(ui: &mut Ui, s: &mut AppState) {
     let t = ui.theme();
     let (w, h) = ui.window_size();
     ui.column()
         .w_fill()
-        .h((h - if s.local_tracks.is_empty() { 78. } else { 163. }).max(380.))
+        .h((h - if s.local_tracks.is_empty() { 88. } else { 180. }).max(380.))
         .rounded(15)
         .bg(t.surface.alpha(if t.is_dark() { 0.52 } else { 0.75 }))
         .border(1, t.border)
@@ -73,6 +130,12 @@ pub fn show(ui: &mut Ui, s: &mut AppState) {
                 }
             });
             if s.bookshelf_settings_open {
+                ui.row().gap(18).children(|ui| {
+                    let cfg = &mut s.config.bookshelf_settings;
+                    ui.checkbox(&mut cfg.cover_spine_pattern, "自动装帧时截取封面作为书脊");
+                    ui.checkbox(&mut cfg.hide_title_meta, "隐藏书名");
+                });
+
                 ui.row().gap(10).items_center().children(|ui| {
                     let b = &mut s.config.bookshelf_settings;
                     ui.text("书脊宽度");
@@ -87,7 +150,15 @@ pub fn show(ui: &mut Ui, s: &mut AppState) {
                     }
                 });
             }
-            if let Some(i) = s.book_edit_index {
+            if let Some(i) = s.book_edit_index.filter(|&i| i < s.config.bookshelf.len()) {
+                ui.row().gap(12).items_center().children(|ui| {
+                    ui.text("书脊装帧");
+                    let mut style = normalize_spine_style(&s.config.bookshelf[i].spine_style);
+                    if ui.select(&mut style, &SPINE_STYLE_OPTIONS).w(180).changed() {
+                        s.set_book_spine_style(i, style)
+                    }
+                });
+
                 ui.row().w_fill().gap(6).children(|ui| {
                     ui.text_input(&mut s.book_edit_title)
                         .w(170)
@@ -188,7 +259,7 @@ pub fn show(ui: &mut Ui, s: &mut AppState) {
                                             .bg(t.muted)
                                             .children(|ui| {
                                                 if let Some(img) = cover {
-                                                    ui.image(img).w(42).h(56);
+                                                    cropped(ui, img, 42., 56.);
                                                 }
                                                 let title = b.title.clone();
                                                 let platform = b.platform.clone();
@@ -211,89 +282,44 @@ pub fn show(ui: &mut Ui, s: &mut AppState) {
                                         continue;
                                     }
                                     let anim = s.bookshelf_hover_t.get(&i).copied().unwrap_or(0.);
-                                    let gold = Color::hex(0xf4d9a0);
-                                    let ink = Color::hex(0xfff8e9);
-                                    let (lo, hi) = match b.spine_style.as_str() {
-                                        "bunko" => (0x0b1726, 0x32465a),
-                                        "minimal_foil" => (0x111219, 0x353443),
-                                        "oriental_gold" => (0x32101b, 0x663449),
-                                        "colorblock" => (0x123943, 0x28798a),
-                                        "avant_garde" => (0x171921, 0x474953),
-                                        _ => [
-                                            (0x102534, 0x275668),
-                                            (0x361e16, 0x74513a),
-                                            (0x25203e, 0x4c456b),
-                                        ][i % 3],
+                                    let custom = s.book_spine_images.get(&key);
+                                    let cfg = &s.config.bookshelf_settings;
+                                    let style = resolve_spine_style(
+                                        &b,
+                                        cfg.cover_spine_pattern,
+                                        cover.is_some(),
+                                        custom.is_some(),
+                                    );
+                                    let img = if display {
+                                        cover
+                                    } else {
+                                        match style {
+                                            "custom_image" => custom.or(cover),
+                                            "cover" => cover,
+                                            _ => None,
+                                        }
                                     };
-                                    let gradient =
-                                        Gradient::linear(90., Color::hex(lo), Color::hex(lo))
-                                            .via(Color::hex(hi))
-                                            .via_at(0.24);
-                                    let (_, r) =
-                                        ui.column()
-                                            .w(width)
-                                            .h((if flat { 38. } else { height }) + anim * 14.)
-                                            .rounded(3)
-                                            .border(1, ink.alpha(0.20))
-                                            .bg_gradient(gradient)
-                                            .shadow_md()
-                                            .items_center()
-                                            .justify_center()
-                                            .children_with_response(|ui| {
-                                                if let Some(img) = if display {
-                                                    cover
-                                                } else {
-                                                    s.book_spine_images.get(&key).or_else(|| {
-                                                        if s.config
-                                                            .bookshelf_settings
-                                                            .cover_spine_pattern
-                                                        {
-                                                            cover
-                                                        } else {
-                                                            None
-                                                        }
-                                                    })
-                                                } {
-                                                    ui.image(img).w(width - 2.).h((if flat {
-                                                        36.
-                                                    } else {
-                                                        height - 2.
-                                                    }) + anim * 14.);
-                                                } else if flat || display {
-                                                    ui.text(&b.title)
-                                                        .text_color(ink)
-                                                        .font_bold()
-                                                        .truncate();
-                                                } else {
-                                                    let paper = b.spine_style == "bunko";
-                                                    let color = if paper {
-                                                        Color::hex(0x182132)
-                                                    } else if b.spine_style == "oriental_gold" {
-                                                        gold
-                                                    } else {
-                                                        ink
-                                                    };
-                                                    ui.column()
-                                                        .w(width - 5.)
-                                                        .items_center()
-                                                        .py(6)
-                                                        .bg(if paper {
-                                                            ink.alpha(0.91)
-                                                        } else {
-                                                            ink.alpha(0.)
-                                                        })
-                                                        .children(|ui| {
-                                                            for ch in b.title.chars().take(
-                                                                ((height - 24.) / 17.) as usize,
-                                                            ) {
-                                                                ui.text(ch)
-                                                                    .font_bold()
-                                                                    .text_size(13)
-                                                                    .text_color(color);
-                                                            }
-                                                        });
-                                                }
-                                            });
+                                    let face_h = (if flat { 38. } else { height }) + anim * 14.;
+                                    let (_, r) = ui
+                                        .stack()
+                                        .w(width)
+                                        .h(face_h)
+                                        .rounded(2)
+                                        .overflow_hidden()
+                                        .shadow_md()
+                                        .children_with_response(|ui| {
+                                            book_face(
+                                                ui,
+                                                width,
+                                                face_h,
+                                                style,
+                                                img,
+                                                &b.title,
+                                                flat,
+                                                display,
+                                                cfg.hide_title_meta,
+                                            );
+                                        });
                                     if r.hovered() {
                                         hovered = Some(i);
                                         ui.set_cursor(cpui::CursorIcon::Pointer);
@@ -315,6 +341,13 @@ pub fn show(ui: &mut Ui, s: &mut AppState) {
                                                 s.set_bookshelf_item_pose(i, pose)
                                             }
                                         }
+                                        ui.submenu("书脊装帧").children(|ui| {
+                                            for (style, name) in SPINE_STYLE_OPTIONS {
+                                                if ui.menu_item(name).clicked() {
+                                                    s.set_book_spine_style(i, style)
+                                                }
+                                            }
+                                        });
                                         if ui.menu_item("编辑书籍").clicked() {
                                             s.open_book_editor(i)
                                         }
@@ -362,4 +395,227 @@ pub fn show(ui: &mut Ui, s: &mut AppState) {
                 }
             });
         });
+}
+
+// Clip a centered, uniformly scaled image. The source bitmap stays shared even while hovering.
+fn cropped(ui: &mut Ui, img: &Bitmap, w: f32, h: f32) {
+    let (iw, ih) = img.size();
+    let scale = (w / iw as f32).max(h / ih as f32);
+    let (dw, dh) = (iw as f32 * scale, ih as f32 * scale);
+    ui.stack().w(w).h(h).overflow_hidden().children(|ui| {
+        ui.column()
+            .absolute()
+            .left((w - dw) * 0.5)
+            .top((h - dh) * 0.5)
+            .w(dw)
+            .h(dh)
+            .children(|ui| {
+                ui.image(img).size(dw, dh);
+            });
+    });
+}
+
+fn book_face(
+    ui: &mut Ui,
+    w: f32,
+    h: f32,
+    style: &str,
+    img: Option<&Bitmap>,
+    title: &str,
+    flat: bool,
+    display: bool,
+    hide: bool,
+) {
+    let gold = Color::hex(0xe7c476);
+    let ivory = Color::hex(0xece6d6);
+    let ink = Color::hex(0x221e1a);
+    let white = Color::hex(0xffffff);
+    let black = Color::hex(0);
+    let (lo, hi) = match style {
+        "bunko" => (0x0b1726, 0x32465a),
+        "minimal_foil" => (0x111219, 0x353443),
+        "oriental_gold" => (0x32101b, 0x663449),
+        "colorblock" => (0x123943, 0x28798a),
+        "avant_garde" => (0x171921, 0x474953),
+        _ => (0x122435, 0x344c61),
+    };
+    if let Some(img) = img {
+        cropped(ui, img, w, h)
+    } else {
+        ui.column()
+            .fill()
+            .bg_gradient(
+                Gradient::linear(90., Color::hex(lo), Color::hex(lo))
+                    .via(Color::hex(hi))
+                    .via_at(0.24),
+            )
+            .children(|_| {});
+        if !flat && !display {
+            match style {
+                "colorblock" => {
+                    ui.column()
+                        .absolute()
+                        .inset_x(0)
+                        .top(0)
+                        .h((h * 0.23).clamp(24., 54.))
+                        .bg(Color::hex(0x49b9c6))
+                        .children(|_| {});
+                }
+                "oriental_gold" => {
+                    ui.column()
+                        .absolute()
+                        .inset_x(3.5)
+                        .inset_y(6)
+                        .border(1, gold.alpha(0.56))
+                        .items_center()
+                        .justify_between()
+                        .children(|ui| {
+                            for _ in 0..2 {
+                                ui.text("❖").text_size(10).text_color(gold);
+                            }
+                        });
+                }
+                "avant_garde" => {
+                    ui.column()
+                        .absolute()
+                        .left(0)
+                        .inset_y(0)
+                        .w((w * 0.22).clamp(5., 11.))
+                        .bg(gold)
+                        .children(|_| {});
+                    ui.column()
+                        .absolute()
+                        .inset_x(0)
+                        .bottom(10)
+                        .h(12)
+                        .bg(gold.alpha(0.28))
+                        .children(|_| {});
+                }
+                "minimal_foil" => {
+                    for y in [13., h - 12.] {
+                        ui.column()
+                            .absolute()
+                            .inset_x(5)
+                            .top(y)
+                            .h(1)
+                            .bg(gold.alpha(0.8))
+                            .children(|_| {});
+                    }
+                }
+                "bunko" => {
+                    ui.column()
+                        .absolute()
+                        .inset_x(5)
+                        .bottom(9)
+                        .h(8)
+                        .rounded(1)
+                        .bg(ivory)
+                        .children(|_| {});
+                }
+                _ => {}
+            }
+        }
+    }
+    if !display {
+        for (left, c) in [(0., white.alpha(0.22)), (w - 4., black.alpha(0.44))] {
+            ui.column()
+                .absolute()
+                .left(left)
+                .inset_y(0)
+                .w(4)
+                .bg_gradient(Gradient::linear(90., black.alpha(0.32), black.alpha(0.02)).via(c))
+                .children(|_| {});
+        }
+        ui.column()
+            .absolute()
+            .inset_x(0)
+            .bottom(0)
+            .h(3)
+            .bg(black.alpha(0.28))
+            .children(|_| {});
+    }
+    if !hide && (!display || img.is_none()) {
+        ui.column().absolute().inset(0).center().children(|ui| {
+            if flat || display {
+                ui.text(title).font_bold().text_color(white).truncate();
+                return;
+            }
+            let paper = style == "bunko";
+            let color = match style {
+                "bunko" => ink,
+                "oriental_gold" => gold,
+                _ => white,
+            };
+            let reserve = match style {
+                "bunko" => 70.,
+                "oriental_gold" => 56.,
+                "minimal_foil" | "avant_garde" => 48.,
+                _ => 42.,
+            };
+            let fs = (w * 0.38).clamp(10., 14.);
+            let limit = (((h - reserve) / (fs * 1.28)).floor() as usize).clamp(2, 11);
+            let mut chars = title
+                .chars()
+                .filter(|ch| !ch.is_whitespace())
+                .take(limit + 1)
+                .collect::<Vec<_>>();
+            if chars.len() > limit {
+                chars.truncate(limit);
+                chars[limit - 1] = '…';
+            }
+            ui.column()
+                .w(w - 6.)
+                .items_center()
+                .py(5)
+                .rounded(2)
+                .bg(if paper { ivory } else { black.alpha(0.) })
+                .children(|ui| {
+                    for ch in chars {
+                        ui.text(ch).font_bold().text_size(fs).text_color(color);
+                    }
+                });
+        });
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    struct Sample(Bitmap);
+    impl cpui::App for Sample {
+        fn ui(&mut self, ui: &mut Ui) {
+            ui.row().items_start().gap(8).children(|ui| {
+                cropped(ui, &self.0, 32., 160.);
+                cropped(ui, &self.0, 160., 32.);
+            });
+        }
+    }
+    #[test]
+    fn spine_preserves_center_and_clips_both_axes() {
+        // A square center on a red field must remain square in both orientations.
+        let mut data = Vec::new();
+        for y in 0..160 {
+            for x in 0..160 {
+                data.extend(if (64..96).contains(&x) && (64..96).contains(&y) {
+                    [0, 255, 0, 255]
+                } else {
+                    [255, 0, 0, 255]
+                });
+            }
+        }
+        let mut h = cpui_test::Harness::with(
+            cpui_test::Setup::new().size(240, 192),
+            Sample(Bitmap::from_rgba(160, 160, data).unwrap()),
+        );
+        h.settle();
+        let im = h.snapshot();
+        let pixel = |x: usize, y: usize| im.pixels[y * im.width as usize + x] & 0xffffff;
+        for (x, y) in [(3, 80), (28, 80), (120, 3), (120, 28)] {
+            assert_eq!(pixel(x, y), 0x00ff00, "{x},{y}");
+        }
+        for (x, y) in [(16, 50), (16, 110), (90, 16), (150, 16)] {
+            assert_eq!(pixel(x, y), 0xff0000);
+        }
+        assert_ne!(pixel(36, 80), 0xff0000);
+        assert_ne!(pixel(120, 48), 0xff0000);
+    }
 }
