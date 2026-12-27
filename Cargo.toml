@@ -2,11 +2,12 @@
 name = "audiobook-downloader"
 version = "0.1.1"
 edition = "2024"
-description = "多平台有声书检索、试听与下载工具（Rust + Rune）"
+description = "多平台有声书检索、试听与下载工具（Rust + CPUI）"
 
 [dependencies]
-rune = { path = "third_party/rune/crates/rune", features = ["native-file-dialog"] }
-rune-kit = { path = "third_party/rune/crates/rune-kit" }
+cpui = { path = "../../第三方库/Rust/cpui/crates/cpui" }
+windows = { version = "0.62", features = ["Foundation", "Media_Playback", "Media_Core"] }
+rfd = { version = "0.17.2", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "gzip", "deflate", "native-tls"] }
@@ -16,17 +17,6 @@ url = "2"
 chrono = "0.4"
 dirs = "6"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico"] }
-
-[patch.crates-io]
-wgpu-hal = { path = "third_party/rune/vendor/wgpu-hal" }
-naga = { path = "third_party/rune/vendor/naga" }
-winit = { path = "third_party/rune/vendor/winit" }
-sctk-adwaita = { path = "third_party/rune/vendor/sctk-adwaita" }
-parley_engine = { path = "third_party/rune/vendor/parley_engine" }
-accesskit_windows = { path = "third_party/rune/vendor/accesskit_windows" }
-accesskit_atspi_common = { path = "third_party/rune/vendor/accesskit_atspi_common" }
-accesskit_unix = { path = "third_party/rune/vendor/accesskit_unix" }
-accesskit_macos = { path = "third_party/rune/vendor/accesskit_macos" }
 
 [profile.dev]
 debug = "line-tables-only"
@@ -39,3 +29,6 @@ opt-level = "s"
 strip = true
 codegen-units = 16
 incremental = true
+
+[dev-dependencies]
+cpui-test = { path = "../../第三方库/Rust/cpui/crates/cpui-test" }

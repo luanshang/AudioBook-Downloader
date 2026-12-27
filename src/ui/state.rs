@@ -21,11 +21,26 @@ use crate::worker::{
     DownloadTaskRecord, EnvCheckReport, LrtsLoadMode, Platform, UpdateCheckInfo, Worker,
     WorkerEvent, XimalayaLoadMode,
 };
-use rune::{
-    ColorScheme, Drag, Image, ImageCache, Key, KeyEvent, Phase, Player, PointerButton, TextEdit,
-    Tx, Waker,
-};
+use cpui::{Appearance as ColorScheme, Bitmap as Image, Ui as Tx, Waker};
 use serde_json::Value;
+struct ImageCache;
+impl ImageCache {
+    fn load(&self, bytes: Vec<u8>) -> Option<Image> {
+        let p = image::load_from_memory(&bytes)
+            .ok()?
+            .thumbnail(640, 640)
+            .to_rgba8();
+        Image::from_rgba(p.width(), p.height(), p.into_raw())
+    }
+}
+struct AppIcons {
+    cache: ImageCache,
+}
+fn open(target: impl AsRef<std::ffi::OsStr>) -> std::io::Result<std::process::Child> {
+    std::process::Command::new("explorer.exe")
+        .arg(target)
+        .spawn()
+}
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -193,9 +208,15 @@ impl ShortcutAction {
 
     pub fn desc(self) -> &'static str {
         match self {
-            Self::GlobalPlayPause => "系统级全局热键：最小化或后台运行也能控制播放/暂停（默认不设置，按需自定义）",
-            Self::GlobalPrevTrack => "系统级全局热键：最小化或后台运行也能切到上一集（默认不设置，按需自定义）",
-            Self::GlobalNextTrack => "系统级全局热键：最小化或后台运行也能切到下一集（默认不设置，按需自定义）",
+            Self::GlobalPlayPause => {
+                "系统级全局热键：最小化或后台运行也能控制播放/暂停（默认不设置，按需自定义）"
+            }
+            Self::GlobalPrevTrack => {
+                "系统级全局热键：最小化或后台运行也能切到上一集（默认不设置，按需自定义）"
+            }
+            Self::GlobalNextTrack => {
+                "系统级全局热键：最小化或后台运行也能切到下一集（默认不设置，按需自定义）"
+            }
             Self::NavBack => "关闭当前弹窗或返回上一个浏览页面（默认鼠标后退侧键）",
             Self::NavForward => "前进到刚才返回的页面（默认鼠标前进侧键）",
             Self::PlayPause => "快速切换当前有声书播放或暂停状态",
@@ -231,55 +252,6 @@ pub fn format_shortcut_label(code: &str) -> String {
             .replace("Space", "空格")
             .replace('+', " + "),
     }
-}
-
-fn key_event_to_shortcut_code(ev: &KeyEvent) -> Option<String> {
-    let base = match &ev.key {
-        Key::BrowserBack => return Some("MouseBack".to_string()),
-        Key::BrowserForward => return Some("MouseForward".to_string()),
-        Key::Left => "Left".to_string(),
-        Key::Right => "Right".to_string(),
-        Key::Up => "Up".to_string(),
-        Key::Down => "Down".to_string(),
-        Key::Home => "Home".to_string(),
-        Key::End => "End".to_string(),
-        Key::PageUp => "PageUp".to_string(),
-        Key::PageDown => "PageDown".to_string(),
-        Key::Enter => "Enter".to_string(),
-        Key::Tab => "Tab".to_string(),
-        Key::Backspace => "Backspace".to_string(),
-        Key::Delete => "Delete".to_string(),
-        Key::Command(c) => {
-            if *c == ' ' {
-                "Space".to_string()
-            } else {
-                c.to_ascii_uppercase().to_string()
-            }
-        }
-        Key::Text(s) => {
-            if s == " " {
-                "Space".to_string()
-            } else if s.chars().count() == 1 {
-                s.to_ascii_uppercase()
-            } else {
-                return None;
-            }
-        }
-        _ => return None,
-    };
-
-    let mut parts: Vec<String> = Vec::new();
-    if ev.mods.ctrl || ev.mods.cmd {
-        parts.push("Ctrl".to_string());
-    }
-    if ev.mods.alt {
-        parts.push("Alt".to_string());
-    }
-    if ev.mods.shift {
-        parts.push("Shift".to_string());
-    }
-    parts.push(base);
-    Some(parts.join("+"))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -336,43 +308,12 @@ pub struct ToastItem {
     pub copied: bool,
 }
 
-pub struct AppIcons {
-    pub cache: ImageCache,
-    pub app_icon: Image,
-    pub lrts: Image,
-    pub ximalaya: Image,
-    pub qidian: Image,
-    pub settings: Image,
-    pub about: Image,
-}
-
-impl AppIcons {
-    pub fn load(waker: Waker) -> Self {
-        let cache = ImageCache::new(waker);
-        let app_icon = cache.load(include_bytes!("../../assets/app_icon.png").as_slice());
-        let lrts = cache.svg(include_bytes!("../../assets/platform-lrts.svg").as_slice(), 24.0, 2.0);
-        let ximalaya = cache.svg(include_bytes!("../../assets/platform-ximalaya.svg").as_slice(), 24.0, 2.0);
-        let qidian = cache.svg(include_bytes!("../../assets/platform-qidian.svg").as_slice(), 24.0, 2.0);
-        let settings = cache.svg(include_bytes!("../../assets/settings.svg").as_slice(), 24.0, 2.0);
-        let about = cache.svg(include_bytes!("../../assets/about.svg").as_slice(), 24.0, 2.0);
-        Self {
-            cache,
-            app_icon,
-            lrts,
-            ximalaya,
-            qidian,
-            settings,
-            about,
-        }
-    }
-}
-
 pub struct AppState {
     pub config: AppConfig,
     pub worker: Worker,
     pub player: AudioPlayer,
     pub global_hotkeys: GlobalHotkeyManager,
-    pub icons: Option<AppIcons>,
+    icons: Option<AppIcons>,
 
     // 本地导入有声书与底部播放列表弹窗状态
     pub local_album_title: String,
@@ -406,10 +347,10 @@ pub struct AppState {
     pub book_edit_index: Option<usize>,
     pub book_editor_pos: [f32; 2],
     pub book_editor_drag_start: [f32; 2],
-    pub book_edit_title: TextEdit,
-    pub book_edit_subtitle: TextEdit,
-    pub book_edit_cover_url: TextEdit,
-    pub book_edit_spine_url: TextEdit,
+    pub book_edit_title: String,
+    pub book_edit_subtitle: String,
+    pub book_edit_cover_url: String,
+    pub book_edit_spine_url: String,
     pub window_focused: bool,
     pub appearance: ColorScheme,
     pub show_disclaimer_modal: bool,
@@ -421,8 +362,8 @@ pub struct AppState {
     // 平台登录配置弹窗（JSON 键值对编辑 + 智能解析）
     pub login_cfg_open: bool,
     pub login_cfg_platform: LoginConfigPlatform,
-    pub login_cfg_smart_input: TextEdit,
-    pub login_cfg_fields: Vec<TextEdit>,
+    pub login_cfg_smart_input: String,
+    pub login_cfg_fields: Vec<String>,
     pub login_cfg_status: String,
     // 曲目列表可拖拽表头列宽与排序状态
     pub track_title_col_w: f32,
@@ -449,7 +390,6 @@ pub struct AppState {
     // 液态玻璃 & 动态/静态壁纸状态
     pub bg_phase: f64,
     pub custom_bg_image: Option<Image>,
-    pub custom_bg_video: Option<Player>,
     pub wallpaper_status: String,
 
     // 下载进度任务队列（跨平台实时进度与错误详情）
@@ -467,9 +407,9 @@ pub struct AppState {
     pub recent_files: Vec<(String, String, u64)>,
 
     // 懒人听书状态
-    pub lrts_search_input: TextEdit,
-    pub lrts_range_start: TextEdit,
-    pub lrts_range_end: TextEdit,
+    pub lrts_search_input: String,
+    pub lrts_range_start: String,
+    pub lrts_range_end: String,
     pub lrts_quality: i32, // 1=标准 2=高清 3=极致
     pub lrts_searching: bool,
     pub lrts_loading_album: bool,
@@ -486,15 +426,15 @@ pub struct AppState {
     // 懒人听书登录弹窗
     pub lrts_login_open: bool,
     pub lrts_login_mode: LrtsLoginMode,
-    pub lrts_auth_edit: TextEdit,
-    pub lrts_wechat_cookie_edit: TextEdit,
+    pub lrts_auth_edit: String,
+    pub lrts_wechat_cookie_edit: String,
     // 懒人听书全部下载音质确认弹窗
     pub lrts_download_all_open: bool,
     pub lrts_download_all_quality: i32,
     pub lrts_pending_download_all: Option<i32>,
 
     // 喜马拉雅状态
-    pub xm_url_input: TextEdit,
+    pub xm_url_input: String,
     pub xm_quality: i32, // 1=标准 2=高清 3=超高 4=无损（默认最高音质）
     pub xm_download_all_open: bool,
     pub xm_download_all_quality: i32,
@@ -511,15 +451,15 @@ pub struct AppState {
     pub xm_tracks: Vec<XimalayaTrack>,
     pub xm_page: usize,
     pub xm_page_size: usize,
-    pub xm_range_start: TextEdit,
-    pub xm_range_end: TextEdit,
+    pub xm_range_start: String,
+    pub xm_range_end: String,
     pub xm_show_all: bool,
     pub xm_current_track: Option<usize>,
     pub xm_status: String,
     pub xm_login_open: bool,
     pub xm_login_tab: XimalayaLoginTab,
-    pub xm_cookie_edit: TextEdit,
-    pub xm_capture_edit: TextEdit,
+    pub xm_cookie_edit: String,
+    pub xm_capture_edit: String,
     pub xm_qr_image: Option<Image>,
     pub xm_qr_id: String,
     pub xm_qr_status: String,
@@ -528,7 +468,7 @@ pub struct AppState {
     pub xm_user_name: String,
 
     // 起点状态
-    pub qd_search_input: TextEdit,
+    pub qd_search_input: String,
     pub qd_searching: bool,
     pub qd_loading_book: bool,
     pub qd_books: Vec<QidianBook>,
@@ -544,21 +484,21 @@ pub struct AppState {
     pub qd_status: String,
     pub qd_login_open: bool,
     pub qd_login_mode: QidianLoginMode,
-    pub qd_cookie_edit: TextEdit,
-    pub qd_auth_edit: TextEdit,
+    pub qd_cookie_edit: String,
+    pub qd_auth_edit: String,
     pub qd_login_status: String,
 
     // 设置页状态（弹出式模态框）
     pub settings_open: bool,
     pub settings_cat: SettingsCategory,
-    pub save_dir_edit: TextEdit,
-    pub cache_dir_edit: TextEdit,
+    pub save_dir_edit: String,
+    pub cache_dir_edit: String,
     pub settings_status: String,
     // 音频转码工具（支持通用音频 + QQ 音乐 / 酷狗 / 酷我 / 网易云加密格式解密转码）
-    pub convert_dir_edit: TextEdit,
-    pub convert_out_dir_edit: TextEdit,
+    pub convert_dir_edit: String,
+    pub convert_out_dir_edit: String,
     pub convert_platform_filter: String,
-    pub convert_qmc_ekey_edit: TextEdit,
+    pub convert_qmc_ekey_edit: String,
     pub convert_format_idx: usize,
     pub convert_quality_idx: usize,
     pub convert_speed_idx: usize,
@@ -567,7 +507,7 @@ pub struct AppState {
     pub convert_status: String,
     pub convert_logs: Vec<String>,
     // 环境检测与依赖自动下载
-    pub env_ffmpeg_edit: TextEdit,
+    pub env_ffmpeg_edit: String,
     pub env_checking: bool,
     pub env_report: Option<EnvCheckReport>,
     pub env_downloading_ffmpeg: bool,
@@ -655,10 +595,10 @@ impl AppState {
             book_edit_index: None,
             book_editor_pos: [856.0, 56.0],
             book_editor_drag_start: [856.0, 56.0],
-            book_edit_title: TextEdit::new(""),
-            book_edit_subtitle: TextEdit::new(""),
-            book_edit_cover_url: TextEdit::new(""),
-            book_edit_spine_url: TextEdit::new(""),
+            book_edit_title: String::from(""),
+            book_edit_subtitle: String::from(""),
+            book_edit_cover_url: String::from(""),
+            book_edit_spine_url: String::from(""),
             window_focused: true,
             appearance,
             show_disclaimer_modal,
@@ -669,7 +609,7 @@ impl AppState {
             guide_images: HashMap::new(),
             login_cfg_open: false,
             login_cfg_platform: LoginConfigPlatform::LrtsApp,
-            login_cfg_smart_input: TextEdit::new(""),
+            login_cfg_smart_input: String::from(""),
             login_cfg_fields: Vec::new(),
             login_cfg_status: String::new(),
             track_title_col_w: 440.0,
@@ -694,7 +634,6 @@ impl AppState {
 
             bg_phase: 0.0,
             custom_bg_image: None,
-            custom_bg_video: None,
             wallpaper_status: String::new(),
 
             download_tasks: settings::load_download_history(),
@@ -708,9 +647,9 @@ impl AppState {
             cache_entries: 0,
             recent_files: Vec::new(),
 
-            lrts_search_input: TextEdit::new(""),
-            lrts_range_start: TextEdit::new(""),
-            lrts_range_end: TextEdit::new(""),
+            lrts_search_input: String::from(""),
+            lrts_range_start: String::from(""),
+            lrts_range_end: String::from(""),
             lrts_quality: 1,
             lrts_searching: false,
             lrts_loading_album: false,
@@ -726,13 +665,13 @@ impl AppState {
             lrts_status: "就绪".into(),
             lrts_login_open: false,
             lrts_login_mode,
-            lrts_auth_edit: TextEdit::new(&lrts_auth_text),
-            lrts_wechat_cookie_edit: TextEdit::new(&lrts_cookie),
+            lrts_auth_edit: String::from(&lrts_auth_text),
+            lrts_wechat_cookie_edit: String::from(&lrts_cookie),
             lrts_download_all_open: false,
             lrts_download_all_quality: 1,
             lrts_pending_download_all: None,
 
-            xm_url_input: TextEdit::new(""),
+            xm_url_input: String::from(""),
             xm_quality: 4,
             xm_download_all_open: false,
             xm_download_all_quality: 4,
@@ -749,15 +688,15 @@ impl AppState {
             xm_tracks: Vec::new(),
             xm_page: 1,
             xm_page_size: 50,
-            xm_range_start: TextEdit::new(""),
-            xm_range_end: TextEdit::new(""),
+            xm_range_start: String::from(""),
+            xm_range_end: String::from(""),
             xm_show_all: false,
             xm_current_track: None,
             xm_status: "就绪".into(),
             xm_login_open: false,
             xm_login_tab: XimalayaLoginTab::ClientCapture,
-            xm_cookie_edit: TextEdit::new(&xm_cookie),
-            xm_capture_edit: TextEdit::new(""),
+            xm_cookie_edit: String::from(&xm_cookie),
+            xm_capture_edit: String::from(""),
             xm_qr_image: None,
             xm_qr_id: String::new(),
             xm_qr_status: String::new(),
@@ -765,7 +704,7 @@ impl AppState {
             xm_qr_cancel: Arc::new(AtomicBool::new(true)),
             xm_user_name: xm_nickname,
 
-            qd_search_input: TextEdit::new(""),
+            qd_search_input: String::from(""),
             qd_searching: false,
             qd_loading_book: false,
             qd_books: Vec::new(),
@@ -781,27 +720,27 @@ impl AppState {
             qd_status: "就绪".into(),
             qd_login_open: false,
             qd_login_mode,
-            qd_cookie_edit: TextEdit::new(&qd_cookie),
-            qd_auth_edit: TextEdit::new(&qd_auth_text),
+            qd_cookie_edit: String::from(&qd_cookie),
+            qd_auth_edit: String::from(&qd_auth_text),
             qd_login_status: "在浏览器通过账密或短信验证码登录后，复制起点 Cookie 粘贴应用".into(),
 
             settings_open: false,
             settings_cat: SettingsCategory::General,
-            save_dir_edit: TextEdit::new(&save_dir),
-            cache_dir_edit: TextEdit::new(&cache_dir),
+            save_dir_edit: String::from(&save_dir),
+            cache_dir_edit: String::from(&cache_dir),
             settings_status: String::new(),
-            convert_dir_edit: TextEdit::new(&save_dir),
-            convert_out_dir_edit: TextEdit::new(""),
+            convert_dir_edit: String::from(&save_dir),
+            convert_out_dir_edit: String::from(""),
             convert_platform_filter: "all".to_string(),
-            convert_qmc_ekey_edit: TextEdit::new(""),
-            convert_format_idx: 2, // M4A (.m4a)
+            convert_qmc_ekey_edit: String::from(""),
+            convert_format_idx: 2,  // M4A (.m4a)
             convert_quality_idx: 0, // 跟随原码率（自动）
             convert_speed_idx: 2,   // 1.0倍
             convert_running: false,
             convert_drop_hover: false,
             convert_status: String::new(),
             convert_logs: Vec::new(),
-            env_ffmpeg_edit: TextEdit::new(&ffmpeg_path),
+            env_ffmpeg_edit: String::from(&ffmpeg_path),
             env_checking: false,
             env_report: None,
             env_downloading_ffmpeg: false,
@@ -814,18 +753,9 @@ impl AppState {
 
     pub fn setup(&mut self, waker: Waker) {
         self.worker.set_waker(waker.clone());
-        self.player.set_waker(waker.clone());
         self.global_hotkeys.set_waker(waker.clone());
         self.sync_global_hotkeys();
-        self.icons = Some(AppIcons::load(waker));
-        // 启动时恢复自定义壁纸（静态图片或动态视频）
-        if self.config.wallpaper_mode == "image" && !self.config.wallpaper_image_path.is_empty() {
-            let p = self.config.wallpaper_image_path.clone();
-            self.load_custom_image_wallpaper(p, false);
-        } else if self.config.wallpaper_mode == "video" && !self.config.wallpaper_video_path.is_empty() {
-            let p = self.config.wallpaper_video_path.clone();
-            self.load_custom_video_wallpaper(p, false);
-        }
+        self.icons = Some(AppIcons { cache: ImageCache });
         self.worker.scan_local_library(self.config.save_dir.clone());
         self.ensure_bookshelf_covers();
     }
@@ -852,13 +782,21 @@ impl AppState {
             // 1. 封面图：优先本地相册（自动缩放防 8192px 超限）-> 缓存文件 -> 网络链接 / 自动回填
             if !self.book_covers.contains_key(&key) {
                 let mut loaded = false;
-                if !cover_local.trim().is_empty() && std::path::Path::new(cover_local.trim()).is_file() {
+                if !cover_local.trim().is_empty()
+                    && std::path::Path::new(cover_local.trim()).is_file()
+                {
                     let cached_local = local_cover_cache_path(&platform, &album_id);
                     if cached_local.is_file()
-                        && std::fs::metadata(&cached_local).map(|m| m.len() > 128).unwrap_or(false)
+                        && std::fs::metadata(&cached_local)
+                            .map(|m| m.len() > 128)
+                            .unwrap_or(false)
                     {
-                        if let (Some(icons), Ok(bytes)) = (&self.icons, std::fs::read(&cached_local)) {
-                            self.book_covers.insert(key.clone(), icons.cache.load(bytes));
+                        if let (Some(icons), Ok(bytes)) =
+                            (&self.icons, std::fs::read(&cached_local))
+                        {
+                            if let Some(image) = icons.cache.load(bytes) {
+                                self.book_covers.insert(key.clone(), image);
+                            }
                             loaded = true;
                         }
                     } else if self.book_cover_inflight.insert(key.clone()) {
@@ -875,10 +813,15 @@ impl AppState {
                 if !loaded {
                     let local_path = cover_cache_path(&platform, &album_id);
                     if local_path.is_file()
-                        && std::fs::metadata(&local_path).map(|m| m.len() > 128).unwrap_or(false)
+                        && std::fs::metadata(&local_path)
+                            .map(|m| m.len() > 128)
+                            .unwrap_or(false)
                     {
-                        if let (Some(icons), Ok(bytes)) = (&self.icons, std::fs::read(&local_path)) {
-                            self.book_covers.insert(key.clone(), icons.cache.load(bytes));
+                        if let (Some(icons), Ok(bytes)) = (&self.icons, std::fs::read(&local_path))
+                        {
+                            if let Some(image) = icons.cache.load(bytes) {
+                                self.book_covers.insert(key.clone(), image);
+                            }
                             loaded = true;
                         }
                     }
@@ -897,13 +840,21 @@ impl AppState {
             // 2. 自定义书脊图：优先书脊本地相册（自动缩放防 8192px 超限）-> 缓存文件 -> 书脊网络链接
             if !self.book_spine_images.contains_key(&key) {
                 let mut loaded = false;
-                if !spine_local.trim().is_empty() && std::path::Path::new(spine_local.trim()).is_file() {
+                if !spine_local.trim().is_empty()
+                    && std::path::Path::new(spine_local.trim()).is_file()
+                {
                     let cached_local = local_spine_cache_path(&platform, &album_id);
                     if cached_local.is_file()
-                        && std::fs::metadata(&cached_local).map(|m| m.len() > 128).unwrap_or(false)
+                        && std::fs::metadata(&cached_local)
+                            .map(|m| m.len() > 128)
+                            .unwrap_or(false)
                     {
-                        if let (Some(icons), Ok(bytes)) = (&self.icons, std::fs::read(&cached_local)) {
-                            self.book_spine_images.insert(key.clone(), icons.cache.load(bytes));
+                        if let (Some(icons), Ok(bytes)) =
+                            (&self.icons, std::fs::read(&cached_local))
+                        {
+                            if let Some(image) = icons.cache.load(bytes) {
+                                self.book_spine_images.insert(key.clone(), image);
+                            }
                             loaded = true;
                         }
                     } else if self.book_spine_inflight.insert(key.clone()) {
@@ -920,10 +871,15 @@ impl AppState {
                 if !loaded && !spine_url.trim().is_empty() {
                     let local_path = spine_cache_path(&platform, &album_id);
                     if local_path.is_file()
-                        && std::fs::metadata(&local_path).map(|m| m.len() > 128).unwrap_or(false)
+                        && std::fs::metadata(&local_path)
+                            .map(|m| m.len() > 128)
+                            .unwrap_or(false)
                     {
-                        if let (Some(icons), Ok(bytes)) = (&self.icons, std::fs::read(&local_path)) {
-                            self.book_spine_images.insert(key.clone(), icons.cache.load(bytes));
+                        if let (Some(icons), Ok(bytes)) = (&self.icons, std::fs::read(&local_path))
+                        {
+                            if let Some(image) = icons.cache.load(bytes) {
+                                self.book_spine_images.insert(key.clone(), image);
+                            }
                             loaded = true;
                         }
                     }
@@ -959,7 +915,9 @@ impl AppState {
                         .unwrap_or(false)
                 {
                     if let (Some(icons), Ok(bytes)) = (&self.icons, std::fs::read(&local_path)) {
-                        self.book_covers.insert(key, icons.cache.load(bytes));
+                        if let Some(image) = icons.cache.load(bytes) {
+                            self.book_covers.insert(key, image);
+                        }
                         continue;
                     }
                 }
@@ -981,10 +939,10 @@ impl AppState {
             return;
         };
         self.book_edit_index = Some(idx);
-        self.book_edit_title = TextEdit::new(&item.title);
-        self.book_edit_subtitle = TextEdit::new(&item.subtitle);
-        self.book_edit_cover_url = TextEdit::new(&item.cover_url);
-        self.book_edit_spine_url = TextEdit::new(&item.spine_url);
+        self.book_edit_title = String::from(&item.title);
+        self.book_edit_subtitle = String::from(&item.subtitle);
+        self.book_edit_cover_url = String::from(&item.cover_url);
+        self.book_edit_spine_url = String::from(&item.spine_url);
     }
 
     pub fn save_book_editor(&mut self) {
@@ -995,17 +953,17 @@ impl AppState {
             self.book_edit_index = None;
             return;
         };
-        let new_title = self.book_edit_title.text.trim().to_string();
+        let new_title = self.book_edit_title.trim().to_string();
         if !new_title.is_empty() {
             item.title = new_title;
         }
-        item.subtitle = self.book_edit_subtitle.text.trim().to_string();
+        item.subtitle = self.book_edit_subtitle.trim().to_string();
 
-        let new_cover_url = self.book_edit_cover_url.text.trim().to_string();
+        let new_cover_url = self.book_edit_cover_url.trim().to_string();
         let cover_url_changed = new_cover_url != item.cover_url;
         item.cover_url = new_cover_url.clone();
 
-        let new_spine_url = self.book_edit_spine_url.text.trim().to_string();
+        let new_spine_url = self.book_edit_spine_url.trim().to_string();
         let spine_url_changed = new_spine_url != item.spine_url;
         item.spine_url = new_spine_url.clone();
         if spine_url_changed && !new_spine_url.is_empty() && item.spine_style.is_empty() {
@@ -1121,220 +1079,6 @@ impl AppState {
         }
     }
 
-    pub fn set_wallpaper_preset(&mut self, preset: usize) {
-        self.config.wallpaper_mode = "dynamic".into();
-        self.config.wallpaper_preset = preset.min(3);
-        if let Some(v) = self.custom_bg_video.take() {
-            v.pause();
-        }
-        self.wallpaper_status = "已切换内置动态壁纸".into();
-        self.worker.save_config_async(self.config.clone());
-    }
-
-    pub fn cycle_wallpaper_preset(&mut self) {
-        let next = (self.config.wallpaper_preset + 1) % 4;
-        self.set_wallpaper_preset(next);
-    }
-
-    pub fn load_custom_image_wallpaper(&mut self, path: String, persist: bool) {
-        if let Some(v) = self.custom_bg_video.take() {
-            v.pause();
-        }
-        if let Some(icons) = &self.icons {
-            self.custom_bg_image = Some(icons.cache.file(&path, 1920.0, 1.0));
-        }
-        self.config.wallpaper_mode = "image".into();
-        self.config.wallpaper_image_path = path.clone();
-        self.wallpaper_status = format!("已应用静态壁纸：{path}");
-        if persist {
-            self.worker.save_config_async(self.config.clone());
-        }
-    }
-
-    pub fn load_custom_video_wallpaper(&mut self, path: String, persist: bool) {
-        if let Some(v) = self.custom_bg_video.take() {
-            v.pause();
-        }
-        let clip = Player::file(&path);
-        clip.set_looping(true);
-        clip.set_muted(true);
-        clip.play();
-        self.custom_bg_video = Some(clip);
-        self.config.wallpaper_mode = "video".into();
-        self.config.wallpaper_video_path = path.clone();
-        self.wallpaper_status = format!("已应用动态视频壁纸：{path}");
-        if persist {
-            self.worker.save_config_async(self.config.clone());
-        }
-    }
-
-    pub fn set_glass_blur(&mut self, depth: f32, save: bool) {
-        self.config.glass_blur = depth.clamp(0.0, 100.0);
-        self.config.theme_preset = "custom".to_string();
-        if save {
-            self.worker.save_config_async(self.config.clone());
-        }
-    }
-
-    pub fn resolved_window_backdrop(&self) -> rune::WindowBackdrop {
-        if self.config.glass_backdrop != "system" {
-            return rune::WindowBackdrop::None;
-        }
-        match self.config.windows_backdrop_style.as_str() {
-            "accent" => rune::WindowBackdrop::Blur,
-            "mica" => rune::WindowBackdrop::Mica,
-            "mica-alt" => rune::WindowBackdrop::MicaAlt,
-            _ => rune::WindowBackdrop::Acrylic,
-        }
-    }
-
-    pub fn set_glass_backdrop(&mut self, mode: &str, tx: &mut Tx) {
-        let normalized = if mode == "system" { "system" } else { "transparent" };
-        self.config.glass_backdrop = normalized.to_string();
-        self.config.theme_preset = "custom".to_string();
-        tx.set_window_backdrop(self.resolved_window_backdrop());
-        self.worker.save_config_async(self.config.clone());
-    }
-
-    pub fn set_windows_backdrop_style(&mut self, style: &str, tx: &mut Tx) {
-        let normalized = match style {
-            "accent" => "accent",
-            "mica" => "mica",
-            "mica-alt" => "mica-alt",
-            _ => "acrylic",
-        };
-        self.config.windows_backdrop_style = normalized.to_string();
-        self.config.glass_backdrop = "system".to_string();
-        self.config.theme_preset = "custom".to_string();
-        tx.set_window_backdrop(self.resolved_window_backdrop());
-        self.worker.save_config_async(self.config.clone());
-    }
-
-    pub fn clear_wallpaper_image(&mut self) {
-        self.custom_bg_image = None;
-        self.config.wallpaper_image_path.clear();
-        if self.config.wallpaper_mode == "image" {
-            self.config.wallpaper_mode = "dynamic".to_string();
-            self.config.wallpaper_preset = 3;
-        }
-        self.wallpaper_status = "已清除背景图片".to_string();
-        self.worker.save_config_async(self.config.clone());
-    }
-
-    #[allow(dead_code)]
-    pub fn set_glass_opacity(&mut self, alpha: f32, save: bool) {
-        self.config.glass_opacity = alpha.clamp(0.04, 0.36);
-        if save {
-            self.worker.save_config_async(self.config.clone());
-        }
-    }
-
-    pub fn set_wallpaper_dim(&mut self, dim: f32, save: bool) {
-        self.config.wallpaper_dim = dim.clamp(0.0, 0.65);
-        self.config.theme_preset = "custom".to_string();
-        if save {
-            self.worker.save_config_async(self.config.clone());
-        }
-    }
-
-    pub fn set_glass_material(&mut self, material: &str) {
-        self.config.glass_material = match material {
-            "acrylic" => "acrylic".to_string(),
-            _ => "liquid_glass".to_string(),
-        };
-        self.config.theme_preset = "custom".to_string();
-        self.worker.save_config_async(self.config.clone());
-    }
-
-    pub fn set_window_opacity(&mut self, opacity: f32, save: bool) {
-        let clamped = opacity.clamp(0.0, 1.0);
-        self.config.window_opacity = clamped;
-        self.config.page_opacity = clamped;
-        self.config.theme_preset = "custom".to_string();
-        if save {
-            self.worker.save_config_async(self.config.clone());
-        }
-    }
-
-    pub fn apply_theme_preset(&mut self, preset_id: &str, tx: &mut Tx) {
-        if !self.config.apply_theme_preset(preset_id) {
-            return;
-        }
-        let scheme = match self.config.dark_mode {
-            1 => ColorScheme::Light,
-            2 => ColorScheme::Dark,
-            _ => ColorScheme::System,
-        };
-        self.appearance = scheme;
-        tx.set_color_scheme(scheme);
-        tx.set_window_backdrop(self.resolved_window_backdrop());
-        tx.color_motion(rune::tok::motion::CALM);
-        self.worker.save_config_async(self.config.clone());
-        if let Some(info) = crate::core::settings::THEME_PRESETS
-            .iter()
-            .find(|p| p.id == preset_id)
-        {
-            self.wallpaper_status = format!("已应用主题预设：{}", info.name);
-            self.push_toast(format!("已切换主题预设：{}", info.name), self.bg_phase);
-        }
-    }
-
-    pub fn handle_book_editor_drag(&mut self, d: &Drag, tx: &mut Tx) {
-        match d.phase {
-            Phase::Down => {
-                self.book_editor_drag_start = self.book_editor_pos;
-            }
-            Phase::Move => {
-                let x = (self.book_editor_drag_start[0] + d.dx).clamp(16.0, 1280.0);
-                let y = (self.book_editor_drag_start[1] + d.dy).clamp(12.0, 560.0);
-                self.book_editor_pos = [x, y];
-                tx.instant();
-            }
-            Phase::Up => {
-                if d.cancelled() {
-                    self.book_editor_pos = self.book_editor_drag_start;
-                    tx.instant();
-                }
-            }
-        }
-    }
-
-    pub fn handle_track_title_col_resize(&mut self, d: &Drag, tx: &mut Tx) {
-        match d.phase {
-            Phase::Down => {
-                self.track_title_col_drag_start = self.track_title_col_w;
-            }
-            Phase::Move => {
-                self.track_title_col_w = (self.track_title_col_drag_start + d.dx).clamp(180.0, 1400.0);
-                tx.instant();
-            }
-            Phase::Up => {
-                if d.cancelled() {
-                    self.track_title_col_w = self.track_title_col_drag_start;
-                    tx.instant();
-                }
-            }
-        }
-    }
-
-    pub fn handle_track_dur_col_resize(&mut self, d: &Drag, tx: &mut Tx) {
-        match d.phase {
-            Phase::Down => {
-                self.track_dur_col_drag_start = self.track_dur_col_w;
-            }
-            Phase::Move => {
-                self.track_dur_col_w = (self.track_dur_col_drag_start + d.dx).clamp(56.0, 160.0);
-                tx.instant();
-            }
-            Phase::Up => {
-                if d.cancelled() {
-                    self.track_dur_col_w = self.track_dur_col_drag_start;
-                    tx.instant();
-                }
-            }
-        }
-    }
-
     pub fn reset_track_col_widths(&mut self) {
         self.track_title_col_w = 440.0;
         self.track_dur_col_w = 72.0;
@@ -1355,11 +1099,15 @@ impl AppState {
             if self.guide_images.contains_key(&rel) {
                 continue;
             }
-            let normalized = rel.trim_start_matches("./").replace('/', std::path::MAIN_SEPARATOR_STR);
+            let normalized = rel
+                .trim_start_matches("./")
+                .replace('/', std::path::MAIN_SEPARATOR_STR);
             let full = base_dir.join(&normalized);
             if full.is_file() {
                 if let Ok(bytes) = std::fs::read(&full) {
-                    self.guide_images.insert(rel, icons.cache.load(bytes));
+                    if let Some(image) = icons.cache.load(bytes) {
+                        self.guide_images.insert(rel, image);
+                    }
                 }
             }
         }
@@ -1403,7 +1151,11 @@ impl AppState {
                         .duration_sec
                         .cmp(&self.lrts_tracks[b].duration_sec)
                         .then_with(|| a.cmp(&b));
-                    if self.lrts_sort.asc { ord } else { ord.reverse() }
+                    if self.lrts_sort.asc {
+                        ord
+                    } else {
+                        ord.reverse()
+                    }
                 });
             }
         }
@@ -1470,109 +1222,6 @@ impl AppState {
         self.worker.save_config_async(self.config.clone());
     }
 
-    /// 处理书架书本拖拽排序（位移 < 6px 保持原点击打开/选中姿态语义，>= 6px 启动拖拽自定义摆放）。
-    /// `layout` 为当前可见书本的 `(真实索引, 所在行号, 槽位中心X)` 列表。
-    pub fn handle_bookshelf_drag(
-        &mut self,
-        item_idx: usize,
-        layout: &[(usize, usize, f32)],
-        row_stride_y: f32,
-        edit_mode: bool,
-        d: &Drag,
-        tx: &mut Tx,
-    ) {
-        match d.phase {
-            Phase::Down => {
-                self.close_bookshelf_context_menu();
-                self.bookshelf_drag = Some(BookshelfDrag {
-                    from_idx: item_idx,
-                    to_idx: item_idx,
-                    dx: 0.0,
-                    dy: 0.0,
-                    active: false,
-                });
-            }
-            Phase::Move => {
-                let mut activate_now = false;
-                let mut is_active = false;
-                if let Some(drag) = self.bookshelf_drag.as_mut() {
-                    if drag.from_idx != item_idx {
-                        return;
-                    }
-                    if !drag.active && d.dx.hypot(d.dy) >= 6.0 {
-                        drag.active = true;
-                        activate_now = true;
-                    }
-                    if drag.active {
-                        is_active = true;
-                        drag.dx = d.dx;
-                        drag.dy = d.dy;
-                        if let Some(&(_, orig_row, orig_cx)) =
-                            layout.iter().find(|&&(ri, _, _)| ri == item_idx)
-                        {
-                            let max_row = layout.iter().map(|&(_, r, _)| r).max().unwrap_or(0);
-                            let row_delta = if row_stride_y > 1.0 {
-                                (d.dy / row_stride_y).round() as isize
-                            } else {
-                                0
-                            };
-                            let target_row =
-                                (orig_row as isize + row_delta).clamp(0, max_row as isize) as usize;
-                            let cur_cx = orig_cx + d.dx;
-                            if let Some(&(best_idx, _, _)) = layout
-                                .iter()
-                                .filter(|&&(_, r, _)| r == target_row)
-                                .min_by(|a, b| {
-                                    (a.2 - cur_cx)
-                                        .abs()
-                                        .partial_cmp(&(b.2 - cur_cx).abs())
-                                        .unwrap_or(std::cmp::Ordering::Equal)
-                                })
-                            {
-                                drag.to_idx = best_idx;
-                            }
-                        }
-                    }
-                }
-                if activate_now {
-                    self.bookshelf_hovered = None;
-                }
-                if is_active {
-                    tx.instant();
-                }
-            }
-            Phase::Up => {
-                let drag = self.bookshelf_drag.take();
-                if d.cancelled() {
-                    tx.instant();
-                    return;
-                }
-                if let Some(drag) = drag {
-                    if drag.active {
-                        if drag.from_idx != drag.to_idx {
-                            self.move_bookshelf_item(drag.from_idx, drag.to_idx);
-                            self.push_toast_now("已调整书本摆放顺序");
-                        }
-                        tx.instant();
-                        return;
-                    }
-                }
-                // 未超过拖拽阈值：保留原点击交互
-                if edit_mode {
-                    self.bookshelf_pose_target = Some(item_idx);
-                } else {
-                    self.open_bookshelf_item(item_idx);
-                }
-            }
-        }
-    }
-
-    pub fn set_accent_index(&mut self, idx: usize) {
-        self.config.accent_index = idx.min(crate::ui::glass::ACCENT_PRESETS.len().saturating_sub(1));
-        self.config.theme_preset = "custom".to_string();
-        self.worker.save_config_async(self.config.clone());
-    }
-
     pub fn set_appearance(&mut self, scheme: ColorScheme, tx: &mut Tx) {
         self.appearance = scheme;
         self.config.dark_mode = match scheme {
@@ -1581,13 +1230,16 @@ impl AppState {
             ColorScheme::Dark => 2,
         };
         self.config.theme_preset = "custom".to_string();
-        tx.set_color_scheme(scheme);
-        tx.color_motion(rune::tok::motion::CALM);
+        tx.set_appearance(scheme);
         self.worker.save_config_async(self.config.clone());
     }
 
     pub fn toggle_dark(&mut self, is_dark: bool, tx: &mut Tx) {
-        let next = if is_dark { ColorScheme::Light } else { ColorScheme::Dark };
+        let next = if is_dark {
+            ColorScheme::Light
+        } else {
+            ColorScheme::Dark
+        };
         self.set_appearance(next, tx);
     }
 
@@ -1668,7 +1320,7 @@ impl AppState {
     #[allow(dead_code)]
     pub fn copy_toast(&mut self, tx: &mut Tx) {
         if let Some(t) = self.toast.as_mut() {
-            tx.copy(t.message.clone());
+            tx.copy_text(t.message.clone());
             t.copied = true;
             t.expires_at = self.last_now + 2.5;
         }
@@ -1875,7 +1527,9 @@ impl AppState {
             && crate::core::global_hotkey::parse_win32_hotkey(&code).is_none()
         {
             self.recording_shortcut = None;
-            self.push_toast_now("全局快捷键不支持鼠标侧键，请按下键盘按键或组合键（如 Ctrl+Alt+Space）");
+            self.push_toast_now(
+                "全局快捷键不支持鼠标侧键，请按下键盘按键或组合键（如 Ctrl+Alt+Space）",
+            );
             return;
         }
         let sc = &mut self.config.shortcuts;
@@ -1921,8 +1575,12 @@ impl AppState {
                     self.save_current_playback_progress(true);
                 }
             }
-            ShortcutAction::GlobalPrevTrack | ShortcutAction::PrevTrack => self.step_active_track(-1),
-            ShortcutAction::GlobalNextTrack | ShortcutAction::NextTrack => self.step_active_track(1),
+            ShortcutAction::GlobalPrevTrack | ShortcutAction::PrevTrack => {
+                self.step_active_track(-1)
+            }
+            ShortcutAction::GlobalNextTrack | ShortcutAction::NextTrack => {
+                self.step_active_track(1)
+            }
             ShortcutAction::NavBack => self.navigate_back(),
             ShortcutAction::NavForward => self.navigate_forward(),
             ShortcutAction::OpenSettings => {
@@ -1983,70 +1641,6 @@ impl AppState {
             }
             None => {}
         }
-    }
-
-    pub fn handle_global_mouse_button(&mut self, btn: PointerButton, tx: &mut Tx) {
-        let code = match btn {
-            PointerButton::Back => "MouseBack",
-            PointerButton::Forward => "MouseForward",
-            PointerButton::Middle => "MouseMiddle",
-            _ => return,
-        };
-        if let Some(target) = self.recording_shortcut {
-            self.set_shortcut(target, code.to_string());
-            return;
-        }
-        for action in ShortcutAction::LOCAL {
-            if self.shortcut_code(action).eq_ignore_ascii_case(code) {
-                self.trigger_shortcut_action(action, tx);
-                return;
-            }
-        }
-    }
-
-    pub fn handle_global_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
-        if let Some(target) = self.recording_shortcut {
-            if ev.key == Key::Escape {
-                self.recording_shortcut = None;
-                return true;
-            }
-            if let Some(code) = key_event_to_shortcut_code(ev) {
-                self.set_shortcut(target, code);
-                return true;
-            }
-            return false;
-        }
-        let Some(code) = key_event_to_shortcut_code(ev) else {
-            return false;
-        };
-        // 避免单字符键干扰输入框打字（除非带修饰键或为浏览器前进/后退专用键）
-        let is_plain_text = matches!(ev.key, Key::Text(_)) && !ev.mods.ctrl && !ev.mods.cmd && !ev.mods.alt;
-        if is_plain_text {
-            return false;
-        }
-        for action in ShortcutAction::LOCAL {
-            if self.shortcut_code(action).eq_ignore_ascii_case(&code) {
-                self.trigger_shortcut_action(action, tx);
-                return true;
-            }
-        }
-        false
-    }
-
-    pub fn set_bookshelf_hovered(&mut self, idx: usize, is_in: bool, tx: &mut Tx) {
-        if is_in {
-            self.bookshelf_hovered = Some(idx);
-            self.bookshelf_hover_t.entry(idx).or_insert(0.0);
-            tx.wake_after(Duration::from_millis(16));
-        } else if self.bookshelf_hovered == Some(idx) {
-            self.bookshelf_hovered = None;
-            self.bookshelf_hover_t.entry(idx).or_insert(1.0);
-            tx.wake_after(Duration::from_millis(16));
-        }
-    }
-
-    pub fn bookshelf_pull_progress(&self, idx: usize) -> f32 {
-        self.bookshelf_hover_t.get(&idx).copied().unwrap_or(0.0).clamp(0.0, 1.0)
     }
 
     pub fn is_in_bookshelf(&self, platform: &str, album_id: &str) -> bool {
@@ -2118,8 +1712,11 @@ impl AppState {
             .iter()
             .find(|b| b.platform == platform && b.album_id == album_id)
         {
-            self.bookshelf_remove_confirm =
-                Some((item.platform.clone(), item.album_id.clone(), item.title.clone()));
+            self.bookshelf_remove_confirm = Some((
+                item.platform.clone(),
+                item.album_id.clone(),
+                item.title.clone(),
+            ));
         }
     }
 
@@ -2218,12 +1815,15 @@ impl AppState {
                 self.lrts_album_title = item.title.clone();
                 self.lrts_loading_album = true;
                 self.lrts_status = format!("正在加载书架专辑：{}...", item.title);
-                self.worker
-                    .load_album_lrts(self.config.clone(), item.album_id, LrtsLoadMode::Cached);
+                self.worker.load_album_lrts(
+                    self.config.clone(),
+                    item.album_id,
+                    LrtsLoadMode::Cached,
+                );
             }
             "ximalaya" => {
                 self.navigate_to(NavPage::Ximalaya);
-                self.xm_url_input = TextEdit::new(&item.album_id);
+                self.xm_url_input = String::from(&item.album_id);
                 self.xm_do_parse(false);
             }
             "qidian" => {
@@ -2300,7 +1900,9 @@ impl AppState {
     pub fn import_local_audiobook(&mut self, dir: std::path::PathBuf) {
         let tracks = Self::scan_local_audio_files(&dir);
         if tracks.is_empty() {
-            self.push_toast_now("所选文件夹中没有可识别的音频文件（支持 mp3/m4a/m4b/flac/wav/aac/ogg）");
+            self.push_toast_now(
+                "所选文件夹中没有可识别的音频文件（支持 mp3/m4a/m4b/flac/wav/aac/ogg）",
+            );
             return;
         }
         let title = dir
@@ -2313,12 +1915,18 @@ impl AppState {
         let subtitle = format!("本地导入 · {} 集", tracks.len());
 
         // 自动检测文件夹内常见封面文件
-        let cover_local_path = ["cover.jpg", "cover.png", "cover.webp", "folder.jpg", "folder.png"]
-            .iter()
-            .map(|f| dir.join(f))
-            .find(|p| p.is_file())
-            .map(|p| p.to_string_lossy().to_string())
-            .unwrap_or_default();
+        let cover_local_path = [
+            "cover.jpg",
+            "cover.png",
+            "cover.webp",
+            "folder.jpg",
+            "folder.png",
+        ]
+        .iter()
+        .map(|f| dir.join(f))
+        .find(|p| p.is_file())
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_default();
 
         if let Some(existing) = self
             .config
@@ -2372,15 +1980,14 @@ impl AppState {
         };
         self.local_current_track = Some(idx);
         let key = format!("local:{}", track.path.to_string_lossy());
-        let resume = self.config.playback_positions.get(&key).copied().unwrap_or(0.0);
-        self.player.play_file(
-            Platform::Local,
-            idx,
-            key,
-            track.title,
-            track.path,
-            resume,
-        );
+        let resume = self
+            .config
+            .playback_positions
+            .get(&key)
+            .copied()
+            .unwrap_or(0.0);
+        self.player
+            .play_file(Platform::Local, idx, key, track.title, track.path, resume);
     }
 
     #[allow(dead_code)]
@@ -2396,18 +2003,26 @@ impl AppState {
     // 懒人听书操作
     // ------------------------------------------------------------------ //
     pub fn lrts_do_search(&mut self, force_refresh: bool) {
-        let kw = self.lrts_search_input.text.trim().to_string();
+        let kw = self.lrts_search_input.trim().to_string();
         if kw.is_empty() {
             self.lrts_status = "请输入搜索关键字".into();
             return;
         }
         self.lrts_searching = true;
-        self.lrts_status = if force_refresh { "刷新搜索中..." } else { "搜索中..." }.into();
-        self.worker.search_lrts(self.config.clone(), kw, force_refresh);
+        self.lrts_status = if force_refresh {
+            "刷新搜索中..."
+        } else {
+            "搜索中..."
+        }
+        .into();
+        self.worker
+            .search_lrts(self.config.clone(), kw, force_refresh);
     }
 
     pub fn lrts_select_book(&mut self, idx: usize) {
-        let Some(item) = self.lrts_results.get(idx) else { return };
+        let Some(item) = self.lrts_results.get(idx) else {
+            return;
+        };
         self.lrts_selected_result = Some(idx);
         let book_id = item.book_id.clone();
         self.lrts_album_id = book_id.clone();
@@ -2416,7 +2031,8 @@ impl AppState {
         self.lrts_current_track = None;
         self.lrts_loading_album = true;
         self.lrts_status = "正在加载曲目...".into();
-        self.worker.load_album_lrts(self.config.clone(), book_id, LrtsLoadMode::Cached);
+        self.worker
+            .load_album_lrts(self.config.clone(), book_id, LrtsLoadMode::Cached);
     }
 
     pub fn lrts_update_episodes(&mut self) {
@@ -2583,11 +2199,11 @@ impl AppState {
     }
 
     pub fn lrts_download_range(&mut self) {
-        let Ok(start) = self.lrts_range_start.text.trim().parse::<i64>() else {
+        let Ok(start) = self.lrts_range_start.trim().parse::<i64>() else {
             self.lrts_status = "请输入有效的起始集和结束集".into();
             return;
         };
-        let Ok(end) = self.lrts_range_end.text.trim().parse::<i64>() else {
+        let Ok(end) = self.lrts_range_end.trim().parse::<i64>() else {
             self.lrts_status = "请输入有效的起始集和结束集".into();
             return;
         };
@@ -2611,7 +2227,12 @@ impl AppState {
             self.lrts_status = "指定范围内没有章节".into();
             return;
         }
-        self.lrts_status = format!("准备分区下载 {} 集（{} - {}）...", sections.len(), start, end);
+        self.lrts_status = format!(
+            "准备分区下载 {} 集（{} - {}）...",
+            sections.len(),
+            start,
+            end
+        );
         self.worker.download_batch_lrts(
             self.config.clone(),
             self.lrts_album_id.clone(),
@@ -2624,19 +2245,24 @@ impl AppState {
     pub fn lrts_apply_login(&mut self) {
         match self.lrts_login_mode {
             LrtsLoginMode::App => {
-                let raw = self.lrts_auth_edit.text.trim().to_string();
+                let raw = self.lrts_auth_edit.trim().to_string();
                 if raw.is_empty() {
                     self.lrts_status = "请输入 App 认证 JSON".into();
                     return;
                 }
                 match serde_json::from_str::<Value>(&raw) {
                     Ok(Value::Object(map)) => {
-                        if !map.get("token").and_then(Value::as_str).map(|s| !s.is_empty()).unwrap_or(false) {
+                        if !map
+                            .get("token")
+                            .and_then(Value::as_str)
+                            .map(|s| !s.is_empty())
+                            .unwrap_or(false)
+                        {
                             self.lrts_status = "App 认证参数缺少 token".into();
                             return;
                         }
                         if let Ok(pretty) = serde_json::to_string_pretty(&map) {
-                            self.lrts_auth_edit = TextEdit::new(&pretty);
+                            self.lrts_auth_edit = String::from(&pretty);
                         }
                         self.config.lrts_auth = map.clone();
                         self.config.lrts_mode = "app".into();
@@ -2653,7 +2279,7 @@ impl AppState {
                 }
             }
             LrtsLoginMode::Wechat => {
-                let raw = self.lrts_wechat_cookie_edit.text.trim();
+                let raw = self.lrts_wechat_cookie_edit.trim();
                 if raw.is_empty() {
                     self.lrts_status = "请输入微信小程序 Cookie".into();
                     return;
@@ -2672,14 +2298,14 @@ impl AppState {
         let dir = resolve_download_dir(&self.config.save_dir, album_title);
         let dir_clone = dir.clone();
         std::thread::spawn(move || ensure_dir(&dir_clone));
-        let _ = tx.open_path(&dir);
+        let _ = open(&dir);
     }
 
     pub fn open_cache_dir(&self, tx: &mut Tx) {
         let dir = settings::tmp_play_dir_with_custom(&self.config.cache_dir);
         let dir_clone = dir.clone();
         std::thread::spawn(move || ensure_dir(&dir_clone));
-        let _ = tx.open_path(&dir);
+        let _ = open(&dir);
     }
 
     pub fn clear_cache_dir(&mut self) {
@@ -2747,7 +2373,9 @@ impl AppState {
     pub fn stop_album_download(&mut self, album_key: &str) {
         self.worker.stop_album_download(album_key);
         for t in &mut self.download_tasks {
-            if t.album_key == album_key && (t.status == "下载中" || t.status == "已暂停" || t.status.starts_with("重试")) {
+            if t.album_key == album_key
+                && (t.status == "下载中" || t.status == "已暂停" || t.status.starts_with("重试"))
+            {
                 t.status = "已停止".into();
             }
         }
@@ -2827,11 +2455,22 @@ impl AppState {
                     let items: Vec<(usize, String, String, u64)> = group
                         .into_iter()
                         .filter(|t| !t.track_id.is_empty())
-                        .map(|t| (t.section.max(1) as usize, t.track_id, t.track_title, t.duration_sec))
+                        .map(|t| {
+                            (
+                                t.section.max(1) as usize,
+                                t.track_id,
+                                t.track_title,
+                                t.duration_sec,
+                            )
+                        })
                         .collect();
                     if !items.is_empty() {
-                        self.worker
-                            .download_ximalaya_tracks(cfg.clone(), album_title, items, quality);
+                        self.worker.download_ximalaya_tracks(
+                            cfg.clone(),
+                            album_title,
+                            items,
+                            quality,
+                        );
                     }
                 }
                 Platform::Lrts => {
@@ -2868,7 +2507,7 @@ impl AppState {
     // 喜马拉雅操作（支持免登录搜索 + 账号登录搜索 + 专辑网址/ID 直解析）
     // ------------------------------------------------------------------ //
     pub fn xm_do_guest_search(&mut self) {
-        let input = self.xm_url_input.text.trim().to_string();
+        let input = self.xm_url_input.trim().to_string();
         if input.is_empty() {
             self.xm_status = "请输入要免登录搜索的喜马拉雅关键词".into();
             return;
@@ -2881,14 +2520,19 @@ impl AppState {
     }
 
     pub fn xm_do_parse(&mut self, force_refresh: bool) {
-        let input = self.xm_url_input.text.trim().to_string();
+        let input = self.xm_url_input.trim().to_string();
         if input.is_empty() {
             self.xm_status = "请输入搜索关键词，或粘贴喜马拉雅专辑网址 / ID".into();
             return;
         }
         if XimalayaClient::extract_album_id(&input).is_ok() {
             self.xm_loading = true;
-            self.xm_status = if force_refresh { "全量重新获取中..." } else { "分析中..." }.into();
+            self.xm_status = if force_refresh {
+                "全量重新获取中..."
+            } else {
+                "分析中..."
+            }
+            .into();
             self.worker.parse_ximalaya_album(
                 self.config.clone(),
                 input,
@@ -2969,7 +2613,8 @@ impl AppState {
     pub fn xm_apply_capture_or_cookie(&mut self, raw: &str, pc_client: bool) {
         let (clean_cookie, auth) = parse_ximalaya_capture(raw);
         if clean_cookie.is_empty() {
-            self.xm_status = "未识别到有效喜马拉雅 Cookie（请粘贴包含 1&_token=... 的内容或抓包请求）".into();
+            self.xm_status =
+                "未识别到有效喜马拉雅 Cookie（请粘贴包含 1&_token=... 的内容或抓包请求）".into();
             self.push_toast_now(self.xm_status.clone());
             return;
         }
@@ -2983,8 +2628,8 @@ impl AppState {
             self.config.ximalaya_auth = auth.clone();
             write_ximalaya_auth_file(&auth);
         }
-        self.xm_cookie_edit = TextEdit::new(&clean_cookie);
-        self.xm_capture_edit = TextEdit::new("");
+        self.xm_cookie_edit = String::from(&clean_cookie);
+        self.xm_capture_edit = String::from("");
         self.worker.save_config_async(self.config.clone());
         self.worker.ximalaya_verify_login(self.config.clone());
         self.xm_status = if self.config.ximalaya_mode == "pc_client" {
@@ -3010,8 +2655,11 @@ impl AppState {
         self.xm_current_track = None;
         self.xm_loading = true;
         self.xm_status = format!("正在加载专辑：{}...", self.xm_album_title);
-        self.worker
-            .parse_ximalaya_album(self.config.clone(), item.album_id, XimalayaLoadMode::Cached);
+        self.worker.parse_ximalaya_album(
+            self.config.clone(),
+            item.album_id,
+            XimalayaLoadMode::Cached,
+        );
     }
 
     pub fn xm_update_episodes(&mut self) {
@@ -3073,11 +2721,11 @@ impl AppState {
     }
 
     pub fn xm_download_range(&mut self) {
-        let Ok(start) = self.xm_range_start.text.trim().parse::<usize>() else {
+        let Ok(start) = self.xm_range_start.trim().parse::<usize>() else {
             self.xm_status = "请输入有效的起始集和结束集".into();
             return;
         };
-        let Ok(end) = self.xm_range_end.text.trim().parse::<usize>() else {
+        let Ok(end) = self.xm_range_end.trim().parse::<usize>() else {
             self.xm_status = "请输入有效的起始集和结束集".into();
             return;
         };
@@ -3104,7 +2752,12 @@ impl AppState {
         } else {
             self.xm_album_title.clone()
         };
-        self.xm_status = format!("准备分区下载 {} 集（{} - {}）...", selected.len(), start, end);
+        self.xm_status = format!(
+            "准备分区下载 {} 集（{} - {}）...",
+            selected.len(),
+            start,
+            end
+        );
         self.worker
             .download_ximalaya_tracks(self.config.clone(), title, selected, self.xm_quality);
     }
@@ -3160,7 +2813,9 @@ impl AppState {
     }
 
     pub fn xm_play_track(&mut self, idx: usize) {
-        let Some(t) = self.xm_tracks.get(idx) else { return };
+        let Some(t) = self.xm_tracks.get(idx) else {
+            return;
+        };
         self.xm_current_track = Some(idx);
         self.xm_status = format!("获取播放地址：{}...", t.title);
         self.worker.get_play_url_ximalaya(
@@ -3198,25 +2853,34 @@ impl AppState {
             self.xm_album_title.clone()
         };
         self.xm_status = format!("准备下载选中 {} 集...", selected.len());
-        self.worker.download_ximalaya_tracks(self.config.clone(), title, selected, self.xm_quality);
+        self.worker
+            .download_ximalaya_tracks(self.config.clone(), title, selected, self.xm_quality);
     }
 
     // ------------------------------------------------------------------ //
     // 起点操作
     // ------------------------------------------------------------------ //
     pub fn qd_do_search(&mut self, force_refresh: bool) {
-        let kw = self.qd_search_input.text.trim().to_string();
+        let kw = self.qd_search_input.trim().to_string();
         if kw.is_empty() {
             self.qd_status = "请输入搜索关键字".into();
             return;
         }
         self.qd_searching = true;
-        self.qd_status = if force_refresh { "刷新搜索中..." } else { "搜索中..." }.into();
-        self.worker.search_qidian(self.config.clone(), kw, force_refresh);
+        self.qd_status = if force_refresh {
+            "刷新搜索中..."
+        } else {
+            "搜索中..."
+        }
+        .into();
+        self.worker
+            .search_qidian(self.config.clone(), kw, force_refresh);
     }
 
     pub fn qd_select_book(&mut self, idx: usize) {
-        let Some(book) = self.qd_books.get(idx) else { return };
+        let Some(book) = self.qd_books.get(idx) else {
+            return;
+        };
         self.qd_selected_book = Some(idx);
         let adid = book.adid.clone();
         self.qd_page = 1;
@@ -3285,7 +2949,9 @@ impl AppState {
     }
 
     pub fn qd_play_chapter(&mut self, idx: usize) {
-        let Some(ch) = self.qd_chapters.get(idx) else { return };
+        let Some(ch) = self.qd_chapters.get(idx) else {
+            return;
+        };
         self.qd_current_chapter = Some(idx);
         self.qd_status = format!("获取播放地址：{}...", ch.title);
         self.worker.get_play_url_qidian(
@@ -3307,7 +2973,7 @@ impl AppState {
 
     pub fn qd_apply_cookie(&mut self) {
         if self.qd_login_mode == QidianLoginMode::App {
-            let raw = self.qd_auth_edit.text.trim().to_string();
+            let raw = self.qd_auth_edit.trim().to_string();
             if raw.is_empty() {
                 self.qd_login_status = "请输入起点 App 认证 JSON（或点击右侧「智能解析」）".into();
                 return;
@@ -3319,7 +2985,7 @@ impl AppState {
                         return;
                     }
                     if let Ok(pretty) = serde_json::to_string_pretty(&map) {
-                        self.qd_auth_edit = TextEdit::new(&pretty);
+                        self.qd_auth_edit = String::from(&pretty);
                     }
                     self.config.qidian_auth = map.clone();
                     self.config.qidian_mode = "app".into();
@@ -3335,7 +3001,7 @@ impl AppState {
             }
             return;
         }
-        let raw = self.qd_cookie_edit.text.trim();
+        let raw = self.qd_cookie_edit.trim();
         if raw.is_empty() {
             self.qd_login_status = "请输入起点 Cookie".into();
             return;
@@ -3355,7 +3021,7 @@ impl AppState {
     pub fn open_login_config(&mut self, platform: Option<LoginConfigPlatform>) {
         self.login_cfg_platform =
             platform.unwrap_or_else(|| LoginConfigPlatform::from_guide_doc(self.guide_doc));
-        self.login_cfg_smart_input = TextEdit::new("");
+        self.login_cfg_smart_input = String::from("");
         self.login_cfg_status.clear();
         self.reload_login_config_fields();
         self.settings_open = false;
@@ -3443,13 +3109,13 @@ impl AppState {
                     })
                     .unwrap_or_default(),
             };
-            fields.push(TextEdit::new(&val));
+            fields.push(String::from(&val));
         }
         self.login_cfg_fields = fields;
     }
 
     pub fn run_login_config_smart_parse(&mut self) {
-        let raw = self.login_cfg_smart_input.text.clone();
+        let raw = self.login_cfg_smart_input.clone();
         if raw.trim().is_empty() {
             self.login_cfg_status = "请先在上方文本框粘贴抓包 JSON / cURL / 请求头 / Cookie".into();
             self.push_toast_now(self.login_cfg_status.clone());
@@ -3464,15 +3130,18 @@ impl AppState {
         for (idx, spec) in platform.fields().iter().enumerate() {
             if let Some(val) = parsed.get(spec.key) {
                 if let Some(slot) = self.login_cfg_fields.get_mut(idx) {
-                    *slot = TextEdit::new(val);
+                    *slot = String::from(val);
                     matched += 1;
                 }
             }
         }
         if matched > 0 {
-            self.login_cfg_status = format!("智能解析成功：已自动填充 {matched} 个字段，核对后点击保存即可替换目标 JSON");
+            self.login_cfg_status = format!(
+                "智能解析成功：已自动填充 {matched} 个字段，核对后点击保存即可替换目标 JSON"
+            );
         } else {
-            self.login_cfg_status = "未能识别到当前平台的有效字段，请检查所选平台或粘贴完整请求头/JSON".into();
+            self.login_cfg_status =
+                "未能识别到当前平台的有效字段，请检查所选平台或粘贴完整请求头/JSON".into();
         }
         self.push_toast_now(self.login_cfg_status.clone());
     }
@@ -3488,7 +3157,7 @@ impl AppState {
                     let val = self
                         .login_cfg_fields
                         .get(idx)
-                        .map(|e| e.text.trim().to_string())
+                        .map(|e| e.trim().to_string())
                         .unwrap_or_default();
                     if val.is_empty() {
                         map.remove(spec.key);
@@ -3503,12 +3172,13 @@ impl AppState {
                     .map(|s| !s.is_empty())
                     .unwrap_or(false)
                 {
-                    self.login_cfg_status = "保存失败：懒人听书 App 认证缺少 token（登录令牌）".into();
+                    self.login_cfg_status =
+                        "保存失败：懒人听书 App 认证缺少 token（登录令牌）".into();
                     self.push_toast_now(self.login_cfg_status.clone());
                     return;
                 }
                 if let Ok(pretty) = serde_json::to_string_pretty(&map) {
-                    self.lrts_auth_edit = TextEdit::new(&pretty);
+                    self.lrts_auth_edit = String::from(&pretty);
                 }
                 self.config.lrts_auth = map.clone();
                 self.config.lrts_mode = "app".into();
@@ -3527,20 +3197,23 @@ impl AppState {
                 let raw_cookie = self
                     .login_cfg_fields
                     .first()
-                    .map(|e| e.text.trim().to_string())
+                    .map(|e| e.trim().to_string())
                     .unwrap_or_default();
                 let normalized = normalize_cookie(&raw_cookie);
                 let mode = self
                     .login_cfg_fields
                     .get(1)
-                    .map(|e| e.text.trim().to_string())
+                    .map(|e| e.trim().to_string())
                     .filter(|m| m == "app" || m == "wechat")
                     .unwrap_or_else(|| "wechat".into());
                 self.config.lrts_cookie = normalized.clone();
                 self.config.lrts_mode = mode;
-                self.lrts_wechat_cookie_edit = TextEdit::new(&normalized);
+                self.lrts_wechat_cookie_edit = String::from(&normalized);
                 self.worker.save_config_async(self.config.clone());
-                self.login_cfg_status = format!("已保存并替换 {} 中的 lrts_cookie", platform.target_file_label());
+                self.login_cfg_status = format!(
+                    "已保存并替换 {} 中的 lrts_cookie",
+                    platform.target_file_label()
+                );
                 self.lrts_status = self.login_cfg_status.clone();
                 self.push_toast_now(self.login_cfg_status.clone());
             }
@@ -3548,17 +3221,20 @@ impl AppState {
                 let raw_cookie = self
                     .login_cfg_fields
                     .first()
-                    .map(|e| e.text.trim().to_string())
+                    .map(|e| e.trim().to_string())
                     .unwrap_or_default();
                 let normalized = normalize_cookie(&raw_cookie);
                 self.config.ximalaya_cookie = normalized.clone();
                 self.config.ximalaya_mode = "web".into();
-                self.xm_cookie_edit = TextEdit::new(&normalized);
+                self.xm_cookie_edit = String::from(&normalized);
                 self.worker.save_config_async(self.config.clone());
                 if !normalized.is_empty() {
                     self.worker.ximalaya_verify_login(self.config.clone());
                 }
-                self.login_cfg_status = format!("已保存并替换 {} 中的 ximalaya_cookie", platform.target_file_label());
+                self.login_cfg_status = format!(
+                    "已保存并替换 {} 中的 ximalaya_cookie",
+                    platform.target_file_label()
+                );
                 self.xm_status = self.login_cfg_status.clone();
                 self.push_toast_now(self.login_cfg_status.clone());
             }
@@ -3569,7 +3245,7 @@ impl AppState {
                     let val = self
                         .login_cfg_fields
                         .get(idx)
-                        .map(|e| e.text.trim().to_string())
+                        .map(|e| e.trim().to_string())
                         .unwrap_or_default();
                     if val.is_empty() {
                         map.remove(spec.key);
@@ -3579,14 +3255,15 @@ impl AppState {
                     }
                 }
                 if updated == 0 {
-                    self.login_cfg_status = "保存失败：请至少填写一项喜马拉雅 PC 客户端认证字段".into();
+                    self.login_cfg_status =
+                        "保存失败：请至少填写一项喜马拉雅 PC 客户端认证字段".into();
                     self.push_toast_now(self.login_cfg_status.clone());
                     return;
                 }
                 let eff_cookie = build_effective_ximalaya_cookie("", "pc_client", &map);
                 if !eff_cookie.is_empty() {
                     self.config.ximalaya_cookie = eff_cookie.clone();
-                    self.xm_cookie_edit = TextEdit::new(&eff_cookie);
+                    self.xm_cookie_edit = String::from(&eff_cookie);
                 }
                 self.config.ximalaya_auth = map.clone();
                 self.config.ximalaya_mode = "pc_client".into();
@@ -3607,14 +3284,17 @@ impl AppState {
                 let raw_cookie = self
                     .login_cfg_fields
                     .first()
-                    .map(|e| e.text.trim().to_string())
+                    .map(|e| e.trim().to_string())
                     .unwrap_or_default();
                 let normalized = normalize_cookie(&raw_cookie);
                 self.config.qidian_cookie = normalized.clone();
                 self.config.qidian_mode = "web".into();
-                self.qd_cookie_edit = TextEdit::new(&normalized);
+                self.qd_cookie_edit = String::from(&normalized);
                 self.worker.save_config_async(self.config.clone());
-                self.login_cfg_status = format!("已保存并替换 {} 中的 qidian_cookie", platform.target_file_label());
+                self.login_cfg_status = format!(
+                    "已保存并替换 {} 中的 qidian_cookie",
+                    platform.target_file_label()
+                );
                 self.qd_status = self.login_cfg_status.clone();
                 self.push_toast_now(self.login_cfg_status.clone());
             }
@@ -3625,7 +3305,7 @@ impl AppState {
                     let val = self
                         .login_cfg_fields
                         .get(idx)
-                        .map(|e| e.text.trim().to_string())
+                        .map(|e| e.trim().to_string())
                         .unwrap_or_default();
                     if val.is_empty() {
                         map.remove(spec.key);
@@ -3640,7 +3320,7 @@ impl AppState {
                     return;
                 }
                 if let Ok(pretty) = serde_json::to_string_pretty(&map) {
-                    self.qd_auth_edit = TextEdit::new(&pretty);
+                    self.qd_auth_edit = String::from(&pretty);
                 }
                 self.config.qidian_auth = map.clone();
                 self.config.qidian_mode = "app".into();
@@ -3664,23 +3344,27 @@ impl AppState {
         self.convert_drop_hover = false;
         if let Some(first) = files.first() {
             let p = first.to_string_lossy().to_string();
-            self.convert_dir_edit = TextEdit::new(&p);
+            self.convert_dir_edit = String::from(&p);
             let name = first
                 .file_name()
                 .map(|n| n.to_string_lossy().to_string())
                 .unwrap_or_else(|| p.clone());
-            let kind = if first.is_dir() { "文件夹" } else { "文件" };
+            let kind = if first.is_dir() {
+                "文件夹"
+            } else {
+                "文件"
+            };
             self.push_toast_now(format!("已拖入{kind}：{name}"));
         }
     }
 
     pub fn start_convert_folder(&mut self) {
-        let folder = self.convert_dir_edit.text.trim().to_string();
+        let folder = self.convert_dir_edit.trim().to_string();
         if folder.is_empty() {
             self.convert_status = "请先选择或拖入要转换的音频文件/目录".into();
             return;
         }
-        let out_dir_str = self.convert_out_dir_edit.text.trim().to_string();
+        let out_dir_str = self.convert_out_dir_edit.trim().to_string();
         let out_dir = if out_dir_str.is_empty() {
             None
         } else {
@@ -3699,7 +3383,7 @@ impl AppState {
             .map(|(_, s)| (*s).to_string())
             .unwrap_or_else(|| "1.0".into());
         let platform_filter = self.convert_platform_filter.clone();
-        let manual_ekey = self.convert_qmc_ekey_edit.text.trim().to_string();
+        let manual_ekey = self.convert_qmc_ekey_edit.trim().to_string();
         self.convert_running = true;
         self.convert_logs.clear();
         self.convert_status = if target_format == "original" {
@@ -3725,7 +3409,7 @@ impl AppState {
     }
 
     pub fn save_ffmpeg_path(&mut self) {
-        let raw = self.env_ffmpeg_edit.text.trim().to_string();
+        let raw = self.env_ffmpeg_edit.trim().to_string();
         self.config.ffmpeg_path = raw.clone();
         self.worker.save_config_async(self.config.clone());
         self.env_status = if raw.is_empty() {
@@ -3738,13 +3422,15 @@ impl AppState {
 
     pub fn auto_detect_ffmpeg(&mut self) {
         if let Some(found) = crate::core::converter::auto_detect_ffmpeg_path() {
-            self.env_ffmpeg_edit = TextEdit::new(&found);
+            self.env_ffmpeg_edit = String::from(&found);
             self.config.ffmpeg_path = found.clone();
             self.worker.save_config_async(self.config.clone());
             self.env_status = format!("自动检测到 FFmpeg：{found}");
             self.push_toast_now(format!("已自动检测到 FFmpeg：{found}"));
         } else {
-            self.env_status = "未在常见路径或系统 PATH 中找到 ffmpeg.exe，可点击「自动下载 FFmpeg」一键安装".into();
+            self.env_status =
+                "未在常见路径或系统 PATH 中找到 ffmpeg.exe，可点击「自动下载 FFmpeg」一键安装"
+                    .into();
             self.push_toast_now("未检测到本机 FFmpeg，可点击「自动下载 FFmpeg」");
         }
         self.run_env_check();
@@ -3769,7 +3455,7 @@ impl AppState {
     }
 
     // ------------------------------------------------------------------ //
-    // 后台事件轮询（在 Rune poll 中调用）
+    // 后台事件轮询（在 CPUI poll 中调用）
     // ------------------------------------------------------------------ //
     pub fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
         let dt = if self.last_anim_now > 0.0 {
@@ -3839,7 +3525,7 @@ impl AppState {
                 self.bookshelf_hover_t.remove(&idx);
             }
             if any_animating {
-                tx.wake_after(Duration::from_millis(16));
+                tx.request_repaint_after(Duration::from_millis(16));
             }
         }
 
@@ -3892,18 +3578,6 @@ impl AppState {
             self.save_current_playback_progress(false);
         }
 
-        // 动态壁纸与音频律动条平滑驱动（仅在动态壁纸或播放音频时以 30fps 更新，静止时零开销）
-        let needs_anim = self.player.is_playing
-            || (self.config.wallpaper_mode == "dynamic" && self.config.wallpaper_preset < 3);
-        if needs_anim {
-            if (now - self.bg_phase).abs() >= 0.032 {
-                self.bg_phase = now;
-                changed = true;
-            }
-            tx.wake_after(Duration::from_millis(33));
-        } else if self.config.wallpaper_mode == "video" && self.custom_bg_video.is_some() {
-            tx.wake_after(Duration::from_millis(33));
-        }
         for ev in self.worker.drain() {
             changed = true;
             match ev {
@@ -3949,10 +3623,8 @@ impl AppState {
                             self.lrts_results = items;
                             self.lrts_selected_result = None;
                             self.ensure_search_covers("lrts", &cover_pairs, !cached);
-                            self.lrts_status = format!(
-                                "搜索完成：{n} 条{}",
-                                if cached { "（缓存）" } else { "" }
-                            );
+                            self.lrts_status =
+                                format!("搜索完成：{n} 条{}", if cached { "（缓存）" } else { "" });
                         }
                         Err(e) => self.lrts_status = format!("搜索失败：{e}"),
                     }
@@ -3983,10 +3655,8 @@ impl AppState {
                             let count = album.tracks.len();
                             self.lrts_tracks = album.tracks;
                             self.lrts_page = self.lrts_page.min(self.lrts_total_pages()).max(1);
-                            self.lrts_status = format!(
-                                "加载完成：{} 共 {count} 集{tag}",
-                                self.lrts_album_title
-                            );
+                            self.lrts_status =
+                                format!("加载完成：{} 共 {count} 集{tag}", self.lrts_album_title);
                             if let Some(q) = self.lrts_pending_download_all.take() {
                                 self.lrts_start_download_all_loaded(q);
                             }
@@ -4037,7 +3707,7 @@ impl AppState {
                     match res {
                         Ok(qr) => {
                             if let Some(icons) = &self.icons {
-                                self.xm_qr_image = Some(icons.cache.load(qr.png_bytes));
+                                self.xm_qr_image = icons.cache.load(qr.png_bytes);
                             }
                             self.xm_qr_id = qr.qr_id.clone();
                             self.xm_qr_status = if qr.pc_client {
@@ -4066,7 +3736,7 @@ impl AppState {
                 }
                 WorkerEvent::XimalayaThirdPartyUrlReady(res) => match res {
                     Ok((label, url)) => {
-                        let _ = tx.open_url(&url);
+                        let _ = open(&url);
                         self.xm_qr_status = format!(
                             "已在浏览器打开喜马拉雅 {label} 官方授权页；完成登录后可复制浏览器/抓包 Cookie 粘贴至下方自动解析保存。"
                         );
@@ -4091,7 +3761,8 @@ impl AppState {
                 },
                 WorkerEvent::XimalayaQrPolled(res) => match res {
                     Ok(XimalayaQrStatus::Waiting) => {
-                        self.xm_qr_status = "请使用手机「喜马拉雅」App 扫码登录（PC 客户端模式）".into();
+                        self.xm_qr_status =
+                            "请使用手机「喜马拉雅」App 扫码登录（PC 客户端模式）".into();
                     }
                     Ok(XimalayaQrStatus::Scanned) => {
                         self.xm_qr_status = "已扫码，请在手机端点击「确认登录」...".into();
@@ -4109,7 +3780,7 @@ impl AppState {
                                 clean_cookie
                             };
                             self.config.ximalaya_cookie = final_cookie.clone();
-                            self.xm_cookie_edit = TextEdit::new(&final_cookie);
+                            self.xm_cookie_edit = String::from(&final_cookie);
                             if !auth.is_empty() {
                                 self.config.ximalaya_auth = auth.clone();
                                 write_ximalaya_auth_file(&auth);
@@ -4121,7 +3792,9 @@ impl AppState {
                         self.xm_user_name = nickname.clone();
                         self.xm_login_open = false;
                         self.xm_status = format!("喜马拉雅扫码登录成功（{nickname}）");
-                        self.push_toast_now(format!("喜马拉雅登录成功（{nickname}），已持久化保存并自动关闭窗口"));
+                        self.push_toast_now(format!(
+                            "喜马拉雅登录成功（{nickname}），已持久化保存并自动关闭窗口"
+                        ));
                     }
                     Err(e) => {
                         self.xm_qr_status = format!("轮询异常：{e}");
@@ -4142,10 +3815,8 @@ impl AppState {
                             self.xm_page = self.xm_page.min(self.xm_total_pages()).max(1);
                             self.xm_show_all = false;
                             self.ensure_search_covers("ximalaya", &cover_pair, !cached);
-                            self.xm_status = format!(
-                                "加载完成：{} 共 {count} 集{tag}",
-                                self.xm_album_title
-                            );
+                            self.xm_status =
+                                format!("加载完成：{} 共 {count} 集{tag}", self.xm_album_title);
                             if let Some(q) = self.xm_pending_download_all.take() {
                                 self.xm_start_download_all_loaded(q);
                             }
@@ -4181,10 +3852,8 @@ impl AppState {
                             self.qd_books = books;
                             self.qd_selected_book = None;
                             self.ensure_search_covers("qidian", &cover_pairs, !cached);
-                            self.qd_status = format!(
-                                "搜索完成：{n} 本{}",
-                                if cached { "（缓存）" } else { "" }
-                            );
+                            self.qd_status =
+                                format!("搜索完成：{n} 本{}", if cached { "（缓存）" } else { "" });
                         }
                         Err(e) => self.qd_status = format!("搜索失败：{e}"),
                     }
@@ -4324,7 +3993,7 @@ impl AppState {
                     self.env_downloading_ffmpeg = false;
                     match res {
                         Ok(exe_path) => {
-                            self.env_ffmpeg_edit = TextEdit::new(&exe_path);
+                            self.env_ffmpeg_edit = String::from(&exe_path);
                             self.config.ffmpeg_path = exe_path.clone();
                             self.worker.save_config_async(self.config.clone());
                             self.env_status = format!("FFmpeg 自动下载并配置成功：{exe_path}");
@@ -4382,12 +4051,17 @@ impl AppState {
                     let key = cover_cache_key(&platform, &album_id);
                     self.book_cover_inflight.remove(&key);
                     if let (Some(icons), Ok(bytes)) = (&self.icons, std::fs::read(&local_path)) {
-                        self.book_covers.insert(key, icons.cache.load(bytes));
+                        if let Some(image) = icons.cache.load(bytes) {
+                            self.book_covers.insert(key, image);
+                        }
                     }
                     if !cover_url.is_empty() {
                         let mut updated = false;
                         for b in &mut self.config.bookshelf {
-                            if b.platform == platform && b.album_id == album_id && b.cover_url.is_empty() {
+                            if b.platform == platform
+                                && b.album_id == album_id
+                                && b.cover_url.is_empty()
+                            {
                                 b.cover_url = cover_url.clone();
                                 updated = true;
                             }
@@ -4406,7 +4080,9 @@ impl AppState {
                     let key = cover_cache_key(&platform, &album_id);
                     self.book_spine_inflight.remove(&key);
                     if let (Some(icons), Ok(bytes)) = (&self.icons, std::fs::read(&local_path)) {
-                        self.book_spine_images.insert(key, icons.cache.load(bytes));
+                        if let Some(image) = icons.cache.load(bytes) {
+                            self.book_spine_images.insert(key, image);
+                        }
                     }
                 }
             }
@@ -4445,7 +4121,7 @@ impl AppState {
                 changed = true;
             } else {
                 let remain_ms = ((t.expires_at - now) * 1000.0).clamp(50.0, 400.0) as u64;
-                tx.wake_after(Duration::from_millis(remain_ms));
+                tx.request_repaint_after(Duration::from_millis(remain_ms));
             }
         }
 

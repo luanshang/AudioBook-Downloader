@@ -347,6 +347,12 @@ pub fn app_root_dir() -> PathBuf {
 /// 用户可写数据根目录：
 /// - 源码开发目录下使用项目根目录；
 /// - 安装版统一写入 `%LOCALAPPDATA%\AudioBook Downloader`，避免 `Program Files` 无写权限。
+#[cfg(test)]
+pub fn data_root_dir() -> PathBuf {
+    app_root_dir().join(format!("test-data-{}",std::process::id()))
+}
+
+#[cfg(not(test))]
 pub fn data_root_dir() -> PathBuf {
     let root = app_root_dir();
     if root.join("Cargo.toml").is_file() {

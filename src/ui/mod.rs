@@ -1,531 +1,551 @@
-pub mod bookshelf;
-pub mod convert;
-pub mod downloads;
-pub mod glass;
 pub mod guide;
 pub mod login_config;
-pub mod lrts;
-pub mod overview;
-pub mod qidian;
-pub mod settings;
-pub mod shell;
 pub mod state;
-pub mod wallpaper;
-pub mod wallpaper_page;
-pub mod ximalaya;
-
-use crate::core::settings::cover_cache_key;
-use crate::player::format_seconds;
-use crate::ui::glass::{GlassTheme, eq_bars, glass_pill, glass_squircle, icon_playlist};
-use crate::ui::state::{AppState, TrackSort, TrackSortField};
-use crate::worker::Platform;
-use rune::tok::motion;
-use rune::{Color, Cursor, Drag, El, Image, ScrollSpec, SurfaceFit, TextStyle, Tx, col, el, row, text};
-use rune_kit::{Checkbox, Kit, ScrollBar, Slider, Tooltip, TooltipAppearance};
-
-pub const DISCLAIMER_SHORT: &str = "本软件仅提供网络资料检索、播放和下载工具。用户必须确保所有操作及下载内容合法合规，并自行承担因侵权、传播、商业使用、账号共享、第三方网站或网络服务引发的全部责任。下载内容仅限合法的学习交流用途，请尊重作者版权并支持原创。完整条款可在设置页面的“版权与免责声明”中查看。使用本软件即表示你已阅读并同意相关声明。";
-
-pub const DISCLAIMER_FULL: &str = "\
-一、用户责任声明
-用户在使用本软件进行下载等操作时，需自行承担因自身行为而直接或间接引发的一切民事或刑事法律责任。此类责任涵盖但不限于侵权赔偿责任、因违反法律法规而产生的罚款责任，以及因传播非法内容所导致的法律后果等。特别需要强调的是，若用户故意利用本软件下载受版权保护且明确禁止下载的内容，并用于商业盈利、恶意传播等侵权行为，除需承担民事赔偿外，还可能面临刑事诉讼及侵犯著作权罪相关法律责任。
-
-二、版权声明
-（1）本软件所涉及的下载资料（包括但不限于文字、数据、图片、图表、照片、软件、音像），其版权完全归原所有者所有。未经版权所有者书面许可，用户不得对下载资料进行修改、复制、分发、传播、展示或嵌入其他作品等操作，否则将构成侵权行为。
-（2）若本软件部分内容涉及开源协议，将在相关文档中另行说明开源内容的版权和使用条件，用户应仔细阅读并遵守。
-
-三、损害免责声明
-本软件对任何直接、间接、偶然、特殊及继起的损害不承担责任，包括因不正当使用网络服务、网络交易、用户传送的信息变动，或链接网站提供的资料和服务的合法性、完整性、时效性等引发的损害。用户不得利用软件漏洞攻击服务器、传播恶意软件或垃圾邮件。
-
-四、担保免责声明
-本软件不提供任何明示或默示担保，不保证服务满足用户要求、持续不中断、及时、安全或无错误。用户通过本软件取得的信息资料的可信性由用户自行判断，并自行承担系统受损或资料丢失的风险。
-
-五、特定情况免责细则
-（1）因用户泄露密码、共享账号导致的个人资料泄露，本软件不承担责任，用户应定期更改密码并设置强密码。
-（2）因计算机问题、黑客攻击、病毒、政府管制等不可抗力导致的资料泄露、丢失、盗用或篡改，本软件将尽力保护用户资料，但无法对不可抗力后果完全负责。
-（3）因第三方网站造成的资料泄露、法律争议，以及使用第三方内容、信息和服务受到的侵害，本软件不承担责任。
-
-六、版权问题与使用限制
-因使用本软件产生的版权问题由使用者自行负责。本软件提供的内容仅可在合法合规前提下用于学习交流，禁止未经授权用于教学培训收费等商业活动。若发现软件内有侵犯版权的内容，请及时向软件开发者反馈。
-
-七、下载后处理与支持原创倡议
-（1）请用户在下载内容后的24小时内删除。软件可能采取合法合规的技术手段检查用户是否遵守此规定，发现违规时可能限制使用。
-（2）为尊重作者版权，请前往资源原始发布网站观看或收听以支持原创，并通过合法打赏、推荐等方式支持作者。";
-
-pub fn fmt_duration(sec: u64) -> String {
-    let m = sec / 60;
-    let s = sec % 60;
-    format!("{m:02}:{s:02}")
+use crate::core::{converter::*, settings::cover_cache_key};
+use cpui::{Appearance, Ui};
+use rfd::FileDialog;
+use state::{AppState, GuideDoc, NavPage::*, XimalayaLoginTab};
+fn heading(ui: &mut Ui, title: &str) {
+    ui.text(title).font_bold().text_size(22);
 }
-
-pub fn album_cover_thumb(
-    s: &AppState,
-    g: &GlassTheme,
-    platform: &str,
-    album_id: &str,
-    w: f32,
-    h: f32,
-) -> El {
-    let key = cover_cache_key(platform, album_id);
-    if let Some(img) = s.book_covers.get(&key) {
-        el().size(w, h)
-            .radius(6.0)
-            .border(1.0, g.rim_subtle)
-            .child(
-                el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-                    .radius(6.0)
-                    .pixels_fit(img.pixels(), SurfaceFit::Fill),
-            )
-    } else {
-        row()
-            .size(w, h)
-            .center()
-            .radius(6.0)
-            .fill(g.surface_sunken)
-            .border(1.0, g.rim_subtle)
-            .child(
-                text("♫")
-                    .font(TextStyle::new((w * 0.38).clamp(12.0, 18.0), 500.0))
-                    .color(g.text_muted),
-            )
+fn folder(ui: &mut Ui, label: &str, path: &mut String) {
+    ui.row().w_fill().gap(8).children(|ui| {
+        ui.text_input(path).w_fill();
+        if ui.button(label).clicked() {
+            if let Some(p) = FileDialog::new().pick_folder() {
+                *path = p.display().to_string()
+            }
+        }
+    });
+}
+fn options(ui: &mut Ui, name: &str, items: &[(&str, &str)], idx: &mut usize) {
+    ui.row().w_fill().gap(5).children(|ui| {
+        ui.text(name);
+        for (i, (label, _)) in items.iter().enumerate() {
+            let b = ui.button(label);
+            if (if *idx == i { b.primary() } else { b.ghost() }).clicked() {
+                *idx = i
+            }
+        }
+    });
+}
+pub fn content(ui: &mut Ui, s: &mut AppState) {
+    if s.show_onboarding {
+        ui.row().gap(8).children(|ui| {
+            ui.text(
+                [
+                    "欢迎使用，先了解主要功能",
+                    "输入书名搜索",
+                    "选择专辑查看章节",
+                    "勾选章节后下载",
+                    "导入本地有声书或打开收藏",
+                    "在概览查看本地统计",
+                    "随时在使用说明查阅帮助",
+                ][s.onboarding_step],
+            );
+            if ui.button("下一步").clicked() {
+                s.next_onboarding_step()
+            }
+            if ui.button("结束引导").clicked() {
+                s.finish_onboarding()
+            }
+        });
     }
-}
-
-pub fn svg_icon(img: Option<&Image>, size: f32, fallback_label: &str, k: &Kit) -> El {
-    if let Some(image) = img {
-        el().size(size, size).pixels(image.pixels())
-    } else {
-        text(fallback_label)
-            .font(TextStyle { size: (size * 0.7).max(11.0), ..k.ty.ui_medium })
-            .color(k.c.text_base)
-    }
-}
-
-pub fn scrollable_box(key: &str, k: &Kit, content: El) -> El {
-    col()
-        .key(key)
-        .w_full()
-        .grow(1.0)
-        .min_w(0.0)
-        .min_h(0.0)
-        .scroll(ScrollSpec { stick_bottom: false })
-        .child(content)
-        .scroll_bar(k)
-}
-
-/// 双向滚动容器（支持纵向滚动 + 横向滚动条 + Windows 原生 Shift+鼠标滚轮横向查看），
-/// 彻底防止长标题撑破父面板或超出窗口边缘。
-pub fn scrollable_box_xy(key: &str, k: &Kit, content: El) -> El {
-    col()
-        .key(key)
-        .w_full()
-        .grow(1.0)
-        .min_w(0.0)
-        .min_h(0.0)
-        .scroll_xy()
-        .child(content)
-        .scroll_bars_xy(k)
-}
-
-/// 可拖拽调整列宽的表头分隔手柄（悬停高亮，拖动实时改变对应列宽）。
-pub fn col_resize_handle(
-    g: &GlassTheme,
-    key: &'static str,
-    on_drag: fn(&mut AppState, &mut Drag, &mut Tx),
-) -> El {
-    row()
-        .key(key)
-        .w(10.0)
-        .h_full()
-        .center()
-        .cursor(Cursor::ResizeColumn)
-        .hover(g.accent_soft)
-        .radius(3.0)
-        .on_drag(on_drag)
-        .child(
-            el().w(1.5)
-                .h(14.0)
-                .radius(1.0)
-                .fill(g.rim_subtle),
-        )
-}
-
-/// 曲目/章节列表粘性可拉伸表头（含表头「全选本页」勾选框与悬停说明、可排序「序号」「时长」、可拖拽拉伸「标题」「时长」及「状态」，横向滚动时与下方行严格对齐）。
-#[allow(clippy::too_many_arguments)]
-pub fn track_table_header(
-    s: &AppState,
-    k: &Kit,
-    g: &GlassTheme,
-    layer: &mut Vec<El>,
-    platform: Platform,
-    key_prefix: &'static str,
-    title_label: &'static str,
-    title_w: f32,
-    dur_w: f32,
-    sort: TrackSort,
-    has_checkbox: bool,
-    has_dur_and_status: bool,
-    table_w: f32,
-) -> El {
-    let idx_active = sort.field == TrackSortField::Index;
-    let idx_arrow = if idx_active {
-        if sort.asc { "↑" } else { "↓" }
-    } else {
-        "↕"
-    };
-    let dur_active = sort.field == TrackSortField::Duration;
-    let dur_arrow = if dur_active {
-        if sort.asc { "↑" } else { "↓" }
-    } else {
-        "↕"
-    };
-
-    let idx_sort_btn = row()
-        .key(format!("{key_prefix}-sort-index"))
-        .role("button")
-        .label("按序号排序（再次点击切换顺序/逆序）")
-        .w(44.0)
-        .h(24.0)
-        .px(4.0)
-        .gap(2.0)
-        .center_y()
-        .radius(5.0)
-        .fill(if idx_active { g.accent_soft } else { Color::TRANSPARENT })
-        .hover(g.surface_row_hover)
-        .cursor(Cursor::Pointer)
-        .motion(motion::SNAPPY)
-        .on_press(move |s: &mut AppState| s.toggle_track_sort(platform, TrackSortField::Index))
-        .child(
-            text("序号")
-                .font(TextStyle::new(11.0, if idx_active { 650.0 } else { 600.0 }))
-                .color(if idx_active { g.accent } else { g.text_muted }),
-        )
-        .child(
-            text(idx_arrow)
-                .font(TextStyle::new(10.0, 700.0))
-                .color(if idx_active { g.accent } else { g.text_muted }),
-        );
-
-    let mut hdr = row()
-        .key(format!("{key_prefix}-table-header"))
-        .w(table_w)
-        .h(32.0)
-        .px(10.0)
-        .gap(8.0)
-        .center_y()
-        .radius(7.0)
-        .fill(g.surface_sunken)
-        .border(1.0, g.rim_subtle)
-        .sticky_top(0.0);
-
-    if has_checkbox {
-        let checked = s.is_page_all_checked(platform);
-        let tip_text = "全选本页：勾选或取消当前页的全部节目，便于批量操作或下载选中（仅影响当前页）。";
-        let chk = row()
-            .key(format!("{key_prefix}-select-page-all"))
-            .w(18.0)
-            .h(24.0)
-            .center()
-            .on_hover_change(move |s: &mut AppState, hovered: bool, _: &mut Tx| {
-                if hovered {
-                    s.select_all_hover = Some(platform);
-                } else if s.select_all_hover == Some(platform) {
-                    s.select_all_hover = None;
+    match s.page {
+        Overview => {
+            heading(ui, "听书概览");
+            ui.row().gap(36).children(|ui| {
+                for (label, n) in [
+                    ("书架收藏", s.config.bookshelf.len()),
+                    ("本地音频", s.local_audio_count),
+                    ("下载记录", s.download_tasks.len()),
+                    ("缓存条目", s.cache_entries),
+                ] {
+                    ui.column().gap(6).p(12).children(|ui| {
+                        ui.text(label).muted();
+                        ui.text(n).text_size(26).font_bold();
+                    });
                 }
-            })
-            .child(
-                Checkbox::new(checked)
-                    .on_toggle(move |s: &mut AppState| s.toggle_page_all_checked(platform))
-                    .build(k),
-            );
-        let chk_with_tip = Tooltip::new(format!("{key_prefix}-select-page-all-tip"))
-            .appearance(TooltipAppearance::Compact)
-            .label(tip_text)
-            .open(s.select_all_hover == Some(platform))
-            .trigger(chk)
-            .build(k, layer);
-        hdr = hdr.child(chk_with_tip);
-    }
-
-    hdr = hdr
-        .child(idx_sort_btn)
-        .child(
-            row()
-                .w(title_w)
-                .h_full()
-                .center_y()
-                .justify_between()
-                .child(
-                    text(title_label)
-                        .font(TextStyle::new(11.0, 600.0))
-                        .color(g.text_secondary),
-                )
-                .child(col_resize_handle(
-                    g,
-                    if key_prefix == "lrts" {
-                        "lrts-col-resize-title"
-                    } else if key_prefix == "xm" {
-                        "xm-col-resize-title"
-                    } else {
-                        "qd-col-resize-title"
-                    },
-                    |s, d, tx| s.handle_track_title_col_resize(d, tx),
-                )),
-        );
-
-    if has_dur_and_status {
-        let dur_sort_btn = row()
-            .key(format!("{key_prefix}-sort-duration"))
-            .role("button")
-            .label("按时长排序（再次点击切换顺序/逆序）")
-            .grow(1.0)
-            .h(24.0)
-            .px(4.0)
-            .gap(2.0)
-            .center_y()
-            .radius(5.0)
-            .fill(if dur_active { g.accent_soft } else { Color::TRANSPARENT })
-            .hover(g.surface_row_hover)
-            .cursor(Cursor::Pointer)
-            .motion(motion::SNAPPY)
-            .on_press(move |s: &mut AppState| s.toggle_track_sort(platform, TrackSortField::Duration))
-            .child(
-                text("时长")
-                    .font(TextStyle::new(11.0, if dur_active { 650.0 } else { 600.0 }))
-                    .color(if dur_active { g.accent } else { g.text_secondary }),
-            )
-            .child(
-                text(dur_arrow)
-                    .font(TextStyle::new(10.0, 700.0))
-                    .color(if dur_active { g.accent } else { g.text_muted }),
-            );
-
-        hdr = hdr
-            .child(
-                row()
-                    .w(dur_w)
-                    .h_full()
-                    .center_y()
-                    .justify_between()
-                    .child(dur_sort_btn)
-                    .child(col_resize_handle(
-                        g,
-                        if key_prefix == "lrts" {
-                            "lrts-col-resize-dur"
-                        } else {
-                            "xm-col-resize-dur"
-                        },
-                        |s, d, tx| s.handle_track_dur_col_resize(d, tx),
-                    )),
-            )
-            .child(
-                text("状态")
-                    .font(TextStyle::new(11.0, 600.0))
-                    .color(g.text_secondary)
-                    .w(60.0),
-            );
-    } else {
-        hdr = hdr.child(
-            text("点击「序号」排序 · 拖动竖线可调宽")
-                .font(TextStyle::new(10.5, 400.0))
-                .color(g.text_muted)
-                .truncate(),
-        );
-    }
-
-    hdr
-}
-
-/// 底部无外壳融合播放控制栏（直接融于液态玻璃背景，无外框/阴影，保留律动波形与弹性交互）
-pub fn player_bar(
-    s: &AppState,
-    k: &Kit,
-    g: &GlassTheme,
-    _status_text: &str,
-    on_prev: fn(&mut AppState),
-    on_play_or_pause: fn(&mut AppState),
-    on_next: fn(&mut AppState),
-) -> El {
-    let playing = s.player.is_playing;
-    let pos = s.player.position_sec as f32;
-    let dur = (s.player.duration_sec as f32).max(1.0);
-    let vol = s.player.volume;
-    let rate = s.player.rate;
-    let rate_active = (rate - 1.0).abs() > 0.05;
-    let rate_label = format!("{rate:.1}x");
-
-    let display_status = if !s.player.title.is_empty() {
-        format!(
-            "{}：{}",
-            if playing { "正在播放" } else { "已暂停" },
-            s.player.title
-        )
-    } else {
-        "未播放".to_string()
-    };
-
-    let controls = row()
-        .w_full()
-        .center_y()
-        .gap(12.0)
-        .child(
-            row()
-                .grow(1.0)
-                .min_w(0.0)
-                .center_y()
-                .gap(8.0)
-                .child(eq_bars(g, playing, s.bg_phase))
-                .child(
-                    text(display_status)
-                        .font(TextStyle::new(12.0, 500.0))
-                        .color(g.text_secondary)
-                        .grow(1.0)
-                        .truncate(),
-                ),
-        )
-        .child(
-            row()
-                .gap(10.0)
-                .center_y()
-                .child(
-                    glass_squircle(g, 34.0)
-                        .key("player-prev")
-                        .radius(17.0)
-                        .on_press(on_prev)
-                        .child(text("⏮").font(TextStyle::new(13.0, 600.0)).color(g.text_primary)),
-                )
-                .child(
-                    glass_pill(g, true)
-                        .key("player-toggle")
-                        .h(38.0)
-                        .px(22.0)
-                        .on_press(move |s: &mut AppState| {
-                            let was_playing = s.player.is_playing;
-                            on_play_or_pause(s);
-                            if was_playing {
-                                s.save_current_playback_progress(true);
-                            }
-                        })
-                        .child(
-                            text(if playing { "❚❚ 暂停" } else { "▶ 播放" })
-                                .font(TextStyle::new(12.5, 600.0))
-                                .color(g.accent_contrast),
-                        ),
-                )
-                .child(
-                    glass_squircle(g, 34.0)
-                        .key("player-next")
-                        .radius(17.0)
-                        .on_press(on_next)
-                        .child(text("⏭").font(TextStyle::new(13.0, 600.0)).color(g.text_primary)),
-                ),
-        )
-        .child(
-            row()
-                .grow(1.0)
-                .justify_end()
-                .center_y()
-                .gap(8.0)
-                .child(
-                    glass_pill(g, s.playlist_open)
-                        .key("player-playlist-btn")
-                        .label("打开 / 关闭播放列表")
-                        .h(28.0)
-                        .px(10.0)
-                        .gap(5.0)
-                        .on_press(|s: &mut AppState| s.playlist_open = !s.playlist_open)
-                        .child(icon_playlist(
-                            13.5,
-                            if s.playlist_open { g.accent_contrast } else { g.text_primary },
-                        ))
-                        .child(
-                            text("播放列表")
-                                .font(TextStyle::new(11.5, 500.0))
-                                .color(if s.playlist_open { g.accent_contrast } else { g.text_primary }),
-                        ),
-                )
-                .child(
-                    glass_pill(g, rate_active)
-                        .key("player-speed")
-                        .label("切换播放倍速（0.5x - 3.0x）")
-                        .h(28.0)
-                        .px(10.0)
-                        .on_press(|s: &mut AppState| {
-                            let next = s.player.cycle_rate();
-                            s.config.playback_rate = next;
-                            s.worker.save_config_async(s.config.clone());
-                            s.push_toast_now(format!("播放倍速已切换为 {next:.1}x（已记忆）"));
-                        })
-                        .child(
-                            text(rate_label)
-                                .font(TextStyle::new(11.5, 600.0).features("'tnum' 1"))
-                                .color(if rate_active { g.accent_contrast } else { g.text_primary }),
-                        ),
-                )
-                .child(
-                    text(format!("🔊 {:>3}%", (vol * 100.0).round() as i32))
-                        .font(TextStyle::new(11.5, 500.0).features("'tnum' 1"))
-                        .color(g.text_secondary),
-                )
-                .child(
-                    Slider::new("player-volume", vol)
-                        .range(0.0..=1.0)
-                        .width(104.0)
-                        .label("音量")
-                        .hide_label()
-                        .on_change(|s: &mut AppState, v, _done| {
-                            s.player.set_volume(v);
-                        })
-                        .build(k),
-                ),
-        );
-
-    let progress = row()
-        .w_full()
-        .center()
-        .gap(10.0)
-        .child(
-            text(format_seconds(s.player.position_sec))
-                .font(TextStyle::new(11.5, 500.0).features("'tnum' 1"))
-                .color(g.text_muted),
-        )
-        .child(
-            Slider::new("player-seek", pos.min(dur))
-                .range(0.0..=dur)
-                .width(460.0)
-                .label("播放进度")
-                .hide_label()
-                .on_change(|s: &mut AppState, v, done| {
-                    if done {
-                        s.player.seek(v as f64);
-                        s.save_current_playback_progress(true);
+            });
+            ui.text(format!(
+                "本地音频共 {:.1} MB",
+                s.local_audio_bytes as f64 / 1048576.
+            ));
+            if ui.button("打开下载目录").clicked() {
+                s.open_download_dir("", ui)
+            }
+            heading(ui, "最近文件");
+            for (a, b, _) in &s.recent_files {
+                ui.text(format!("{a}   {b}"));
+            }
+        }
+        Bookshelf => {
+            heading(ui, "我的书架");
+            if ui.button("导入本地文件夹").primary().clicked() {
+                if let Some(p) = FileDialog::new().pick_folder() {
+                    s.import_local_audiobook(p)
+                }
+            }
+            if s.book_edit_index.is_some() {
+                ui.text_input(&mut s.book_edit_title).w_fill();
+                ui.text_input(&mut s.book_edit_subtitle).w_fill();
+                ui.text_input(&mut s.book_edit_cover_url).w_fill();
+                if ui.button("保存书籍").clicked() {
+                    s.save_book_editor()
+                }
+                if ui.button("取消").clicked() {
+                    s.book_edit_index = None
+                }
+            }
+            for i in 0..s.config.bookshelf.len() {
+                let Some(b) = s.config.bookshelf.get(i).cloned() else {
+                    break;
+                };
+                ui.row().w_fill().items_center().gap(8).children(|ui| {
+                    if let Some(img) = s
+                        .book_covers
+                        .get(&cover_cache_key(&b.platform, &b.album_id))
+                    {
+                        ui.image(img).w(48).h(60);
                     }
-                })
-                .build(k),
-        )
-        .child(
-            text(format_seconds(s.player.duration_sec))
-                .font(TextStyle::new(11.5, 500.0).features("'tnum' 1"))
-                .color(g.text_muted),
-        );
-
-    // 无外框、无独立背景与边框，直接融于底层画布
-    col()
-        .key("player-bar")
-        .w_full()
-        .px(8.0)
-        .pt(6.0)
-        .pb(2.0)
-        .gap(6.0)
-        .motion(motion::SNAPPY)
-        .child(controls)
-        .child(progress)
+                    if ui.button(&b.title).clicked() {
+                        s.open_bookshelf_item(i)
+                    }
+                    ui.text(&b.platform).muted();
+                    if ui.button("编辑").ghost().clicked() {
+                        s.open_book_editor(i)
+                    }
+                    if ui.button("上移").ghost().clicked() {
+                        s.move_bookshelf_item(i, i.saturating_sub(1))
+                    }
+                    if ui.button("移出书架").ghost().clicked() {
+                        s.remove_from_bookshelf_with_option(&b.platform, &b.album_id, false)
+                    }
+                });
+            }
+            if !s.local_tracks.is_empty() {
+                heading(ui, &s.local_album_title);
+            }
+            for i in 0..s.local_tracks.len() {
+                if ui.button(&s.local_tracks[i].title).ghost().clicked() {
+                    s.local_play_track(i)
+                }
+            }
+        }
+        LoginConfig => {
+            heading(ui, "登录配置");
+            for p in login_config::LoginConfigPlatform::ALL {
+                if ui.button(p.label()).clicked() {
+                    s.switch_login_config_platform(p)
+                }
+            }
+            ui.text(s.login_cfg_platform.target_file_label()).muted();
+            ui.text_input(&mut s.login_cfg_smart_input)
+                .multiline(3)
+                .w_fill();
+            if ui.button("解析输入").clicked() {
+                s.run_login_config_smart_parse()
+            }
+            for (spec, v) in s
+                .login_cfg_platform
+                .fields()
+                .iter()
+                .zip(&mut s.login_cfg_fields)
+            {
+                ui.text(spec.zh);
+                ui.text_input(v).w_fill().placeholder(spec.placeholder);
+            }
+            if ui.button("保存登录配置").primary().clicked() {
+                s.save_login_config()
+            }
+            ui.text(&s.login_cfg_status);
+        }
+        Downloads => {
+            heading(ui, "下载任务");
+            if ui.button("重试所有失败任务").clicked() {
+                s.retry_all_failed_downloads()
+            }
+            for i in 0..s.download_tasks.len() {
+                let d = s.download_tasks[i].clone();
+                ui.row().w_fill().gap(8).children(|ui| {
+                    if ui.button(&d.album_title).clicked() {
+                        s.open_download_dir(&d.album_title, ui)
+                    }
+                    ui.text(&d.track_title);
+                    ui.text(&d.status);
+                    if ui.button("暂停 / 继续专辑").clicked() {
+                        s.toggle_album_download_pause(&d.album_key)
+                    }
+                    if ui.button("停止专辑").clicked() {
+                        s.stop_album_download(&d.album_key)
+                    }
+                    if ui.button("重试").clicked() {
+                        s.retry_download_task(&d.key)
+                    }
+                });
+                if !d.error_msg.is_empty() {
+                    ui.text(d.error_msg);
+                }
+            }
+        }
+        Convert => {
+            heading(ui, "音频转码");
+            s.handle_convert_drop_files(ui.dropped_files());
+            folder(ui, "输入目录", &mut s.convert_dir_edit);
+            if ui.button("选择单个文件").clicked() {
+                if let Some(p) = FileDialog::new().pick_file() {
+                    s.convert_dir_edit = p.display().to_string()
+                }
+            }
+            folder(ui, "输出目录", &mut s.convert_out_dir_edit);
+            options(
+                ui,
+                "格式",
+                CONVERT_FORMAT_OPTIONS,
+                &mut s.convert_format_idx,
+            );
+            options(ui, "码率", QUALITY_OPTIONS, &mut s.convert_quality_idx);
+            options(ui, "速度", SPEED_OPTIONS, &mut s.convert_speed_idx);
+            if ui
+                .button("开始转码")
+                .primary()
+                .disabled(s.convert_running)
+                .clicked()
+            {
+                s.start_convert_folder()
+            }
+            ui.text(&s.convert_status);
+            for l in s.convert_logs.iter().rev().take(100) {
+                ui.text(l);
+            }
+        }
+        Settings => {
+            heading(ui, "设置");
+            ui.row().gap(8).children(|ui| {
+                for (label, a) in [
+                    ("跟随系统", Appearance::System),
+                    ("浅色", Appearance::Light),
+                    ("深色", Appearance::Dark),
+                ] {
+                    if ui.button(label).clicked() {
+                        s.set_appearance(a, ui)
+                    }
+                }
+            });
+            folder(ui, "下载目录", &mut s.save_dir_edit);
+            folder(ui, "缓存目录", &mut s.cache_dir_edit);
+            let mut i = DOWNLOAD_FORMAT_OPTIONS
+                .iter()
+                .position(|x| x.1 == s.config.default_download_format)
+                .unwrap_or(0);
+            let old = i;
+            options(ui, "下载格式", DOWNLOAD_FORMAT_OPTIONS, &mut i);
+            if old != i {
+                s.config.default_download_format = DOWNLOAD_FORMAT_OPTIONS[i].1.into();
+            }
+            if ui.button("保存设置").primary().clicked() {
+                s.config.save_dir = s.save_dir_edit.trim().into();
+                s.config.cache_dir = s.cache_dir_edit.trim().into();
+                s.config.default_download_format = DOWNLOAD_FORMAT_OPTIONS[i].1.into();
+                s.worker.save_config_async(s.config.clone());
+                s.push_toast_now("设置已保存");
+            }
+            heading(ui, "FFmpeg");
+            ui.text_input(&mut s.env_ffmpeg_edit).w_fill();
+            ui.row().gap(8).children(|ui| {
+                if ui.button("保存路径").clicked() {
+                    s.save_ffmpeg_path()
+                }
+                if ui.button("自动检测").clicked() {
+                    s.auto_detect_ffmpeg()
+                }
+                if ui.button("下载 FFmpeg").clicked() {
+                    s.start_download_ffmpeg()
+                }
+                if ui.button("检查环境").clicked() {
+                    s.run_env_check()
+                }
+                if ui.button("检查更新").clicked() {
+                    s.check_for_updates()
+                }
+            });
+            ui.text(&s.env_status);
+            ui.text(&s.update_status);
+            if let Some(r) = &s.env_report {
+                ui.text(format!(
+                    "FFmpeg {}   配置可写 {}   下载可写 {}",
+                    r.ffmpeg_version, r.config_writable, r.download_writable
+                ));
+            }
+        }
+        Guide => {
+            use GuideDoc::*;
+            heading(ui, "使用说明");
+            for d in [
+                QuickStart,
+                SoftwareUsage,
+                BookshelfAndUi,
+                LrtsManualSniff,
+                XmManualSniff,
+                QdManualSniff,
+                LrtsAiSniff,
+                XmAiSniff,
+                QdAiSniff,
+                FaqLrts,
+                FaqXimalaya,
+                FaqQidian,
+                FaqFfmpeg,
+                FaqGeneral,
+                Shortcuts,
+            ] {
+                if ui.button(d.title()).ghost().clicked() {
+                    s.select_guide_doc(d)
+                }
+            }
+            heading(ui, s.guide_doc.title());
+            for line in s.guide_doc.load_markdown().lines() {
+                ui.text(line);
+            }
+            for img in s.guide_images.values() {
+                ui.image(img).w(480).h(280);
+            }
+        }
+        _ => catalog(ui, s),
+    }
 }
 
-pub const FONT_SANS_STACK: &str =
-    "\"Inter\", \"Segoe UI Variable Text\", \"Microsoft YaHei UI\", \"Microsoft YaHei\", \"Leon Sans\", sans-serif";
-pub const FONT_MONO_STACK: &str =
-    "Consolas, \"Cascadia Mono\", ui-monospace, monospace";
-
-pub fn apply_chinese_fonts(tx: &mut Tx) {
-    tx.set_font_families(FONT_SANS_STACK, FONT_MONO_STACK);
+fn catalog(ui: &mut Ui, s: &mut AppState) {
+    let page = s.page;
+    heading(
+        ui,
+        match page {
+            Lrts => "懒人听书",
+            Ximalaya => "喜马拉雅",
+            _ => "起点听书",
+        },
+    );
+    ui.row().w_fill().gap(8).children(|ui| {
+        let input = match page {
+            Lrts => &mut s.lrts_search_input,
+            Ximalaya => &mut s.xm_url_input,
+            _ => &mut s.qd_search_input,
+        };
+        ui.text_input(input)
+            .w(400)
+            .placeholder("输入书名或专辑关键词");
+        if ui.button("搜索").primary().clicked() {
+            match page {
+                Lrts => s.lrts_do_search(false),
+                Ximalaya => s.xm_do_parse(false),
+                _ => s.qd_do_search(false),
+            }
+        }
+        if ui.button("重新获取").clicked() {
+            match page {
+                Lrts => s.lrts_refetch_all(),
+                Ximalaya => s.xm_refetch_album(),
+                _ => s.qd_refetch_book(),
+            }
+        }
+        if page == Ximalaya && ui.button("扫码登录").clicked() {
+            s.xm_open_login();
+            s.xm_switch_login_tab(XimalayaLoginTab::PcQr)
+        }
+    });
+    if page == Ximalaya && s.xm_login_open {
+        if let Some(qr) = &s.xm_qr_image {
+            ui.image(qr).w(200).h(200);
+        }
+        ui.text(&s.xm_qr_status);
+        if ui.button("刷新二维码").clicked() {
+            s.xm_refresh_qr()
+        }
+        if ui.button("关闭登录").clicked() {
+            s.xm_close_login()
+        }
+    }
+    let (status, platform, id, title, cover, n) = match page {
+        Lrts => (
+            &s.lrts_status,
+            "lrts",
+            &s.lrts_album_id,
+            &s.lrts_album_title,
+            &s.lrts_album_cover,
+            s.lrts_results.len(),
+        ),
+        Ximalaya => (
+            &s.xm_status,
+            "ximalaya",
+            &s.xm_album_id,
+            &s.xm_album_title,
+            &s.xm_album_cover,
+            s.xm_results.len(),
+        ),
+        _ => (
+            &s.qd_status,
+            "qidian",
+            &s.qd_current_adid,
+            &s.qd_current_title,
+            &s.qd_current_cover,
+            s.qd_books.len(),
+        ),
+    };
+    ui.text(status).muted();
+    if !id.is_empty() {
+        heading(ui, title);
+        if ui
+            .button(if s.is_in_bookshelf(platform, id) {
+                "移出书架"
+            } else {
+                "加入书架"
+            })
+            .clicked()
+        {
+            s.toggle_bookshelf(
+                platform,
+                id.clone(),
+                title.clone(),
+                String::new(),
+                cover.clone(),
+            );
+        }
+    }
+    if n > 0 {
+        ui.scroll().w_fill().h(150).gap(4).children(|ui| {
+            for i in 0..n {
+                let label = match page {
+                    Lrts => &s.lrts_results[i].title,
+                    Ximalaya => &s.xm_results[i].title,
+                    _ => &s.qd_books[i].title,
+                };
+                if ui.button(label).ghost().clicked() {
+                    match page {
+                        Lrts => s.lrts_select_book(i),
+                        Ximalaya => s.xm_select_album(i),
+                        _ => s.qd_select_book(i),
+                    };
+                    break;
+                }
+            }
+        });
+    }
+    if page != Qidian {
+        let lr = page == Lrts;
+        ui.row().gap(8).children(|ui| {
+            let q = if lr {
+                &mut s.lrts_quality
+            } else {
+                &mut s.xm_quality
+            };
+            for (i, label) in ["标准", "高清", "超高", "无损"]
+                .iter()
+                .take(if lr { 3 } else { 4 })
+                .enumerate()
+            {
+                let b = ui.button(label);
+                if (if *q == i as i32 + 1 {
+                    b.primary()
+                } else {
+                    b.ghost()
+                })
+                .clicked()
+                {
+                    *q = i as i32 + 1
+                }
+            }
+            if ui.button("更新章节").clicked() {
+                if lr {
+                    s.lrts_update_episodes()
+                } else {
+                    s.xm_update_episodes()
+                }
+            }
+            if ui.button("下载选中").clicked() {
+                if lr {
+                    s.lrts_download_selected()
+                } else {
+                    s.xm_download_selected()
+                }
+            }
+            if ui.button("下载全集").clicked() {
+                if lr {
+                    s.lrts_download_all()
+                } else {
+                    s.xm_download_all()
+                }
+            }
+        });
+        ui.row().gap(8).children(|ui| {
+            let (a, b) = if lr {
+                (&mut s.lrts_range_start, &mut s.lrts_range_end)
+            } else {
+                (&mut s.xm_range_start, &mut s.xm_range_end)
+            };
+            ui.text_input(a).w(100).placeholder("起始集");
+            ui.text_input(b).w(100).placeholder("结束集");
+            if ui.button("下载区间").clicked() {
+                if lr {
+                    s.lrts_download_range()
+                } else {
+                    s.xm_download_range()
+                }
+            }
+        });
+    }
+    ui.row().gap(8).children(|ui| {
+        let total = match page {
+            Lrts => s.lrts_total_pages(),
+            Ximalaya => s.xm_total_pages(),
+            _ => s.qd_total_pages(),
+        }
+        .max(1);
+        let current = match page {
+            Lrts => &mut s.lrts_page,
+            Ximalaya => &mut s.xm_page,
+            _ => &mut s.qd_page,
+        };
+        if ui.button("上一页").disabled(*current <= 1).clicked() {
+            *current -= 1
+        }
+        ui.text(format!("{current} / {total}"));
+        if ui.button("下一页").disabled(*current >= total).clicked() {
+            *current += 1
+        }
+        if page != Qidian && ui.button("全选 / 取消本页").clicked() {
+            if page == Lrts {
+                s.lrts_toggle_page_checked()
+            } else {
+                s.xm_toggle_page_checked()
+            }
+        }
+    });
+    let range = match page {
+        Lrts => s.lrts_page_range(),
+        Ximalaya => s.xm_page_range(),
+        _ => s.qd_page_range(),
+    };
+    for i in range {
+        ui.row().w_fill().items_center().gap(10).children(|ui| {
+            if ui.button("试听").clicked() {
+                match page {
+                    Lrts => s.lrts_play_track(i),
+                    Ximalaya => s.xm_play_track(i),
+                    _ => s.qd_play_chapter(i),
+                }
+            }
+            match page {
+                Lrts => {
+                    let t = &mut s.lrts_tracks[i];
+                    ui.checkbox(&mut t.checked, &t.title);
+                }
+                Ximalaya => {
+                    let t = &mut s.xm_tracks[i];
+                    ui.checkbox(&mut t.checked, &t.title);
+                }
+                _ => {
+                    ui.text(&s.qd_chapters[i].title);
+                }
+            }
+        });
+    }
 }

@@ -1,4 +1,4 @@
-//! 后台工作线程池 + `rune::Waker` 事件通道。
+//! 后台工作线程池 + `cpui::Waker` 事件通道。
 //! 所有网络请求、文件下载、缓存读写、FFmpeg 转码均在后台线程执行，绝不阻塞 UI 线程。
 
 use crate::core::converter::{Converter, normalize_download_format};
@@ -13,7 +13,7 @@ use crate::core::ximalaya_api::{
     XimalayaAlbumResult, XimalayaClient, XimalayaQrGen, XimalayaQrStatus, XimalayaSearchItem,
     XimalayaThirdParty, XimalayaWeChatQrGen,
 };
-use rune::Waker;
+use cpui::Waker;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, VecDeque};
@@ -304,7 +304,7 @@ impl Worker {
         let _ = tx.send(ev);
         if let Ok(guard) = waker.lock() {
             if let Some(w) = guard.as_ref() {
-                (w)();
+                w.wake();
             }
         }
     }

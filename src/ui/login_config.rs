@@ -1,22 +1,8 @@
-//! 平台登录配置界面（JSON 键值对可视化编辑 + 智能解析自动填充）。
-//!
-//! 入口位于「使用说明」页面，支持：
-//! - 懒人听书 (App 签名 JSON -> `config/lrts_app_auth.json`)
-//! - 懒人听书 (微信 Cookie -> `config/settings.json`)
-//! - 喜马拉雅 (Cookie -> `config/settings.json`)
-//! - 起点听书 (Cookie -> `config/settings.json`)
-
+use super::state::GuideDoc;
 use crate::core::settings::{
     config_dir, lrts_auth_file, normalize_cookie, qidian_auth_file, ximalaya_auth_file,
 };
 use crate::core::ximalaya_api::parse_ximalaya_capture;
-use crate::ui::glass::{
-    GlassTheme, glass_badge, glass_card, glass_pill, icon_sparkle,
-};
-use crate::ui::scrollable_box;
-use crate::ui::state::{AppState, GuideDoc};
-use rune::{El, TextStyle, Tx, col, el, row, text};
-use rune_kit::{Kit, TextArea, TextInput};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -66,9 +52,7 @@ impl LoginConfigPlatform {
             Self::LrtsApp => lrts_auth_file(),
             Self::XimalayaClient => ximalaya_auth_file(),
             Self::QidianApp => qidian_auth_file(),
-            Self::LrtsWechat | Self::Ximalaya | Self::Qidian => {
-                config_dir().join("settings.json")
-            }
+            Self::LrtsWechat | Self::Ximalaya | Self::Qidian => config_dir().join("settings.json"),
         }
     }
 
@@ -108,26 +92,106 @@ impl LoginFieldSpec {
 }
 
 pub const LRTS_APP_FIELDS: &[LoginFieldSpec] = &[
-    LoginFieldSpec { key: "token", zh: "登录令牌", placeholder: "抓包 Query 中的 token" },
-    LoginFieldSpec { key: "imei", zh: "设备标识 IMEI", placeholder: "抓包 Query 中的 imei" },
-    LoginFieldSpec { key: "lrid", zh: "懒人用户 ID", placeholder: "抓包 Query 中的 lrid" },
-    LoginFieldSpec { key: "duId", zh: "设备唯一 ID", placeholder: "抓包 Query 中的 duId" },
-    LoginFieldSpec { key: "sc", zh: "请求签名", placeholder: "抓包 Query 中的 sc" },
-    LoginFieldSpec { key: "ts", zh: "毫秒时间戳", placeholder: "13 位时间戳（ts / timestamp）" },
-    LoginFieldSpec { key: "ostar36", zh: "设备指纹 Ostar36", placeholder: "抓包 Query 中的 ostar36" },
-    LoginFieldSpec { key: "qimei36", zh: "腾讯设备指纹 QIMEI36", placeholder: "请求头中的 qimei36" },
-    LoginFieldSpec { key: "ClientVersion", zh: "客户端版本", placeholder: "如 8.8.29" },
-    LoginFieldSpec { key: "User-Agent", zh: "客户端标识 UA", placeholder: "如 Android15/yyting/..." },
-    LoginFieldSpec { key: "model", zh: "设备型号", placeholder: "如 V2284A" },
-    LoginFieldSpec { key: "nonce", zh: "随机防重放串", placeholder: "请求头中的 nonce" },
-    LoginFieldSpec { key: "shield_token", zh: "风控盾令牌", placeholder: "请求头中的 shield_token" },
-    LoginFieldSpec { key: "shield_version", zh: "风控盾版本", placeholder: "如 1_20250708" },
-    LoginFieldSpec { key: "Host", zh: "接口主机域名", placeholder: "如 gzapi.mting.info 或 shapi.mting.info" },
-    LoginFieldSpec { key: "nwt", zh: "网络类型", placeholder: "通常为 1 或 0" },
-    LoginFieldSpec { key: "q", zh: "渠道版本标识", placeholder: "如 2218" },
-    LoginFieldSpec { key: "mode", zh: "请求模式", placeholder: "通常为 0" },
-    LoginFieldSpec { key: "userMode", zh: "用户模式", placeholder: "如 1097865" },
-    LoginFieldSpec { key: "app_base", zh: "自定义接口根地址", placeholder: "可选，如 https://gzapi.mting.info/yyting" },
+    LoginFieldSpec {
+        key: "token",
+        zh: "登录令牌",
+        placeholder: "抓包 Query 中的 token",
+    },
+    LoginFieldSpec {
+        key: "imei",
+        zh: "设备标识 IMEI",
+        placeholder: "抓包 Query 中的 imei",
+    },
+    LoginFieldSpec {
+        key: "lrid",
+        zh: "懒人用户 ID",
+        placeholder: "抓包 Query 中的 lrid",
+    },
+    LoginFieldSpec {
+        key: "duId",
+        zh: "设备唯一 ID",
+        placeholder: "抓包 Query 中的 duId",
+    },
+    LoginFieldSpec {
+        key: "sc",
+        zh: "请求签名",
+        placeholder: "抓包 Query 中的 sc",
+    },
+    LoginFieldSpec {
+        key: "ts",
+        zh: "毫秒时间戳",
+        placeholder: "13 位时间戳（ts / timestamp）",
+    },
+    LoginFieldSpec {
+        key: "ostar36",
+        zh: "设备指纹 Ostar36",
+        placeholder: "抓包 Query 中的 ostar36",
+    },
+    LoginFieldSpec {
+        key: "qimei36",
+        zh: "腾讯设备指纹 QIMEI36",
+        placeholder: "请求头中的 qimei36",
+    },
+    LoginFieldSpec {
+        key: "ClientVersion",
+        zh: "客户端版本",
+        placeholder: "如 8.8.29",
+    },
+    LoginFieldSpec {
+        key: "User-Agent",
+        zh: "客户端标识 UA",
+        placeholder: "如 Android15/yyting/...",
+    },
+    LoginFieldSpec {
+        key: "model",
+        zh: "设备型号",
+        placeholder: "如 V2284A",
+    },
+    LoginFieldSpec {
+        key: "nonce",
+        zh: "随机防重放串",
+        placeholder: "请求头中的 nonce",
+    },
+    LoginFieldSpec {
+        key: "shield_token",
+        zh: "风控盾令牌",
+        placeholder: "请求头中的 shield_token",
+    },
+    LoginFieldSpec {
+        key: "shield_version",
+        zh: "风控盾版本",
+        placeholder: "如 1_20250708",
+    },
+    LoginFieldSpec {
+        key: "Host",
+        zh: "接口主机域名",
+        placeholder: "如 gzapi.mting.info 或 shapi.mting.info",
+    },
+    LoginFieldSpec {
+        key: "nwt",
+        zh: "网络类型",
+        placeholder: "通常为 1 或 0",
+    },
+    LoginFieldSpec {
+        key: "q",
+        zh: "渠道版本标识",
+        placeholder: "如 2218",
+    },
+    LoginFieldSpec {
+        key: "mode",
+        zh: "请求模式",
+        placeholder: "通常为 0",
+    },
+    LoginFieldSpec {
+        key: "userMode",
+        zh: "用户模式",
+        placeholder: "如 1097865",
+    },
+    LoginFieldSpec {
+        key: "app_base",
+        zh: "自定义接口根地址",
+        placeholder: "可选，如 https://gzapi.mting.info/yyting",
+    },
 ];
 
 pub const LRTS_WECHAT_FIELDS: &[LoginFieldSpec] = &[
@@ -143,13 +207,11 @@ pub const LRTS_WECHAT_FIELDS: &[LoginFieldSpec] = &[
     },
 ];
 
-pub const XIMALAYA_FIELDS: &[LoginFieldSpec] = &[
-    LoginFieldSpec {
-        key: "ximalaya_cookie",
-        zh: "喜马拉雅网页 Cookie",
-        placeholder: "包含 1&_token=... 等字段的完整 Cookie",
-    },
-];
+pub const XIMALAYA_FIELDS: &[LoginFieldSpec] = &[LoginFieldSpec {
+    key: "ximalaya_cookie",
+    zh: "喜马拉雅网页 Cookie",
+    placeholder: "包含 1&_token=... 等字段的完整 Cookie",
+}];
 
 pub const XIMALAYA_CLIENT_FIELDS: &[LoginFieldSpec] = &[
     LoginFieldSpec {
@@ -189,25 +251,63 @@ pub const XIMALAYA_CLIENT_FIELDS: &[LoginFieldSpec] = &[
     },
 ];
 
-pub const QIDIAN_FIELDS: &[LoginFieldSpec] = &[
-    LoginFieldSpec {
-        key: "qidian_cookie",
-        zh: "起点网页登录 Cookie",
-        placeholder: "包含 _csrfToken / ywguid 等字段的完整 Cookie",
-    },
-];
+pub const QIDIAN_FIELDS: &[LoginFieldSpec] = &[LoginFieldSpec {
+    key: "qidian_cookie",
+    zh: "起点网页登录 Cookie",
+    placeholder: "包含 _csrfToken / ywguid 等字段的完整 Cookie",
+}];
 
 pub const QIDIAN_APP_FIELDS: &[LoginFieldSpec] = &[
-    LoginFieldSpec { key: "Cookie", zh: "起点 App 登录 Cookie", placeholder: "抓包请求头中的完整 Cookie" },
-    LoginFieldSpec { key: "YWGuid", zh: "阅文用户 ID", placeholder: "抓包请求中的 ywguid / YWGuid" },
-    LoginFieldSpec { key: "_csrfToken", zh: "CSRF 校验令牌", placeholder: "抓包中的 _csrfToken" },
-    LoginFieldSpec { key: "token", zh: "登录令牌", placeholder: "抓包请求中的 token（如有）" },
-    LoginFieldSpec { key: "Authorization", zh: "身份认证头", placeholder: "请求头中的 Authorization（如有）" },
-    LoginFieldSpec { key: "QIMEI36", zh: "腾讯设备指纹 QIMEI36", placeholder: "请求头中的 QIMEI36 / qimei36" },
-    LoginFieldSpec { key: "User-Agent", zh: "客户端标识 UA", placeholder: "起点读书 App 的 User-Agent" },
-    LoginFieldSpec { key: "Referer", zh: "来源页面", placeholder: "如 https://my.qidian.com/" },
-    LoginFieldSpec { key: "Host", zh: "接口主机域名", placeholder: "如 qdcg.qidian.com" },
-    LoginFieldSpec { key: "appId", zh: "应用 ID", placeholder: "如 10" },
+    LoginFieldSpec {
+        key: "Cookie",
+        zh: "起点 App 登录 Cookie",
+        placeholder: "抓包请求头中的完整 Cookie",
+    },
+    LoginFieldSpec {
+        key: "YWGuid",
+        zh: "阅文用户 ID",
+        placeholder: "抓包请求中的 ywguid / YWGuid",
+    },
+    LoginFieldSpec {
+        key: "_csrfToken",
+        zh: "CSRF 校验令牌",
+        placeholder: "抓包中的 _csrfToken",
+    },
+    LoginFieldSpec {
+        key: "token",
+        zh: "登录令牌",
+        placeholder: "抓包请求中的 token（如有）",
+    },
+    LoginFieldSpec {
+        key: "Authorization",
+        zh: "身份认证头",
+        placeholder: "请求头中的 Authorization（如有）",
+    },
+    LoginFieldSpec {
+        key: "QIMEI36",
+        zh: "腾讯设备指纹 QIMEI36",
+        placeholder: "请求头中的 QIMEI36 / qimei36",
+    },
+    LoginFieldSpec {
+        key: "User-Agent",
+        zh: "客户端标识 UA",
+        placeholder: "起点读书 App 的 User-Agent",
+    },
+    LoginFieldSpec {
+        key: "Referer",
+        zh: "来源页面",
+        placeholder: "如 https://my.qidian.com/",
+    },
+    LoginFieldSpec {
+        key: "Host",
+        zh: "接口主机域名",
+        placeholder: "如 qdcg.qidian.com",
+    },
+    LoginFieldSpec {
+        key: "appId",
+        zh: "应用 ID",
+        placeholder: "如 10",
+    },
 ];
 
 /// 将任意大小写/别名键归一化为当前平台的目标 JSON 键名。
@@ -373,8 +473,7 @@ fn parse_url_host_and_query(
 fn strip_quotes(s: &str) -> String {
     let t = s.trim().trim_end_matches('\\').trim();
     if t.len() >= 2
-        && ((t.starts_with('\'') && t.ends_with('\''))
-            || (t.starts_with('"') && t.ends_with('"')))
+        && ((t.starts_with('\'') && t.ends_with('\'')) || (t.starts_with('"') && t.ends_with('"')))
     {
         t[1..t.len() - 1].to_string()
     } else {
@@ -384,7 +483,11 @@ fn strip_quotes(s: &str) -> String {
 
 /// 简易 shell token 分词器，用于解析 `curl '...' -H 'Key: Val' -b '...'`。
 fn split_shell_tokens(input: &str) -> Vec<String> {
-    let normalized = input.replace("\\\r\n", " ").replace("\\\n", " ").replace("^\r\n", " ").replace("^\n", " ");
+    let normalized = input
+        .replace("\\\r\n", " ")
+        .replace("\\\n", " ")
+        .replace("^\r\n", " ")
+        .replace("^\n", " ");
     let mut tokens = Vec::new();
     let mut cur = String::new();
     let mut quote: Option<char> = None;
@@ -468,7 +571,11 @@ pub fn smart_parse_login_input(
 
     // 2. 检测 cURL 命令
     let lower_head = trimmed.to_ascii_lowercase();
-    if lower_head.starts_with("curl ") || lower_head.contains("\ncurl ") || lower_head.contains(" -h ") || lower_head.contains(" --header ") {
+    if lower_head.starts_with("curl ")
+        || lower_head.contains("\ncurl ")
+        || lower_head.contains(" -h ")
+        || lower_head.contains(" --header ")
+    {
         let tokens = split_shell_tokens(trimmed);
         let mut i = 0;
         while i < tokens.len() {
@@ -531,7 +638,9 @@ pub fn smart_parse_login_input(
         // 对于 Cookie 平台，整行可能是 `a=1; b=2; c=3`
         if matches!(
             platform,
-            LoginConfigPlatform::LrtsWechat | LoginConfigPlatform::Ximalaya | LoginConfigPlatform::Qidian
+            LoginConfigPlatform::LrtsWechat
+                | LoginConfigPlatform::Ximalaya
+                | LoginConfigPlatform::Qidian
         ) && l.contains('=')
             && l.contains(';')
         {
@@ -549,7 +658,9 @@ pub fn smart_parse_login_input(
     if out.is_empty()
         && matches!(
             platform,
-            LoginConfigPlatform::LrtsWechat | LoginConfigPlatform::Ximalaya | LoginConfigPlatform::Qidian
+            LoginConfigPlatform::LrtsWechat
+                | LoginConfigPlatform::Ximalaya
+                | LoginConfigPlatform::Qidian
         )
         && trimmed.contains('=')
     {
@@ -557,258 +668,4 @@ pub fn smart_parse_login_input(
     }
 
     out
-}
-
-/// 渲染「平台登录配置」独立页面（与侧栏「登录配置」导航对应）。
-pub fn view(s: &AppState, k: &Kit, g: &GlassTheme) -> El {
-    let platform = s.login_cfg_platform;
-    let specs = platform.fields();
-
-    // 平台切换标签栏 + 目标 JSON 文件标识
-    let mut tabs_row = row().w_full().gap(8.0).center_y();
-    for p in LoginConfigPlatform::ALL {
-        let active = p == platform;
-        tabs_row = tabs_row.child(
-            glass_pill(g, active)
-                .key(format!("login-cfg-tab-{p:?}"))
-                .h(30.0)
-                .px(13.0)
-                .on_press(move |s: &mut AppState| s.switch_login_config_platform(p))
-                .child(
-                    text(p.label())
-                        .font(TextStyle::new(12.0, if active { 650.0 } else { 500.0 }))
-                        .color(if active { g.accent_contrast } else { g.text_primary }),
-                ),
-        );
-    }
-    tabs_row = tabs_row
-        .child(el().grow(1.0))
-        .child(glass_badge(g, platform.target_file_label(), Some(g.accent)));
-
-    let tabs_card = glass_card(g)
-        .key("login-cfg-tabs-card")
-        .w_full()
-        .py(10.0)
-        .px(14.0)
-        .child(tabs_row);
-
-    // 上方：智能解析区
-    let smart_card = glass_card(g)
-        .key("login-cfg-smart-card")
-        .w_full()
-        .padding(14.0)
-        .gap(8.0)
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .justify_between()
-                .gap(8.0)
-                .child(
-                    col()
-                        .gap(2.0)
-                        .child(
-                            text("智能解析（粘贴后点击解析，自动填充下方键值对）")
-                                .font(TextStyle::new(13.0, 650.0))
-                                .color(g.text_primary),
-                        )
-                        .child(
-                            text("支持粘贴 JSON、cURL 命令、Reqable/Fiddler 原始 HTTP 请求、完整 URL 或 Cookie 文本")
-                                .font(TextStyle::new(11.0, 400.0))
-                                .color(g.text_muted),
-                        ),
-                )
-                .child(
-                    row()
-                        .gap(8.0)
-                        .center_y()
-                        .child(
-                            glass_pill(g, false)
-                                .key("login-cfg-clear-smart")
-                                .h(28.0)
-                                .px(10.0)
-                                .on_press(|s: &mut AppState| {
-                                    s.login_cfg_smart_input = rune::TextEdit::new("");
-                                    s.login_cfg_status = "已清空智能解析输入框".into();
-                                })
-                                .child(
-                                    text("清空")
-                                        .font(TextStyle::new(11.5, 500.0))
-                                        .color(g.text_secondary),
-                                ),
-                        )
-                        .child(
-                            glass_pill(g, true)
-                                .key("login-cfg-smart-parse-btn")
-                                .h(28.0)
-                                .px(14.0)
-                                .gap(6.0)
-                                .on_press(|s: &mut AppState| s.run_login_config_smart_parse())
-                                .child(icon_sparkle(13.0, g.accent_contrast))
-                                .child(
-                                    text("智能解析")
-                                        .font(TextStyle::new(12.0, 600.0))
-                                        .color(g.accent_contrast),
-                                ),
-                        ),
-                ),
-        )
-        .child(
-            TextArea::new(&s.login_cfg_smart_input)
-                .label("智能解析输入")
-                .placeholder("在此粘贴抓包得到的 JSON / cURL / HTTP 请求头 / URL / Cookie，然后点击右上角「✦ 智能解析」...")
-                .width(None)
-                .rows(4)
-                .max_height(104.0)
-                .wrap_anywhere()
-                .scroll_bar(true)
-                .on_edit(|s: &mut AppState| &mut s.login_cfg_smart_input)
-                .build(k)
-                .w_full()
-                .key("login-cfg-smart-input"),
-        );
-
-    // 下方：手动键值对输入列表
-    let mut kv_list = col().w_full().gap(8.0).pb(8.0);
-    for (idx, spec) in specs.iter().enumerate() {
-        let Some(edit_ref) = s.login_cfg_fields.get(idx) else {
-            continue;
-        };
-        let key_display = spec.display_label();
-        kv_list = kv_list.child(
-            row()
-                .key(format!("login-cfg-row-{idx}"))
-                .w_full()
-                .center_y()
-                .gap(12.0)
-                .px(10.0)
-                .py(6.0)
-                .radius(8.0)
-                .fill(g.surface_sunken)
-                .border(1.0, g.rim_subtle)
-                .child(
-                    text(key_display)
-                        .font(TextStyle::new(12.0, 600.0))
-                        .color(g.text_primary)
-                        .w(268.0)
-                        .wrap(),
-                )
-                .child(
-                    TextInput::new(edit_ref)
-                        .label(spec.key)
-                        .placeholder(spec.placeholder)
-                        .width(None)
-                        .on_edit(move |s: &mut AppState| &mut s.login_cfg_fields[idx])
-                        .build(k)
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .key(format!("login-cfg-val-{idx}")),
-                ),
-        );
-    }
-
-    let kv_card = glass_card(g)
-        .key("login-cfg-kv-card")
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .padding(14.0)
-        .gap(8.0)
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .justify_between()
-                .child(
-                    text(format!("JSON 键值对手动配置（共 {} 项）", specs.len()))
-                        .font(TextStyle::new(13.0, 650.0))
-                        .color(g.text_primary),
-                )
-                .child(
-                    glass_pill(g, false)
-                        .key("login-cfg-reload-btn")
-                        .h(26.0)
-                        .px(10.0)
-                        .on_press(|s: &mut AppState| {
-                            s.reload_login_config_fields();
-                            s.login_cfg_status = "已重新加载当前磁盘配置".into();
-                        })
-                        .child(
-                            text("重新加载当前值")
-                                .font(TextStyle::new(11.0, 500.0))
-                                .color(g.text_secondary),
-                        ),
-                ),
-        )
-        .child(scrollable_box("login-cfg-kv-scroll", k, kv_list));
-
-    // 底部操作栏
-    let target_path = platform.target_file_path();
-    let footer = row()
-        .w_full()
-        .center_y()
-        .justify_between()
-        .gap(12.0)
-        .child(
-            text(if s.login_cfg_status.is_empty() {
-                format!("保存后将直接替换 {} 中的对应 JSON 字段值", platform.target_file_label())
-            } else {
-                s.login_cfg_status.clone()
-            })
-            .font(TextStyle::new(11.5, 500.0))
-            .color(g.text_muted)
-            .grow(1.0)
-            .min_w(0.0)
-            .truncate(),
-        )
-        .child(
-            row()
-                .gap(8.0)
-                .center_y()
-                .child(
-                    glass_pill(g, false)
-                        .key("login-cfg-open-json")
-                        .h(32.0)
-                        .px(12.0)
-                        .on_press_tx(move |s: &mut AppState, tx: &mut Tx| {
-                            let _ = tx.open_path(target_path.clone());
-                            s.push_toast_now(format!("已打开 {}", platform.target_file_label()));
-                        })
-                        .child(
-                            text("打开目标 JSON")
-                                .font(TextStyle::new(12.0, 500.0))
-                                .color(g.text_primary),
-                        ),
-                )
-                .child(
-                    glass_pill(g, true)
-                        .key("login-cfg-save-btn")
-                        .h(32.0)
-                        .px(18.0)
-                        .on_press(|s: &mut AppState| s.save_login_config())
-                        .child(
-                            text("保存并替换 JSON")
-                                .font(TextStyle::new(12.5, 650.0))
-                                .color(g.accent_contrast),
-                        ),
-                ),
-        );
-
-    let footer_card = glass_card(g)
-        .key("login-cfg-footer")
-        .w_full()
-        .py(10.0)
-        .px(14.0)
-        .child(footer);
-
-    col()
-        .key("page-login-config")
-        .w_full()
-        .h_full()
-        .min_h(0.0)
-        .gap(12.0)
-        .child(tabs_card)
-        .child(smart_card)
-        .child(kv_card)
-        .child(footer_card)
 }

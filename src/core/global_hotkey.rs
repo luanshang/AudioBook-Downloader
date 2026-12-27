@@ -4,7 +4,7 @@
 //! 默认全部为空（不注册），仅当用户在「设置 → 快捷键」中手动绑定后才注册对应热键。
 
 use crate::core::logger;
-use rune::Waker;
+use cpui::Waker;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 
@@ -238,7 +238,7 @@ mod win32_impl {
                             let _ = tx.send(act);
                             if let Ok(w) = waker_bg.lock() {
                                 if let Some(waker) = w.as_ref() {
-                                    waker();
+                                    waker.wake();
                                 }
                             }
                         }
