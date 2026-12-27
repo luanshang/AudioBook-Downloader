@@ -56,6 +56,10 @@ mod tests {
     use cpui_test::{Harness, Role, Setup};
     #[test]
     fn navigation_and_frame() {
+        check_frame(1420, 860, true);
+        check_frame(1100, 660, false);
+    }
+    fn check_frame(width: u32, height: u32, dark: bool) {
         let mut state = AppState::new();
         state.show_disclaimer_modal = false;
         if std::env::var_os("AUDIOBOOK_PREVIEW").is_some() {
@@ -98,7 +102,7 @@ mod tests {
         }
 
         let mut h = Harness::with(
-            Setup::new().theme(cpui::Theme::dark()).size(1420, 860),
+            Setup::new().theme(cpui::Theme::dark()).size(width, height),
             Desktop {
                 scene: Default::default(),
                 state,
@@ -106,7 +110,9 @@ mod tests {
             },
         );
         h.settle();
-        h.click(Role::Button, "切换主题");
+        if dark {
+            h.click(Role::Button, "切换主题");
+        }
         h.settle();
         for (page, label) in [
             (Bookshelf, "我的书架"),
@@ -135,7 +141,7 @@ mod tests {
                     .flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255])
                     .collect();
                 image::save_buffer(
-                    format!("target/{page:?}.png"),
+                    format!("target/{}{page:?}.png", if dark { "" } else { "small-" }),
                     &rgba,
                     im.width as u32,
                     im.height as u32,

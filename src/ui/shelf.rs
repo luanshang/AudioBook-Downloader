@@ -7,7 +7,7 @@ pub fn show(ui: &mut Ui, s: &mut AppState) {
         .w_fill()
         .h((h - if s.local_tracks.is_empty() { 78. } else { 163. }).max(380.))
         .rounded(15)
-        .bg(t.surface)
+        .bg(t.surface.alpha(if t.is_dark(){0.52}else{0.75}))
         .border(1, t.border)
         .p(16)
         .gap(14)

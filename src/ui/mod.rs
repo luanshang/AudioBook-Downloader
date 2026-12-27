@@ -57,63 +57,8 @@ pub fn content(ui: &mut Ui, s: &mut AppState) {
     match s.page {
         Overview => overview(ui, s),
         Bookshelf => shelf::show(ui, s),
-        LoginConfig => {
-            heading(ui, "登录配置");
-            for p in login_config::LoginConfigPlatform::ALL {
-                if ui.button(p.label()).clicked() {
-                    s.switch_login_config_platform(p)
-                }
-            }
-            ui.text(s.login_cfg_platform.target_file_label()).muted();
-            ui.text_input(&mut s.login_cfg_smart_input)
-                .multiline(3)
-                .w_fill();
-            if ui.button("解析输入").clicked() {
-                s.run_login_config_smart_parse()
-            }
-            for (spec, v) in s
-                .login_cfg_platform
-                .fields()
-                .iter()
-                .zip(&mut s.login_cfg_fields)
-            {
-                ui.text(spec.zh);
-                ui.text_input(v).w_fill().placeholder(spec.placeholder);
-            }
-            if ui.button("保存登录配置").primary().clicked() {
-                s.save_login_config()
-            }
-            ui.text(&s.login_cfg_status);
-        }
-        Downloads => {
-            heading(ui, "下载任务");
-            if ui.button("重试所有失败任务").clicked() {
-                s.retry_all_failed_downloads()
-            }
-            for i in 0..s.download_tasks.len() {
-                let d = s.download_tasks[i].clone();
-                ui.row().w_fill().gap(8).children(|ui| {
-                    if ui.button(&d.album_title).clicked() {
-                        s.open_download_dir(&d.album_title, ui)
-                    }
-                    ui.text(&d.track_title);
-                    ui.text(&d.status);
-                    if ui.button("暂停 / 继续专辑").clicked() {
-                        s.toggle_album_download_pause(&d.album_key)
-                    }
-                    if ui.button("停止专辑").clicked() {
-                        s.stop_album_download(&d.album_key)
-                    }
-                    if ui.button("重试").clicked() {
-                        s.retry_download_task(&d.key)
-                    }
-                });
-                if !d.error_msg.is_empty() {
-                    ui.text(d.error_msg);
-                }
-            }
-        }
-
+        LoginConfig => login(ui, s),
+        Downloads => downloads(ui, s),
         Convert => {
             panel(ui, |ui| {
                 ui.row().w_fill().items_center().gap(12).children(|ui| {
@@ -172,38 +117,7 @@ pub fn content(ui: &mut Ui, s: &mut AppState) {
             });
         }
         Settings => overview(ui, s),
-        Guide => {
-            use GuideDoc::*;
-            heading(ui, "使用说明");
-            for d in [
-                QuickStart,
-                SoftwareUsage,
-                BookshelfAndUi,
-                LrtsManualSniff,
-                XmManualSniff,
-                QdManualSniff,
-                LrtsAiSniff,
-                XmAiSniff,
-                QdAiSniff,
-                FaqLrts,
-                FaqXimalaya,
-                FaqQidian,
-                FaqFfmpeg,
-                FaqGeneral,
-                Shortcuts,
-            ] {
-                if ui.button(d.title()).ghost().clicked() {
-                    s.select_guide_doc(d)
-                }
-            }
-            heading(ui, s.guide_doc.title());
-            for line in s.guide_doc.load_markdown().lines() {
-                ui.text(line);
-            }
-            for img in s.guide_images.values() {
-                ui.image(img).w(480).h(280);
-            }
-        }
+        Guide => manual(ui, s),
         _ => catalog(ui, s),
     }
 }
@@ -250,7 +164,7 @@ fn catalog(ui: &mut Ui, s: &mut AppState) {
         .w_fill()
         .rounded(14)
         .border(1, t.border)
-        .bg(t.surface)
+        .bg(t.surface.alpha(if t.is_dark() { 0.52 } else { 0.75 }))
         .p(10)
         .gap(7)
         .children(|ui| {
@@ -282,7 +196,7 @@ fn catalog(ui: &mut Ui, s: &mut AppState) {
                             &mut s.lrts_quality,
                             &[(1, "标准（约 1.6 MB）"), (2, "高清"), (3, "极致")],
                         )
-                        .w(145);
+                        .w(if w > 1240. { 196 } else { 145 });
                     } else {
                         ui.select(
                             &mut s.xm_quality,
@@ -293,7 +207,7 @@ fn catalog(ui: &mut Ui, s: &mut AppState) {
                                 (4, "无损音质 VIP 专享"),
                             ],
                         )
-                        .w(145);
+                        .w(if w > 1240. { 196 } else { 145 });
                     }
                     let (a, b) = if lr {
                         (&mut s.lrts_range_start, &mut s.lrts_range_end)
@@ -398,7 +312,7 @@ fn catalog(ui: &mut Ui, s: &mut AppState) {
                 ui.close_dialog("qr")
             }
         });
-    let cols = (h - 268.).max(300.);
+    let cols = (h - 281.).max(300.);
     ui.row().w_fill().h(cols).gap(12).children(|ui| {
         let n = match page {
             Lrts => s.lrts_results.len(),
@@ -408,7 +322,7 @@ fn catalog(ui: &mut Ui, s: &mut AppState) {
         ui.column()
             .w((w - 270.) * 0.336)
             .h_fill()
-            .bg(t.surface)
+            .bg(t.surface.alpha(if t.is_dark() { 0.52 } else { 0.75 }))
             .border(1, t.border)
             .rounded(14)
             .p(14)
@@ -466,7 +380,7 @@ fn catalog(ui: &mut Ui, s: &mut AppState) {
             });
         ui.column()
             .fill()
-            .bg(t.surface)
+            .bg(t.surface.alpha(if t.is_dark() { 0.52 } else { 0.75 }))
             .rounded(14)
             .border(1, t.border)
             .p(14)
@@ -518,7 +432,14 @@ fn catalog(ui: &mut Ui, s: &mut AppState) {
                             .clicked()
                     }
                 });
-                ui.text(status).muted().text_size(12).truncate();
+                ui.text(if status == "就绪" || status.is_empty() {
+                    "每页 50 集 · 表头点击排序 · Shift+滚轮横向滚动"
+                } else {
+                    status
+                })
+                .muted()
+                .text_size(12)
+                .truncate();
                 if toggle {
                     s.toggle_bookshelf(
                         key,
@@ -729,7 +650,7 @@ fn overview(ui: &mut Ui, s: &mut AppState) {
                 .column()
                 .fill()
                 .rounded(16)
-                .bg(t.surface)
+                .bg(t.surface.alpha(if t.is_dark() { 0.52 } else { 0.75 }))
                 .border(1, t.border)
                 .p(14)
                 .justify_between()
@@ -772,7 +693,7 @@ fn overview(ui: &mut Ui, s: &mut AppState) {
         }
     });
     ui.row().w_fill().h((h-242.).max(350.)).gap(12).children(|ui|{
- ui.column().fill().bg(t.surface).border(1,t.border).rounded(15).gap(14).p(14).children(|ui|{
+ ui.column().fill().bg(t.surface.alpha(if t.is_dark(){0.52}else{0.75})).border(1,t.border).rounded(15).gap(14).p(14).children(|ui|{
  ui.row().w_fill().gap(8).children(|ui|{
  for(tab,name) in [(Recent,"最近下载"),(QuickPlatforms,"平台直达"),(Tips,"快捷说明")]{
  let b=ui.button(name);if(if tab==s.overview_tab{b.primary()}else{b}).clicked(){s.overview_tab=tab}
@@ -799,7 +720,7 @@ fn overview(ui: &mut Ui, s: &mut AppState) {
  ui.row().w_fill().gap(3).children(|ui|{for(i,c)in colors.iter().enumerate(){let fraction=if total==0{[0.28,0.18,0.54][i]}else{counts[i] as f32/total as f32};ui.column().w(((w-260.)*0.395-40.)*fraction).h(12).rounded(8).bg(Color::hex(*c)).children(|_|{});}});
  ui.row().w_fill().justify_between().children(|ui|{for(i,n) in ["懒人听书","喜马拉雅","起点听书"].iter().enumerate(){ui.text(format!("● {n} ({})",counts[i])).text_size(11);}});
  });
- ui.column().fill().p(14).gap(12).bg(t.surface).rounded(15).border(1,t.border).children(|ui|{
+ ui.column().fill().p(14).gap(12).bg(t.surface.alpha(if t.is_dark(){0.52}else{0.75})).rounded(15).border(1,t.border).children(|ui|{
  heading(ui,"外观与快捷控制台");
  ui.text("随时切换浅色或暗色、自定义图片背景，或调整玻璃模糊与透明度。").muted().text_size(12);
  ui.row().w_fill().gap(8).children(|ui|{
@@ -821,7 +742,7 @@ fn panel(ui: &mut Ui, draw: impl FnOnce(&mut Ui)) {
         .w_fill()
         .rounded(10)
         .border(1, t.border)
-        .bg(t.surface)
+        .bg(t.surface.alpha(if t.is_dark() { 0.52 } else { 0.75 }))
         .p(14)
         .gap(12)
         .shadow_sm()
@@ -829,7 +750,7 @@ fn panel(ui: &mut Ui, draw: impl FnOnce(&mut Ui)) {
 }
 pub fn preferences(ui: &mut Ui, s: &mut AppState) {
     use state::SettingsCategory::*;
-    ui.column().w(190).gap(8).children(|ui| {
+    ui.column().w(190).h_fill().gap(8).children(|ui| {
         heading(ui, "系统设置");
         for (cat, label) in [
             (General, "通用设置"),
@@ -1020,4 +941,410 @@ pub fn preferences(ui: &mut Ui, s: &mut AppState) {
                 ui.text(&s.update_status);
             }
         });
+}
+
+fn login(ui: &mut Ui, s: &mut AppState) {
+    let fields_height = (ui.window_size().1 - 470.).max(150.);
+    let t = ui.theme();
+    panel(ui, |ui| {
+        ui.row().w_fill().items_center().gap(6).children(|ui| {
+            for p in login_config::LoginConfigPlatform::ALL {
+                let b = ui.button(p.label()).small();
+                if (if p == s.login_cfg_platform {
+                    b.primary()
+                } else {
+                    b
+                })
+                .clicked()
+                {
+                    s.switch_login_config_platform(p);
+                    s.login_cfg_smart_input.clear()
+                }
+            }
+            if ui.window_size().0 > 1230. {
+                ui.column().fill().children(|_| {});
+                ui.text(s.login_cfg_platform.target_file_label())
+                    .text_size(11)
+                    .muted();
+            }
+        });
+    });
+    panel(ui, |ui| {
+        ui.row().w_fill().items_center().gap(8).children(|ui| {
+            ui.text("智能解析（粘贴后自动填充下方键值对）").font_bold();
+            ui.column().fill().children(|_| {});
+            if ui.button("清空").small().clicked() {
+                s.login_cfg_smart_input.clear()
+            }
+            if ui
+                .button("智能解析")
+                .small()
+                .primary()
+                .icon(I::Sparkle)
+                .clicked()
+            {
+                s.run_login_config_smart_parse()
+            }
+        });
+        ui.text("支持粘贴 JSON、请求头、URL 或 Cookie。")
+            .text_size(12)
+            .muted();
+        ui.text_input(&mut s.login_cfg_smart_input)
+            .multiline(3)
+            .w_fill()
+            .placeholder("在此粘贴内容，然后点击「智能解析」…");
+    });
+    panel(ui, |ui| {
+        ui.row()
+            .w_fill()
+            .items_center()
+            .justify_between()
+            .children(|ui| {
+                ui.text(format!(
+                    "JSON 键值对配置（共 {} 项）",
+                    s.login_cfg_fields.len()
+                ))
+                .font_bold();
+                if ui.button("重新加载").small().clicked() {
+                    s.reload_login_config_fields()
+                }
+            });
+        ui.scroll().w_fill().h(fields_height).gap(7).children(|ui| {
+            for (spec, v) in s
+                .login_cfg_platform
+                .fields()
+                .iter()
+                .zip(&mut s.login_cfg_fields)
+            {
+                ui.row()
+                    .w_fill()
+                    .gap(10)
+                    .p(5)
+                    .items_center()
+                    .bg(t.muted)
+                    .rounded(7)
+                    .children(|ui| {
+                        ui.column().w(265).children(|ui| {
+                            ui.text(spec.display_label()).truncate();
+                        });
+                        ui.column().fill().children(|ui| {
+                            ui.text_input(v).w_fill().placeholder(spec.placeholder);
+                        });
+                    });
+            }
+        });
+    });
+    ui.row().w_fill().gap(8).items_center().children(|ui| {
+        ui.column().fill().children(|ui| {
+            ui.text(&s.login_cfg_status).muted().truncate();
+        });
+        if ui.button("打开目标 JSON").clicked() {
+            let path = s.login_cfg_platform.target_file_path();
+            if path.is_file() {
+                let _ = std::process::Command::new("notepad.exe").arg(path).spawn();
+            } else {
+                s.push_toast_now("请先保存配置")
+            }
+        }
+        if ui.button("保存并应用 JSON").primary().clicked() {
+            s.save_login_config()
+        }
+    });
+}
+fn manual(ui: &mut Ui, s: &mut AppState) {
+    use GuideDoc::*;
+    let t = ui.theme();
+    let h = ui.window_size().1 - 85.;
+    ui.row().w_fill().h(h).gap(12).children(|ui| {
+        ui.column()
+            .w(236)
+            .h_fill()
+            .bg(t.surface.alpha(if t.is_dark() { 0.52 } else { 0.75 }))
+            .border(1, t.border)
+            .rounded(15)
+            .p(12)
+            .gap(10)
+            .children(|ui| {
+                ui.row().w_fill().justify_between().children(|ui| {
+                    ui.text("使用说明目录").font_bold();
+                    ui.text("Markdown").muted().text_size(11);
+                });
+                ui.scroll().fill().gap(3).children(|ui| {
+                    for (name, docs) in [
+                        ("快速入门", &[QuickStart, SoftwareUsage, BookshelfAndUi][..]),
+                        ("手动抓包", &[LrtsManualSniff, XmManualSniff, QdManualSniff]),
+                        ("AI 辅助抓包", &[LrtsAiSniff, XmAiSniff, QdAiSniff]),
+                        (
+                            "常见问题",
+                            &[FaqLrts, FaqXimalaya, FaqQidian, FaqFfmpeg, FaqGeneral],
+                        ),
+                        ("进阶与快捷键", &[Shortcuts]),
+                    ] {
+                        let closed = s.guide_collapsed.contains(name);
+                        if ui
+                            .button(name)
+                            .small()
+                            .ghost()
+                            .icon(if closed {
+                                I::ChevronRight
+                            } else {
+                                I::ChevronDown
+                            })
+                            .clicked()
+                        {
+                            s.toggle_guide_group(name)
+                        }
+                        if !closed {
+                            for &d in docs {
+                                let b = ui.button(d.title()).w_fill().small();
+                                if (if s.guide_doc == d {
+                                    b.primary()
+                                } else {
+                                    b.ghost()
+                                })
+                                .clicked()
+                                {
+                                    s.select_guide_doc(d)
+                                }
+                            }
+                        }
+                    }
+                });
+                if ui
+                    .button("启动新手引导")
+                    .icon(I::Sparkle)
+                    .primary()
+                    .w_fill()
+                    .clicked()
+                {
+                    s.start_onboarding()
+                }
+            });
+        ui.column()
+            .fill()
+            .bg(t.surface.alpha(if t.is_dark() { 0.52 } else { 0.75 }))
+            .rounded(15)
+            .border(1, t.border)
+            .p(14)
+            .gap(10)
+            .children(|ui| {
+                let doc = s.guide_doc;
+                ui.row().w_fill().gap(6).items_center().children(|ui| {
+                    ui.column().fill().children(|ui| {
+                        ui.text(doc.title()).font_bold().truncate();
+                    });
+                    if ui
+                        .button("登录配置")
+                        .aria_label("前往登录配置")
+                        .icon(I::Key)
+                        .small()
+                        .clicked()
+                    {
+                        s.open_login_config(None)
+                    }
+                    if ui.button("复制 Markdown 文档").small().clicked() {
+                        ui.copy_text(doc.load_markdown())
+                    }
+                });
+                ui.scroll().fill().gap(7).children(|ui| {
+                    for line in doc.load_markdown().lines() {
+                        let l = line.trim();
+                        if l.is_empty() {
+                            continue;
+                        }
+                        if let Some((_, path)) = guide::parse_md_image(l) {
+                            if let Some(img) = s.guide_images.get(&path) {
+                                let (w, h) = img.size();
+                                let width = (ui.window_size().0 - 580.).min(w as f32);
+                                ui.image(img).w(width).h(width * h as f32 / w as f32);
+                            }
+                        } else if l.starts_with('#') {
+                            heading(
+                                ui,
+                                &guide::strip_inline_md(l.trim_start_matches('#').trim()),
+                            );
+                        } else if !l.starts_with("```") {
+                            ui.text(guide::strip_inline_md(l)).selectable();
+                        }
+                    }
+                });
+            });
+    });
+}
+fn downloads(ui: &mut Ui, s: &mut AppState) {
+    use state::{DownloadFilter::*, DownloadSortKey};
+    let t = ui.theme();
+    let matches = |d: &crate::worker::DownloadTaskRecord, f| match f {
+        All => true,
+        Active => d.status == "下载中" || d.status.starts_with("转码"),
+        Done => d.status.starts_with("已完成"),
+        Failed => d.status.starts_with("失败"),
+    };
+    panel(ui, |ui| {
+        ui.row().w_fill().gap(5).items_center().children(|ui| {
+            heading(ui, "下载进度");
+            for (f, n) in [
+                (All, "全部"),
+                (Active, "进行中"),
+                (Done, "已完成"),
+                (Failed, "失败"),
+            ] {
+                let count = s.download_tasks.iter().filter(|d| matches(d, f)).count();
+                let b = ui.button(format!("{n} {count}")).small();
+                if (if f == s.download_filter {
+                    b.primary()
+                } else {
+                    b
+                })
+                .clicked()
+                {
+                    s.download_filter = f
+                }
+            }
+            ui.column().fill().children(|_| {});
+            if ui.button("全部收起").small().clicked() {
+                s.set_all_download_albums_collapsed(true)
+            }
+            if ui.button("全部展开").small().clicked() {
+                s.set_all_download_albums_collapsed(false)
+            }
+            if ui.button("重试失败").small().clicked() {
+                s.retry_all_failed_downloads()
+            }
+            if ui.button("打开目录").small().clicked() {
+                s.open_download_dir("", ui)
+            }
+        });
+    });
+    panel(ui, |ui| {
+        heading(ui, "专辑下载队列");
+        let mut groups = Vec::new();
+        let mut index = std::collections::HashMap::new();
+        for (i, d) in s
+            .download_tasks
+            .iter()
+            .enumerate()
+            .filter(|(_, d)| matches(d, s.download_filter))
+        {
+            let slot = *index.entry(d.album_key.clone()).or_insert_with(|| {
+                groups.push(Vec::new());
+                groups.len() - 1
+            });
+            groups[slot].push(i);
+        }
+        if groups.is_empty() {
+            ui.text("暂无下载任务").muted();
+        }
+        for mut ids in groups {
+            let d = &s.download_tasks[ids[0]];
+            let name = d.album_title.clone();
+            let key = d.album_key.clone();
+            ui.row()
+                .w_fill()
+                .items_center()
+                .gap(8)
+                .p(6)
+                .rounded(8)
+                .bg(t.muted)
+                .children(|ui| {
+                    if ui
+                        .button(if s.collapsed_download_albums.contains(&key) {
+                            "展开"
+                        } else {
+                            "收起"
+                        })
+                        .small()
+                        .clicked()
+                    {
+                        s.toggle_download_album_collapsed(&key)
+                    }
+                    ui.column().fill().children(|ui| {
+                        ui.text(&name).font_bold().truncate();
+                    });
+                    ui.text(format!("{} 集", ids.len())).muted();
+                    if ui
+                        .button(if s.worker.is_album_download_paused(&key) {
+                            "继续"
+                        } else {
+                            "暂停"
+                        })
+                        .small()
+                        .clicked()
+                    {
+                        s.toggle_album_download_pause(&key)
+                    }
+                    if ui.button("停止").small().clicked() {
+                        s.stop_album_download(&key)
+                    }
+                    if ui.button("打开目录").small().clicked() {
+                        s.open_download_dir(&name, ui)
+                    }
+                });
+            if s.collapsed_download_albums.contains(&key) {
+                continue;
+            }
+            ui.row().w_fill().items_center().gap(6).children(|ui| {
+                for (sort, n) in [
+                    (DownloadSortKey::Id, "序号"),
+                    (DownloadSortKey::Duration, "时长"),
+                    (DownloadSortKey::Size, "大小"),
+                    (DownloadSortKey::Status, "状态"),
+                ] {
+                    if ui.button(n).small().ghost().clicked() {
+                        s.toggle_download_sort(sort)
+                    }
+                    if sort == DownloadSortKey::Id {
+                        ui.column().fill().children(|ui| {
+                            ui.text("标题").muted();
+                        });
+                    }
+                }
+                ui.text("操作   ");
+            });
+            ids.sort_by(|&a, &b| {
+                let (x, y) = (&s.download_tasks[a], &s.download_tasks[b]);
+                match s.download_sort_key {
+                    DownloadSortKey::Order => a.cmp(&b),
+                    DownloadSortKey::Id => x.section.cmp(&y.section),
+                    DownloadSortKey::Size => x.total_bytes.cmp(&y.total_bytes),
+                    DownloadSortKey::Duration => x.duration_sec.cmp(&y.duration_sec),
+                    DownloadSortKey::Status => x.status.cmp(&y.status),
+                }
+            });
+            if !s.download_sort_asc {
+                ids.reverse()
+            }
+            for i in ids {
+                let d = &s.download_tasks[i];
+                let mut retry = false;
+                ui.row().w_fill().items_center().gap(10).children(|ui| {
+                    ui.text(format!("#{:04}", d.section)).muted();
+                    ui.column().fill().children(|ui| {
+                        ui.text(&d.track_title).truncate();
+                    });
+                    ui.text(crate::player::format_seconds(d.duration_sec as f64))
+                        .muted();
+                    ui.text(format!("{:.1} MB", d.total_bytes as f64 / 1048576.))
+                        .muted();
+                    ui.text(&d.status).text_color(if matches(d, Done) {
+                        Color::hex(0x42b888)
+                    } else {
+                        t.foreground
+                    });
+                    retry = ui
+                        .button("重试")
+                        .small()
+                        .disabled(!matches(d, Failed))
+                        .clicked();
+                });
+                if !d.error_msg.is_empty() {
+                    ui.text(&d.error_msg).muted();
+                }
+                if retry {
+                    let key = d.key.clone();
+                    s.retry_download_task(&key)
+                }
+            }
+        }
+    });
 }

@@ -85,7 +85,7 @@ impl GuideDoc {
     }
 }
 
-fn strip_inline_md(line: &str) -> String {
+pub(super) fn strip_inline_md(line: &str) -> String {
     line.replace("****", "\u{E000}")
         .replace("**", "")
         .replace('`', "")
@@ -93,7 +93,7 @@ fn strip_inline_md(line: &str) -> String {
 }
 
 /// 解析一行中的单个 Markdown 图片语法 `![alt](path)` 或 `![alt](<path>)`。
-fn parse_md_image(trimmed: &str) -> Option<(String, String)> {
+pub(super) fn parse_md_image(trimmed: &str) -> Option<(String, String)> {
     let start = trimmed.find("![")?;
     let rest = &trimmed[start + 2..];
     let alt_end = rest.find("](")?;

@@ -6,7 +6,7 @@ pub fn palette(dark: bool) -> Theme {
     let mut t = base.with_accent(col(0x353942, 0x494e59)).with_font_size(13);
     t.background = col(0xeaf3f5, 0x34363e);
     t.foreground = col(0x181a20, 0xfffdfa);
-    t.surface = col(0xfffdf9, 0x24262d).alpha(if dark { 0.48 } else { 0.68 });
+    t.surface = col(0xf8f9fb, 0x202328).alpha(if dark { 0.98 } else { 0.99 });
     t.muted = col(0xffffff, 0xffffff).alpha(if dark { 0.085 } else { 0.48 });
     t.muted_foreground = col(0x4a6176, 0xafbbcf);
     t.border = col(0x315575, 0xffffff).alpha(if dark { 0.20 } else { 0.19 });
@@ -22,18 +22,6 @@ pub fn palette(dark: bool) -> Theme {
     t.font_size_heading = 18.;
     t
 }
-pub fn film(dark: bool) -> Gradient {
-    let c = Color::hex(0xffffff);
-    if dark {
-        Gradient::linear(135., c.alpha(0.04), c.alpha(0.04)).via(c.alpha(0.065))
-    } else {
-        Gradient::linear(135., c.alpha(0.62), c.alpha(0.39))
-    }
-}
-pub fn rim(dark: bool) -> Color {
-    Color::hex(0xffffff).alpha(if dark { 0.25 } else { 0.82 })
-}
-
 // Smooth lattice noise creates a continuous backdrop behind all panes.
 fn hash(x: u32, y: u32) -> f32 {
     let n = x
@@ -186,20 +174,28 @@ impl Scene {
             if !ui.is_dialog_open("prefs") {
                 ui.open_dialog("prefs")
             }
-            ui.dialog("prefs")
-                .w((w - 36.).min(1140.))
-                .title("系统设置")
-                .children(|ui| {
-                    ui.row()
-                        .w_fill()
-                        .h((h - 120.).min(574.))
-                        .gap(16)
-                        .children(|ui| ui::preferences(ui, s));
-                    if ui.button("关闭设置").clicked() {
+            ui.dialog("prefs").w((w - 36.).min(1140.)).children(|ui| {
+                ui.row().w_fill().items_center().gap(12).children(|ui| {
+                    let accent = ui.theme().ring;
+                    ui.text("系统设置").font_bold().text_size(16);
+                    ui.text(if s.config.glass_material == "liquid_glass" {
+                        "3D 液态玻璃"
+                    } else {
+                        "亚克力磨砂"
+                    })
+                    .text_color(accent);
+                    ui.column().fill().children(|_| {});
+                    if tool(ui, "关闭设置", I::Close) {
                         ui.close_dialog("prefs");
-                        s.settings_open = false
+                        s.settings_open = false;
                     }
                 });
+                ui.row()
+                    .w_fill()
+                    .h((h - 165.).min(574.))
+                    .gap(16)
+                    .children(|ui| ui::preferences(ui, s));
+            });
         }
     }
 }
