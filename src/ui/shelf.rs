@@ -1,5 +1,5 @@
-use cpui::Gradient;
 use super::*;
+use cpui::Gradient;
 pub fn show(ui: &mut Ui, s: &mut AppState) {
     let t = ui.theme();
     let (w, h) = ui.window_size();
@@ -7,7 +7,7 @@ pub fn show(ui: &mut Ui, s: &mut AppState) {
         .w_fill()
         .h((h - if s.local_tracks.is_empty() { 78. } else { 163. }).max(380.))
         .rounded(15)
-        .bg(t.surface.alpha(if t.is_dark(){0.52}else{0.75}))
+        .bg(t.surface.alpha(if t.is_dark() { 0.52 } else { 0.75 }))
         .border(1, t.border)
         .p(16)
         .gap(14)
@@ -141,7 +141,10 @@ pub fn show(ui: &mut Ui, s: &mut AppState) {
                     let cfg = &s.config.bookshelf_settings;
                     let display = grid || b.pose == "display";
                     let flat = !grid && b.pose == "flat";
-                    let height = b.custom_height.unwrap_or(cfg.book_height + ((i*37%19)as f32-9.)).clamp(110., 260.);
+                    let height = b
+                        .custom_height
+                        .unwrap_or(cfg.book_height + ((i * 37 % 19) as f32 - 9.))
+                        .clamp(110., 260.);
                     let width = if flat {
                         height
                     } else if display {
@@ -173,7 +176,8 @@ pub fn show(ui: &mut Ui, s: &mut AppState) {
                                 for (i, width, height, display, flat) in row {
                                     let b = s.config.bookshelf[i].clone();
                                     let key = cover_cache_key(&b.platform, &b.album_id);
-                                    let cover_img = s.book_covers.get(&key).cloned();let cover=cover_img.as_ref();
+                                    let cover_img = s.book_covers.get(&key).cloned();
+                                    let cover = cover_img.as_ref();
                                     if list {
                                         ui.row()
                                             .w_fill()

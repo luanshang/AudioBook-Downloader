@@ -8,7 +8,7 @@ A Windows audiobook manager built with Rust and CPUI. Playback uses Windows Medi
 
 ## Previous release preview
 
-The screenshots and feature list describe earlier installers. The CPUI build uses a list bookshelf and does not include the 3D shelf, motion wallpapers or glass controls.
+The screenshots and feature list describe earlier installers. The CPUI build supports spine, grid and list views, animated gradients and image backgrounds. Book tilts, video backgrounds and native blur still differ from the previous release.
 
 ### 1. 3D Realistic Bookshelf · Hover Pull-Out, Local Import & Custom Spines
 > Switch between Realistic 3D, Cover Grid, and List views; 60fps hover pull-out, drag-and-drop reordering, 5 per-book poses, and one-click local audiobook folder import.

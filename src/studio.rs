@@ -123,6 +123,15 @@ fn tool(ui: &mut Ui, name: &str, icon: I) -> bool {
 }
 impl Scene {
     pub fn draw(&mut self, ui: &mut Ui, s: &mut AppState) {
+        if !s.show_disclaimer_modal && !s.settings_open && !s.xm_login_open {
+            for action in ui::state::ShortcutAction::LOCAL {
+                let key = s.shortcut_code(action).replace("+", "-");
+                if cpui::Shortcut::parse(&key).is_some_and(|chord| ui.shortcut_pressed(chord)) {
+                    s.trigger_shortcut_action(action, ui);
+                    break;
+                }
+            }
+        }
         let styled = |dark| {
             let mut t = palette(dark);
             if let Some(&c) =

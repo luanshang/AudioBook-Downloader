@@ -692,7 +692,7 @@ fn overview(ui: &mut Ui, s: &mut AppState) {
             }
         }
     });
-    ui.row().w_fill().h((h-242.).max(350.)).gap(12).children(|ui|{
+    ui.row().w_fill().h((h-250.).max(350.)).gap(12).children(|ui|{
  ui.column().fill().bg(t.surface.alpha(if t.is_dark(){0.52}else{0.75})).border(1,t.border).rounded(15).gap(14).p(14).children(|ui|{
  ui.row().w_fill().gap(8).children(|ui|{
  for(tab,name) in [(Recent,"最近下载"),(QuickPlatforms,"平台直达"),(Tips,"快捷说明")]{
@@ -896,11 +896,38 @@ pub fn preferences(ui: &mut Ui, s: &mut AppState) {
                     .into_iter()
                     .chain(state::ShortcutAction::LOCAL)
                 {
-                    ui.text(format!(
-                        "{}    {}",
-                        a.label(),
-                        state::format_shortcut_label(s.shortcut_code(a))
-                    ));
+                    ui.row().w_fill().items_center().gap(8).children(|ui| {
+                        ui.column().fill().children(|ui| {
+                            ui.text(a.label()).font_bold();
+                            ui.text(a.desc()).muted().text_size(11);
+                        });
+                        if s.recording_shortcut == Some(a) {
+                            ui.text_input(&mut s.shortcut_draft)
+                                .w(170)
+                                .placeholder("Ctrl+Alt+Space");
+                            if ui.button("绑定").clicked() {
+                                let draft = s.shortcut_draft.trim().to_owned();
+                                if !a.is_global()
+                                    && !draft.is_empty()
+                                    && cpui::Shortcut::parse(&draft.replace("+", "-")).is_none()
+                                {
+                                    s.push_toast_now("无法识别快捷键")
+                                } else {
+                                    s.set_shortcut(a, draft)
+                                }
+                            }
+                            if ui.button("取消").clicked() {
+                                s.recording_shortcut = None
+                            }
+                        } else if ui
+                            .button(state::format_shortcut_label(s.shortcut_code(a)))
+                            .w(175)
+                            .clicked()
+                        {
+                            s.shortcut_draft = s.shortcut_code(a).to_owned();
+                            s.recording_shortcut = Some(a)
+                        }
+                    });
                 }
                 if ui.button("恢复默认").clicked() {
                     s.reset_shortcuts()
@@ -1032,7 +1059,7 @@ fn login(ui: &mut Ui, s: &mut AppState) {
 fn manual(ui: &mut Ui, s: &mut AppState) {
     use GuideDoc::*;
     let t = ui.theme();
-    let h = ui.window_size().1 - 85.;
+    let h = ui.window_size().1 - 88.;
     ui.row().w_fill().h(h).gap(12).children(|ui| {
         ui.column()
             .w(236)

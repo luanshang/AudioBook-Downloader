@@ -60,6 +60,28 @@ mod tests {
         check_frame(1420, 860, true);
         check_frame(1100, 660, false);
     }
+    #[test]
+    fn first_launch_dialog() {
+        let mut state = AppState::new();
+        state.show_disclaimer_modal = true;
+        state.config.onboarding_done = false;
+        let mut h = Harness::with(
+            Setup::new().size(1100, 660),
+            Desktop {
+                scene: Default::default(),
+                state,
+                start: Some(std::time::Instant::now()),
+            },
+        );
+        h.settle();
+        h.click(Role::Button, "我已阅读并同意");
+        h.settle();
+        assert!(!h.app.state.show_disclaimer_modal);
+        assert!(h.app.state.show_onboarding);
+        h.click(Role::Button, "结束引导");
+        h.settle();
+        assert!(!h.app.state.show_onboarding);
+    }
     fn check_frame(width: u32, height: u32, dark: bool) {
         let mut state = AppState::new();
         state.show_disclaimer_modal = false;
