@@ -137,7 +137,12 @@ mod tests {
                         title: (*title).to_string(),
                         subtitle: "精品有声书".to_string(),
                         added_at: "2026-12-09".to_string(),
-                        pose: "upright".to_string(),
+                        pose: match i {
+                            5 => "lean_left",
+                            8 => "lean_right",
+                            _ => "upright",
+                        }
+                        .to_string(),
                         cover_url: String::new(),
                         cover_local_path: String::new(),
                         spine_url: String::new(),
@@ -183,6 +188,44 @@ mod tests {
                 assert_eq!(h.app.state.page, page);
             }
             if std::env::var_os("AUDIOBOOK_PREVIEW").is_some() {
+                if page == Bookshelf && dark {
+                    let idle = h.snapshot().pixels.to_vec();
+                    h.move_to((420., 210.));
+                    for ms in [100, 200, 350, 500, 650, 800] {
+                        h.app.start = Some(
+                            std::time::Instant::now() - std::time::Duration::from_millis(ms + 5000),
+                        );
+                        h.frame();
+                    }
+                    assert_eq!(h.app.state.bookshelf_hovered, Some(2));
+                    let shot = h.snapshot();
+                    let bytes: Vec<u8> = shot
+                        .pixels
+                        .iter()
+                        .flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255])
+                        .collect();
+                    image::save_buffer(
+                        "target/pulled.png",
+                        &bytes,
+                        width,
+                        height,
+                        image::ColorType::Rgba8,
+                    )
+                    .unwrap();
+                    let mut changed = 0;
+                    for y in 146..430 {
+                        for x in 278..1050 {
+                            let n = y * width as usize + x;
+                            if idle[n] != shot.pixels[n] {
+                                assert!((390..444).contains(&x), "unexpected change at {x},{y}");
+                                changed += 1;
+                            }
+                        }
+                    }
+                    assert!(changed > 1000);
+                    h.move_to((1000., 220.));
+                    h.settle();
+                }
                 let im = h.snapshot();
                 let rgba: Vec<u8> = im
                     .pixels
