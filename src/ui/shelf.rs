@@ -1,3 +1,4 @@
+use cpui::Gradient;
 use super::*;
 pub fn show(ui: &mut Ui, s: &mut AppState) {
     let t = ui.theme();

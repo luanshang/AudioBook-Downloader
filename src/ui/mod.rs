@@ -209,242 +209,466 @@ pub fn content(ui: &mut Ui, s: &mut AppState) {
 }
 
 fn catalog(ui: &mut Ui, s: &mut AppState) {
+    use crate::worker::Platform;
+    use state::TrackSortField;
     let page = s.page;
-    heading(
-        ui,
-        match page {
-            Lrts => "懒人听书",
-            Ximalaya => "喜马拉雅",
-            _ => "起点听书",
-        },
-    );
-    ui.row().w_fill().gap(8).children(|ui| {
-        let input = match page {
-            Lrts => &mut s.lrts_search_input,
-            Ximalaya => &mut s.xm_url_input,
-            _ => &mut s.qd_search_input,
-        };
-        ui.text_input(input)
-            .w(400)
-            .placeholder("输入书名或专辑关键词");
-        if ui.button("搜索").primary().clicked() {
-            match page {
-                Lrts => s.lrts_do_search(false),
-                Ximalaya => s.xm_do_parse(false),
-                _ => s.qd_do_search(false),
-            }
-        }
-        if ui.button("重新获取").clicked() {
-            match page {
-                Lrts => s.lrts_refetch_all(),
-                Ximalaya => s.xm_refetch_album(),
-                _ => s.qd_refetch_book(),
-            }
-        }
-        if page == Ximalaya && ui.button("扫码登录").clicked() {
-            s.xm_open_login();
-            s.xm_switch_login_tab(XimalayaLoginTab::PcQr)
-        }
-    });
-    if page == Ximalaya && s.xm_login_open {
-        if let Some(qr) = &s.xm_qr_image {
-            ui.image(qr).w(200).h(200);
-        }
-        ui.text(&s.xm_qr_status);
-        if ui.button("刷新二维码").clicked() {
-            s.xm_refresh_qr()
-        }
-        if ui.button("关闭登录").clicked() {
-            s.xm_close_login()
-        }
-    }
-    let (status, platform, id, title, cover, n) = match page {
+    let lr = page == Lrts;
+    let xm = page == Ximalaya;
+    let qd = page == Qidian;
+    let (w, h) = ui.window_size();
+    let t = ui.theme();
+    let (platform, name, tag) = match page {
         Lrts => (
-            &s.lrts_status,
-            "lrts",
-            &s.lrts_album_id,
-            &s.lrts_album_title,
-            &s.lrts_album_cover,
-            s.lrts_results.len(),
+            Platform::Lrts,
+            "懒人听书",
+            if s.config.lrts_mode == "wechat" {
+                "微信模式"
+            } else {
+                "App 模式"
+            },
         ),
         Ximalaya => (
-            &s.xm_status,
-            "ximalaya",
-            &s.xm_album_id,
-            &s.xm_album_title,
-            &s.xm_album_cover,
-            s.xm_results.len(),
+            Platform::Ximalaya,
+            "喜马拉雅",
+            if s.xm_user_name.is_empty() {
+                "未登录"
+            } else {
+                "已登录"
+            },
         ),
         _ => (
-            &s.qd_status,
-            "qidian",
-            &s.qd_current_adid,
-            &s.qd_current_title,
-            &s.qd_current_cover,
-            s.qd_books.len(),
+            Platform::Qidian,
+            "起点听书",
+            if s.config.qidian_cookie.is_empty() {
+                "未登录"
+            } else {
+                "已登录"
+            },
         ),
     };
-    ui.text(status).muted();
-    if !id.is_empty() {
-        heading(ui, title);
-        if ui
-            .button(if s.is_in_bookshelf(platform, id) {
-                "移出书架"
-            } else {
-                "加入书架"
-            })
-            .clicked()
-        {
-            s.toggle_bookshelf(
-                platform,
-                id.clone(),
-                title.clone(),
-                String::new(),
-                cover.clone(),
-            );
-        }
-    }
-    if n > 0 {
-        ui.scroll().w_fill().h(150).gap(4).children(|ui| {
-            for i in 0..n {
-                let label = match page {
-                    Lrts => &s.lrts_results[i].title,
-                    Ximalaya => &s.xm_results[i].title,
-                    _ => &s.qd_books[i].title,
-                };
-                if ui.button(label).ghost().clicked() {
-                    match page {
-                        Lrts => s.lrts_select_book(i),
-                        Ximalaya => s.xm_select_album(i),
-                        _ => s.qd_select_book(i),
+    ui.column()
+        .w_fill()
+        .rounded(14)
+        .border(1, t.border)
+        .bg(t.surface)
+        .p(10)
+        .gap(7)
+        .children(|ui| {
+            ui.row().w_fill().items_center().gap(6).children(|ui| {
+                heading(ui, name);
+                if w > 1170. {
+                    ui.text(tag).muted().text_size(11);
+                }
+                if ui.button("用户登录").small().clicked() {
+                    if xm {
+                        s.xm_open_login();
+                        s.xm_switch_login_tab(XimalayaLoginTab::PcQr);
+                        ui.open_dialog("qr")
+                    } else {
+                        s.open_login_config(Some(if lr {
+                            login_config::LoginConfigPlatform::LrtsApp
+                        } else {
+                            login_config::LoginConfigPlatform::QidianApp
+                        }))
+                    }
+                }
+                if ui.button("打开下载目录").small().clicked() {
+                    s.open_download_dir("", ui)
+                }
+                ui.column().fill().children(|_| {});
+                if !qd {
+                    if lr {
+                        ui.select(
+                            &mut s.lrts_quality,
+                            &[(1, "标准（约 1.6 MB）"), (2, "高清"), (3, "极致")],
+                        )
+                        .w(145);
+                    } else {
+                        ui.select(
+                            &mut s.xm_quality,
+                            &[
+                                (1, "标准"),
+                                (2, "高清"),
+                                (3, "超高"),
+                                (4, "无损音质 VIP 专享"),
+                            ],
+                        )
+                        .w(145);
+                    }
+                    let (a, b) = if lr {
+                        (&mut s.lrts_range_start, &mut s.lrts_range_end)
+                    } else {
+                        (&mut s.xm_range_start, &mut s.xm_range_end)
                     };
-                    break;
+                    ui.text_input(a).w(72).placeholder("起始集");
+                    ui.text("~");
+                    ui.text_input(b).w(72).placeholder("结束集");
+                    if ui.button("分区下载").small().clicked() {
+                        if lr {
+                            s.lrts_download_range()
+                        } else {
+                            s.xm_download_range()
+                        }
+                    }
+                    if ui.button("全部下载").small().primary().clicked() {
+                        ui.open_dialog("all")
+                    }
                 }
-            }
-        });
-    }
-    if page != Qidian {
-        let lr = page == Lrts;
-        ui.row().gap(8).children(|ui| {
-            let q = if lr {
-                &mut s.lrts_quality
-            } else {
-                &mut s.xm_quality
-            };
-            for (i, label) in ["标准", "高清", "超高", "无损"]
-                .iter()
-                .take(if lr { 3 } else { 4 })
-                .enumerate()
-            {
-                let b = ui.button(label);
-                if (if *q == i as i32 + 1 {
-                    b.primary()
-                } else {
-                    b.ghost()
-                })
-                .clicked()
+            });
+            ui.row().w_fill().gap(8).children(|ui| {
+                ui.column().fill().children(|ui| {
+                    let input = match page {
+                        Lrts => &mut s.lrts_search_input,
+                        Ximalaya => &mut s.xm_url_input,
+                        _ => &mut s.qd_search_input,
+                    };
+                    ui.text_input(input).w_fill().placeholder(if xm {
+                        "输入书名关键词搜索，或粘贴专辑网址 / ID"
+                    } else {
+                        "输入书名、演播者或关键词…"
+                    });
+                });
+                if xm && ui.button("免登录搜索").clicked() {
+                    s.xm_do_guest_search()
+                }
+                if ui
+                    .button(if xm {
+                        "搜索 / 解析"
+                    } else {
+                        "搜索（缓存）"
+                    })
+                    .primary()
+                    .clicked()
                 {
-                    *q = i as i32 + 1
+                    match page {
+                        Lrts => s.lrts_do_search(false),
+                        Ximalaya => s.xm_do_parse(false),
+                        _ => s.qd_do_search(false),
+                    }
                 }
-            }
-            if ui.button("更新章节").clicked() {
-                if lr {
-                    s.lrts_update_episodes()
-                } else {
-                    s.xm_update_episodes()
+                if ui.button("重新搜索").clicked() {
+                    match page {
+                        Lrts => s.lrts_do_search(true),
+                        Ximalaya => s.xm_do_parse(true),
+                        _ => s.qd_do_search(true),
+                    }
                 }
-            }
-            if ui.button("下载选中").clicked() {
-                if lr {
-                    s.lrts_download_selected()
-                } else {
-                    s.xm_download_selected()
-                }
-            }
-            if ui.button("下载全集").clicked() {
-                if lr {
-                    s.lrts_download_all()
-                } else {
-                    s.xm_download_all()
-                }
-            }
+            });
         });
-        ui.row().gap(8).children(|ui| {
-            let (a, b) = if lr {
-                (&mut s.lrts_range_start, &mut s.lrts_range_end)
+    ui.dialog("all").title("全部下载").w(420).children(|ui| {
+        ui.text("选择下载音质");
+        if lr {
+            ui.select(
+                &mut s.lrts_quality,
+                &[(1, "标准"), (2, "高清"), (3, "极致")],
+            )
+            .w_fill();
+        } else {
+            ui.select(
+                &mut s.xm_quality,
+                &[(1, "标准"), (2, "高清"), (3, "超高"), (4, "无损")],
+            )
+            .w_fill();
+        }
+        if ui.button("确认下载").primary().clicked() {
+            ui.close_dialog("all");
+            if lr {
+                s.lrts_download_all()
             } else {
-                (&mut s.xm_range_start, &mut s.xm_range_end)
-            };
-            ui.text_input(a).w(100).placeholder("起始集");
-            ui.text_input(b).w(100).placeholder("结束集");
-            if ui.button("下载区间").clicked() {
-                if lr {
-                    s.lrts_download_range()
-                } else {
-                    s.xm_download_range()
-                }
-            }
-        });
-    }
-    ui.row().gap(8).children(|ui| {
-        let total = match page {
-            Lrts => s.lrts_total_pages(),
-            Ximalaya => s.xm_total_pages(),
-            _ => s.qd_total_pages(),
-        }
-        .max(1);
-        let current = match page {
-            Lrts => &mut s.lrts_page,
-            Ximalaya => &mut s.xm_page,
-            _ => &mut s.qd_page,
-        };
-        if ui.button("上一页").disabled(*current <= 1).clicked() {
-            *current -= 1
-        }
-        ui.text(format!("{current} / {total}"));
-        if ui.button("下一页").disabled(*current >= total).clicked() {
-            *current += 1
-        }
-        if page != Qidian && ui.button("全选 / 取消本页").clicked() {
-            if page == Lrts {
-                s.lrts_toggle_page_checked()
-            } else {
-                s.xm_toggle_page_checked()
+                s.xm_download_all()
             }
         }
     });
-    let range = match page {
-        Lrts => s.lrts_page_range(),
-        Ximalaya => s.xm_page_range(),
-        _ => s.qd_page_range(),
-    };
-    for i in range {
-        ui.row().w_fill().items_center().gap(10).children(|ui| {
-            if ui.button("试听").clicked() {
-                match page {
-                    Lrts => s.lrts_play_track(i),
-                    Ximalaya => s.xm_play_track(i),
-                    _ => s.qd_play_chapter(i),
-                }
+    if ui.dialog_dismissed("qr") {
+        s.xm_close_login()
+    }
+    ui.dialog("qr")
+        .w(360)
+        .title("喜马拉雅扫码登录")
+        .children(|ui| {
+            if let Some(qr) = &s.xm_qr_image {
+                ui.image(qr).w(200).h(200);
             }
-            match page {
-                Lrts => {
-                    let t = &mut s.lrts_tracks[i];
-                    ui.checkbox(&mut t.checked, &t.title);
-                }
-                Ximalaya => {
-                    let t = &mut s.xm_tracks[i];
-                    ui.checkbox(&mut t.checked, &t.title);
-                }
-                _ => {
-                    ui.text(&s.qd_chapters[i].title);
-                }
+            ui.text(&s.xm_qr_status);
+            if ui.button("刷新二维码").clicked() {
+                s.xm_refresh_qr()
+            }
+            if ui.button("关闭登录").clicked() {
+                s.xm_close_login();
+                ui.close_dialog("qr")
             }
         });
-    }
+    let cols = (h - 268.).max(300.);
+    ui.row().w_fill().h(cols).gap(12).children(|ui| {
+        let n = match page {
+            Lrts => s.lrts_results.len(),
+            Ximalaya => s.xm_results.len(),
+            _ => s.qd_books.len(),
+        };
+        ui.column()
+            .w((w - 270.) * 0.336)
+            .h_fill()
+            .bg(t.surface)
+            .border(1, t.border)
+            .rounded(14)
+            .p(14)
+            .gap(10)
+            .children(|ui| {
+                heading(ui, if n > 0 { "搜索结果" } else { "专辑" });
+                if n == 0 {
+                    ui.text(if xm {
+                        "输入关键词搜索有声专辑，或粘贴专辑网址 / ID 解析"
+                    } else {
+                        "输入关键词搜索有声书或主播"
+                    })
+                    .muted();
+                }
+                ui.scroll().fill().gap(8).children(|ui| {
+                    for i in 0..n {
+                        let (label, id, key) = match page {
+                            Lrts => (&s.lrts_results[i].title, &s.lrts_results[i].book_id, "lrts"),
+                            Ximalaya => (
+                                &s.xm_results[i].title,
+                                &s.xm_results[i].album_id,
+                                "ximalaya",
+                            ),
+                            _ => (&s.qd_books[i].title, &s.qd_books[i].adid, "qidian"),
+                        };
+                        let (_, r) = ui
+                            .row()
+                            .w_fill()
+                            .p(8)
+                            .gap(10)
+                            .items_center()
+                            .rounded(9)
+                            .bg(t.muted)
+                            .hover(|a| a.border(1, t.border_strong))
+                            .children_with_response(|ui| {
+                                if let Some(img) = s.book_covers.get(&cover_cache_key(key, id)) {
+                                    ui.image(img).w(44).h(50);
+                                } else {
+                                    ui.icon(I::Headphones).size(28);
+                                }
+                                ui.column().fill().children(|ui| {
+                                    ui.text(label).font_bold();
+                                });
+                            });
+                        if r.clicked() {
+                            match page {
+                                Lrts => s.lrts_select_book(i),
+                                Ximalaya => s.xm_select_album(i),
+                                _ => s.qd_select_book(i),
+                            };
+                            break;
+                        }
+                    }
+                });
+            });
+        ui.column()
+            .fill()
+            .bg(t.surface)
+            .rounded(14)
+            .border(1, t.border)
+            .p(14)
+            .gap(9)
+            .children(|ui| {
+                let (key, id, title, cover, status) = match page {
+                    Lrts => (
+                        "lrts",
+                        &s.lrts_album_id,
+                        &s.lrts_album_title,
+                        &s.lrts_album_cover,
+                        &s.lrts_status,
+                    ),
+                    Ximalaya => (
+                        "ximalaya",
+                        &s.xm_album_id,
+                        &s.xm_album_title,
+                        &s.xm_album_cover,
+                        &s.xm_status,
+                    ),
+                    _ => (
+                        "qidian",
+                        &s.qd_current_adid,
+                        &s.qd_current_title,
+                        &s.qd_current_cover,
+                        &s.qd_status,
+                    ),
+                };
+                let mut toggle = false;
+                ui.row().w_fill().items_center().gap(6).children(|ui| {
+                    ui.column().fill().children(|ui| {
+                        ui.text(if title.is_empty() {
+                            "节目列表"
+                        } else {
+                            title
+                        })
+                        .font_bold()
+                        .text_size(16)
+                        .truncate();
+                    });
+                    if !id.is_empty() {
+                        toggle = ui
+                            .button(if s.is_in_bookshelf(key, id) {
+                                "移出书架"
+                            } else {
+                                "+ 加入书架"
+                            })
+                            .small()
+                            .clicked()
+                    }
+                });
+                ui.text(status).muted().text_size(12).truncate();
+                if toggle {
+                    s.toggle_bookshelf(
+                        key,
+                        id.clone(),
+                        title.clone(),
+                        String::new(),
+                        cover.clone(),
+                    );
+                }
+                let sorted = match page {
+                    Lrts => s.lrts_sorted_indices(),
+                    Ximalaya => s.xm_sorted_indices(),
+                    _ => s.qd_sorted_indices(),
+                };
+                let range = match page {
+                    Lrts => s.lrts_page_range(),
+                    Ximalaya => s.xm_page_range(),
+                    _ => s.qd_page_range(),
+                };
+                let visible = sorted.get(range).unwrap_or_default();
+                ui.row()
+                    .w_fill()
+                    .items_center()
+                    .bg(t.muted)
+                    .rounded(7)
+                    .gap(8)
+                    .children(|ui| {
+                        if !qd {
+                            let mut all = !visible.is_empty()
+                                && visible.iter().all(|&i| {
+                                    if lr {
+                                        s.lrts_tracks[i].checked
+                                    } else {
+                                        s.xm_tracks[i].checked
+                                    }
+                                });
+                            if ui.checkbox(&mut all, "").aria_label("全选本页").changed() {
+                                for &i in visible {
+                                    if lr {
+                                        s.lrts_tracks[i].checked = all
+                                    } else {
+                                        s.xm_tracks[i].checked = all
+                                    }
+                                }
+                            }
+                        }
+                        if ui.button("序号 ↕").small().ghost().clicked() {
+                            s.toggle_track_sort(platform, TrackSortField::Index)
+                        }
+                        ui.column().fill().children(|ui| {
+                            ui.text("标题");
+                        });
+                        if !qd && ui.button("时长 ↕").small().ghost().clicked() {
+                            s.toggle_track_sort(platform, TrackSortField::Duration)
+                        }
+                        ui.text("状态      ");
+                    });
+                ui.scroll().fill().gap(4).children(|ui| {
+                    if visible.is_empty() {
+                        ui.text("点击左侧专辑加载节目列表").muted();
+                    }
+                    for &i in visible {
+                        ui.row().w_fill().items_center().gap(8).children(|ui| {
+                            if lr {
+                                ui.checkbox(&mut s.lrts_tracks[i].checked, "")
+                                    .aria_label(format!("选择第{}集", i + 1));
+                            } else if xm {
+                                ui.checkbox(&mut s.xm_tracks[i].checked, "")
+                                    .aria_label(format!("选择第{}集", i + 1));
+                            }
+                            let (title, sec) = match page {
+                                Lrts => (&s.lrts_tracks[i].title, s.lrts_tracks[i].duration_sec),
+                                Ximalaya => (&s.xm_tracks[i].title, s.xm_tracks[i].duration_sec),
+                                _ => (&s.qd_chapters[i].title, 0),
+                            };
+                            ui.text(i + 1).muted();
+                            ui.column().fill().children(|ui| {
+                                ui.text(title).truncate();
+                            });
+                            if !qd {
+                                ui.text(crate::player::format_seconds(sec as f64)).muted();
+                            }
+                            if ui.button("试听").small().clicked() {
+                                match page {
+                                    Lrts => s.lrts_play_track(i),
+                                    Ximalaya => s.xm_play_track(i),
+                                    _ => s.qd_play_chapter(i),
+                                }
+                            }
+                        });
+                    }
+                });
+                ui.row().w_fill().items_center().gap(5).children(|ui| {
+                    let total = match page {
+                        Lrts => s.lrts_total_pages(),
+                        Ximalaya => s.xm_total_pages(),
+                        _ => s.qd_total_pages(),
+                    }
+                    .max(1);
+                    let current = match page {
+                        Lrts => &mut s.lrts_page,
+                        Ximalaya => &mut s.xm_page,
+                        _ => &mut s.qd_page,
+                    };
+                    if ui
+                        .button("上一页")
+                        .small()
+                        .disabled(*current <= 1)
+                        .clicked()
+                    {
+                        *current -= 1
+                    }
+                    ui.text(format!("{current} / {total}"));
+                    if ui
+                        .button("下一页")
+                        .small()
+                        .disabled(*current >= total)
+                        .clicked()
+                    {
+                        *current += 1
+                    }
+                    ui.column().fill().children(|_| {});
+                    if !qd {
+                        if ui.button("下载选中").small().primary().clicked() {
+                            if lr {
+                                s.lrts_download_selected()
+                            } else {
+                                s.xm_download_selected()
+                            }
+                        }
+                        if ui.button("更新集数").small().clicked() {
+                            if lr {
+                                s.lrts_update_episodes()
+                            } else {
+                                s.xm_update_episodes()
+                            }
+                        }
+                    }
+                    if ui.button("重新获取").small().clicked() {
+                        match page {
+                            Lrts => s.lrts_refetch_all(),
+                            Ximalaya => s.xm_refetch_album(),
+                            _ => s.qd_refetch_book(),
+                        }
+                    }
+                });
+            });
+    });
 }
-
-use cpui::{Color, Gradient, IconName as I};
+use cpui::{Color, IconName as I};
 
 fn overview(ui: &mut Ui, s: &mut AppState) {
     use state::OverviewTab::*;

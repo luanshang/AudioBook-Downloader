@@ -433,89 +433,146 @@ fn sidebar(ui: &mut Ui, s: &mut AppState) {
             });
         });
 }
+
 fn player(ui: &mut Ui, s: &mut AppState) {
-    let t = ui.theme();
-    let dark = t.is_dark();
-    ui.row()
+    ui.column()
         .w_fill()
-        .h(76)
-        .items_center()
-        .bg_gradient(film(dark))
-        .border(1, rim(dark))
-        .rounded(18)
-        .px(18)
-        .gap(8)
+        .h(88)
+        .gap(6)
+        .justify_center()
         .children(|ui| {
-            ui.column()
-                .w(44)
-                .h(44)
-                .center()
-                .rounded(12)
-                .bg(t.accent.alpha(0.17))
+            ui.row()
+                .w_fill()
+                .items_center()
+                .h(42)
+                .gap(8)
                 .children(|ui| {
-                    ui.icon(I::MusicNote).size(24).text_color(t.accent);
+                    ui.row().fill().items_center().gap(10).children(|ui| {
+                        ui.icon(I::MusicNote).size(16);
+                        ui.text(if s.player.title.is_empty() {
+                            "未播放"
+                        } else {
+                            &s.player.title
+                        })
+                        .font_bold()
+                        .truncate();
+                    });
+                    if tool(ui, "上一集", I::SkipBack) {
+                        s.step_active_track(-1)
+                    }
+                    let playing = s.player.is_playing;
+                    if ui
+                        .button(if playing { "暂停" } else { "播放" })
+                        .icon(if playing { I::Pause } else { I::Play })
+                        .primary()
+                        .clicked()
+                    {
+                        if s.player.title.is_empty() {
+                            match s.page {
+                                Lrts => s.lrts_play_relative(0),
+                                Ximalaya => s.xm_play_relative(0),
+                                Qidian => s.qd_play_relative(0),
+                                _ => s.local_play_relative(0),
+                            }
+                        } else {
+                            s.player.toggle()
+                        }
+                    }
+                    if tool(ui, "下一集", I::SkipForward) {
+                        s.step_active_track(1)
+                    }
+                    ui.row()
+                        .fill()
+                        .items_center()
+                        .justify_end()
+                        .gap(6)
+                        .children(|ui| {
+                            let queue = ui.button("播放列表").icon(I::List).small().response();
+                            ui.popover(&queue).children(|ui| {
+                                ui.row()
+                                    .w_fill()
+                                    .items_center()
+                                    .justify_between()
+                                    .children(|ui| {
+                                        heading_queue(ui);
+                                        if tool(ui, "关闭播放列表", I::Close) {
+                                            ui.close_popover()
+                                        }
+                                    });
+                                ui.scroll().w(360).h(320).gap(5).children(|ui| {
+                                    let n = match s.page {
+                                        Lrts => s.lrts_tracks.len(),
+                                        Ximalaya => s.xm_tracks.len(),
+                                        Qidian => s.qd_chapters.len(),
+                                        _ => s.local_tracks.len(),
+                                    };
+                                    if n == 0 {
+                                        ui.text("暂无节目").muted();
+                                    }
+                                    for i in 0..n {
+                                        let name = match s.page {
+                                            Lrts => &s.lrts_tracks[i].title,
+                                            Ximalaya => &s.xm_tracks[i].title,
+                                            Qidian => &s.qd_chapters[i].title,
+                                            _ => &s.local_tracks[i].title,
+                                        };
+                                        if ui
+                                            .button(format!("{}    {}", i + 1, name))
+                                            .ghost()
+                                            .w_fill()
+                                            .clicked()
+                                        {
+                                            match s.page {
+                                                Lrts => s.lrts_play_track(i),
+                                                Ximalaya => s.xm_play_track(i),
+                                                Qidian => s.qd_play_chapter(i),
+                                                _ => s.local_play_track(i),
+                                            }
+                                        }
+                                    }
+                                });
+                            });
+                            let p = &mut s.player;
+                            if ui.button(format!("{:.1}x", p.rate)).small().clicked() {
+                                p.cycle_rate();
+                                s.config.playback_rate = p.rate;
+                                s.worker.save_config_async(s.config.clone());
+                            }
+                            ui.icon(I::VolumeHigh).size(14);
+                            ui.text(format!("{:.0}%", p.volume * 100.)).text_size(11);
+                            let mut v = p.volume;
+                            if ui.slider(&mut v, 0.0..=1.0).w(88).changed() {
+                                p.set_volume(v)
+                            }
+                        });
                 });
-            ui.column().w(156).gap(3).children(|ui| {
-                ui.text(if s.player.title.is_empty() {
-                    "暂未播放"
-                } else {
-                    &s.player.title
-                })
-                .font_bold()
-                .truncate();
-                ui.text(format!(
-                    "{}  /  {}",
-                    format_seconds(s.player.position_sec),
-                    format_seconds(s.player.duration_sec)
-                ))
-                .muted()
-                .text_size(12);
-            });
-            if tool(ui, "上一集", I::SkipBack) {
-                s.step_active_track(-1)
-            }
-            let p = &mut s.player;
-            if tool(ui, "后退 15 秒", I::Rewind) {
-                p.seek(p.position_sec - 15.)
-            }
-            if ui
-                .button(if p.is_playing { "暂停" } else { "播放" })
-                .icon(if p.is_playing { I::Pause } else { I::Play })
-                .icon_only()
-                .tooltip("播放 / 暂停")
-                .primary()
-                .clicked()
-            {
-                p.toggle()
-            }
-            if tool(ui, "前进 15 秒", I::FastForward) {
-                p.seek(p.position_sec + 15.)
-            }
-            if tool(ui, "下一集", I::SkipForward) {
-                s.step_active_track(1)
-            }
-            let p = &mut s.player;
-            ui.column().fill().justify_center().px(10).children(|ui| {
-                let mut pos = p.position_sec as f32;
-                if ui
-                    .slider(&mut pos, 0.0..=(p.duration_sec as f32).max(1.))
-                    .w_fill()
-                    .changed()
-                {
-                    p.seek(pos as f64)
-                }
-            });
-            if ui.button(format!("{}×", p.rate)).ghost().clicked() {
-                p.cycle_rate();
-                s.config.playback_rate = p.rate;
-                s.worker.save_config_async(s.config.clone());
-            }
-            ui.icon(I::VolumeHigh).size(18);
-            let mut v = p.volume;
-            if ui.slider(&mut v, 0.0..=1.0).w(100).changed() {
-                p.set_volume(v)
-            }
+            ui.row()
+                .w_fill()
+                .items_center()
+                .justify_center()
+                .gap(10)
+                .children(|ui| {
+                    let p = &mut s.player;
+                    let mut pos = p.position_sec as f32;
+                    ui.text(format_seconds(p.position_sec))
+                        .text_size(11)
+                        .muted();
+                    let width = ui.window_size().0 * 0.45;
+                    if ui
+                        .slider(&mut pos, 0.0..=(p.duration_sec as f32).max(1.))
+                        .w(width)
+                        .changed()
+                    {
+                        p.seek(pos as f64)
+                    }
+                    ui.text(format_seconds(p.duration_sec))
+                        .text_size(11)
+                        .muted();
+                });
         });
+}
+fn heading_queue(ui: &mut Ui) {
+    ui.text("播放列表").font_bold();
 }
 pub const DISCLAIMER_SHORT: &str = "本软件仅提供网络资料检索、播放和下载工具。用户必须确保所有操作及下载内容合法合规，并自行承担因侵权、传播、商业使用、账号共享、第三方网站或网络服务引发的全部责任。下载内容仅限合法的学习交流用途，请尊重作者版权并支持原创。完整条款可在设置页面的“版权与免责声明”中查看。使用本软件即表示你已阅读并同意相关声明。";
 
