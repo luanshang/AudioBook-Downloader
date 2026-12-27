@@ -360,11 +360,6 @@ fn sidebar(ui: &mut Ui, s: &mut AppState) {
         .px(9)
         .pb(8)
         .gap(2)
-        .bg(if dark {
-            Color::hex(0x23252f).alpha((s.config.glass_opacity + 0.48).min(1.))
-        } else {
-            Color::hex(0xffffff).alpha((s.config.glass_opacity + 0.36).min(1.))
-        })
         .children(|ui| {
             ui.row()
                 .w_fill()
@@ -419,7 +414,12 @@ fn sidebar(ui: &mut Ui, s: &mut AppState) {
                             t.border.alpha(0.)
                         },
                     )
-                    .bg(if active { t.muted } else { t.muted.alpha(0.) })
+                    .bg(if active {
+                        t.muted
+                            .alpha((s.config.glass_opacity + 0.045).clamp(0.08, 0.7))
+                    } else {
+                        Color::hex(0).alpha(0.)
+                    })
                     .children(|ui| {
                         ui.row().fill().px(10).gap(9).items_center().children(|ui| {
                             ui.icon(icon).size(16).text_color(if color == 0 {
@@ -448,11 +448,6 @@ fn sidebar(ui: &mut Ui, s: &mut AppState) {
             }
             ui.column()
                 .w_fill()
-                .bg(if dark {
-                    Color::hex(0x191c25).alpha(0.63)
-                } else {
-                    t.muted
-                })
                 .border(1, t.border)
                 .rounded(9)
                 .p(11)

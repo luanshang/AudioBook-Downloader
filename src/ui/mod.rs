@@ -1452,7 +1452,7 @@ fn appearance(ui: &mut Ui, s: &mut AppState) {
                 });
                 for (label, v) in [
                     ("玻璃", &mut s.config.window_opacity),
-                    ("面板浓度", &mut s.config.glass_opacity),
+                    ("选中项底色浓度", &mut s.config.glass_opacity),
                     ("背景暗度", &mut s.config.wallpaper_dim),
                 ] {
                     ui.text(format!("{label}     {:.0}%", *v * 100.));

@@ -82,6 +82,27 @@ mod tests {
         h.settle();
         assert!(!h.app.state.show_onboarding);
     }
+    #[test]
+    fn sidebar_inherits_wallpaper() {
+        let mut state = AppState::new();
+        state.show_disclaimer_modal = false;
+        state.config.wallpaper_mode = "image".into();
+        state.config.wallpaper_dim = 0.;
+        state.custom_bg_image = Bitmap::from_rgba(1, 1, vec![62, 114, 168, 255]);
+        let mut h = Harness::with(
+            Setup::new().size(1100, 660),
+            Desktop {
+                scene: Default::default(),
+                state,
+                start: Some(std::time::Instant::now()),
+            },
+        );
+        h.settle();
+        let im = h.snapshot();
+        let at = |x: usize| im.pixels[330 * im.width as usize + x];
+        assert_eq!(at(90), at(239));
+        assert_eq!(at(90) & 0xffffff, 0x3e72a8);
+    }
     fn check_frame(width: u32, height: u32, dark: bool) {
         let mut state = AppState::new();
         state.show_disclaimer_modal = false;
