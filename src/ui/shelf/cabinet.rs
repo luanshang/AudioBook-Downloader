@@ -915,6 +915,7 @@ fn snapshot(buf: &cpui::Offscreen) -> Option<Bitmap> {
 
 #[derive(Clone)]
 struct Tier {
+    hover: HashMap<usize, f32>,
     scale: f32,
     backdrop: Backdrop,
     row: Vec<Volume>,
@@ -922,6 +923,32 @@ struct Tier {
     designs: Vec<Design>,
 }
 impl Tier {
+    // Use the same local pixel grid on the worker and UI threads. Switching
+    // between window coordinates and tier coordinates rounds all books differently.
+    fn rasterize(&mut self) -> Option<Bitmap> {
+        type Surface = ((u32, u32, u32), cpui::Context, cpui::Offscreen);
+        thread_local! {
+            static SURFACES: std::cell::RefCell<std::collections::VecDeque<Surface>> = Default::default();
+        }
+        let (w, h) = self.backdrop.size;
+        let key = (w.to_bits(), h.to_bits(), self.scale.to_bits());
+        SURFACES.with(|surfaces| {
+            let mut surfaces = surfaces.borrow_mut();
+            let mut surface = if let Some(i) = surfaces.iter().position(|s| s.0 == key) {
+                surfaces.remove(i)?
+            } else {
+                let buf = cpui::Offscreen::new_transparent(w, h, self.scale)
+                    .ok()?
+                    .with_threads(1);
+                (key, cpui::Context::new(cpui::Theme::dark()), buf)
+            };
+            surface.1.frame(&mut surface.2, self);
+            let image = snapshot(&surface.2);
+            surfaces.push_front(surface);
+            surfaces.truncate(2);
+            image
+        })
+    }
     fn draw_tier(&self, ui: &mut Ui, hover: &HashMap<usize, f32>) {
         let Backdrop {
             cam,
@@ -1040,7 +1067,7 @@ impl cpui::App for Tier {
     fn ui(&mut self, ui: &mut Ui) {
         ui.stack()
             .fill()
-            .children(|ui| self.draw_tier(ui, &HashMap::new()));
+            .children(|ui| self.draw_tier(ui, &self.hover));
     }
 }
 
@@ -1061,14 +1088,7 @@ impl Layers {
             .name("bookshelf".into())
             .spawn(move || {
                 for (key, mut tier) in jobs {
-                    let (w, h) = tier.backdrop.size;
-                    let image = cpui::Offscreen::new_transparent(w, h, tier.scale)
-                        .ok()
-                        .and_then(|buf| {
-                            let mut buf = buf.with_threads(1);
-                            cpui::Context::new(cpui::Theme::dark()).frame(&mut buf, &mut tier);
-                            snapshot(&buf)
-                        });
+                    let image = tier.rasterize();
                     if done.send((key, tier, image)).is_err() {
                         break;
                     }
@@ -1205,14 +1225,16 @@ pub(super) fn show(
                     bottom: level == last_level,
                 };
                 let designs = row.iter().map(|&v| design(s, v)).collect::<Vec<_>>();
-                let tier = Tier {
+                let mut tier = Tier {
+                    hover: HashMap::new(),
                     scale: ui.scale_factor().clamp(1., 1.5),
                     backdrop,
                     row: row.clone(),
                     xs,
                     designs,
                 };
-                let image = if size.1 > h - 153. {
+                let cached = size.1 > h - 153.;
+                let image = if cached {
                     TIERS.with(|cache| cache.borrow_mut().request(&tier))
                 } else {
                     None
@@ -1249,7 +1271,13 @@ pub(super) fn show(
                         .w(local_size.0)
                         .h(local_size.1)
                         .children(|ui| {
-                            if let Some(image) = image.filter(|_| !active) {
+                            let image = if cached && (active || image.is_none()) {
+                                tier.hover.clone_from(&s.bookshelf_hover_t);
+                                tier.rasterize()
+                            } else {
+                                image
+                            };
+                            if let Some(image) = image {
                                 ui.image(&image).w(local_size.0).h(local_size.1);
                             } else {
                                 tier.draw_tier(ui, &s.bookshelf_hover_t);

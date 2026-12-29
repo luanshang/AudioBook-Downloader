@@ -57,8 +57,14 @@ mod tests {
     use cpui_test::{Harness, Role, Setup};
     #[test]
     fn navigation_and_frame() {
-        check_frame(1420, 860, true);
-        check_frame(1100, 660, false);
+        check_frame(1420, 860, true, 1.0);
+        check_frame(1100, 660, false, 1.0);
+        if std::env::var_os("AUDIOBOOK_PREVIEW").is_some()
+            && std::env::var_os("SHELF_BENCH").is_none()
+        {
+            check_frame(1100, 660, false, 1.25);
+            check_frame(1100, 660, false, 1.5);
+        }
     }
     #[test]
     fn first_launch_dialog() {
@@ -108,7 +114,7 @@ mod tests {
         assert_eq!(at(90), at(239));
         assert_eq!(at(90) & 0xffffff, 0x3e72a8);
     }
-    fn check_frame(width: u32, height: u32, dark: bool) {
+    fn check_frame(width: u32, height: u32, dark: bool, scale: f32) {
         let mut state = AppState::new();
         state.show_disclaimer_modal = false;
         if std::env::var_os("AUDIOBOOK_PREVIEW").is_some() {
@@ -159,7 +165,10 @@ mod tests {
         }
 
         let mut h = Harness::with(
-            Setup::new().theme(cpui::Theme::dark()).size(width, height),
+            Setup::new()
+                .theme(cpui::Theme::dark())
+                .size(width, height)
+                .scale(scale),
             Desktop {
                 scene: Default::default(),
                 state,
@@ -251,7 +260,18 @@ mod tests {
                     .flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255])
                     .collect();
                 image::save_buffer(
-                    format!("target/{}{page:?}.png", if dark { "" } else { "small-" }),
+                    format!(
+                        "target/{}{page:?}.png",
+                        if dark {
+                            ""
+                        } else if scale == 1.5 {
+                            "scaled150-"
+                        } else if scale > 1. {
+                            "scaled-"
+                        } else {
+                            "small-"
+                        }
+                    ),
                     &rgba,
                     im.width as u32,
                     im.height as u32,
@@ -279,7 +299,10 @@ mod tests {
                         }
                         assert_eq!(h.app.state.bookshelf_hovered, None);
                         frames.sort_unstable();
-                        eprintln!("Scroll {width}px median {:?}, p95 {:?}, max {:?}", frames[60], frames[113], frames[119]);
+                        eprintln!(
+                            "Scroll {width}px median {:?}, p95 {:?}, max {:?}",
+                            frames[60], frames[113], frames[119]
+                        );
                         return;
                     }
                     for (name, delta) in [("wood", 0.), ("middle", 3200.), ("end", 50000.)] {
@@ -295,15 +318,32 @@ mod tests {
                             .flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255])
                             .collect();
                         image::save_buffer(
-                            format!("target/{name}-{}.png", if dark { "dark" } else { "light" }),
+                            format!(
+                                "target/{name}-{}.png",
+                                if dark {
+                                    "dark"
+                                } else if scale == 1.5 {
+                                    "scaled150"
+                                } else if scale > 1. {
+                                    "scaled"
+                                } else {
+                                    "light"
+                                }
+                            ),
                             &rgba,
-                            width,
-                            height,
+                            im.width as u32,
+                            im.height as u32,
                             image::ColorType::Rgba8,
                         )
                         .unwrap();
                     }
                     h.advance(std::time::Duration::from_millis(110));
+                    // Let the background tier finish before testing the transition to live hover.
+                    for _ in 0..8 {
+                        std::thread::sleep(std::time::Duration::from_millis(15));
+                        h.frame();
+                    }
+                    let resting = h.snapshot().pixels.to_vec();
                     h.move_to(if dark { (1002., 650.) } else { (820., 445.) });
                     h.frame();
                     assert!(
@@ -311,6 +351,37 @@ mod tests {
                         "last shelf {:?}",
                         h.app.state.bookshelf_hovered
                     );
+                    if !dark {
+                        for pull in [0.35, 1.0, 0.4, 0.0] {
+                            if pull == 0.0 {
+                                h.move_to((320., 150.));
+                                h.app.state.bookshelf_hover_t.remove(&999);
+                            } else {
+                                h.app.state.bookshelf_hover_t.insert(999, pull);
+                            }
+                            h.frame();
+                            let current = h.snapshot();
+                            let changed = |x: usize, y: usize| {
+                                let idx = y * current.width as usize + x;
+                                current.pixels[idx] != resting[idx]
+                            };
+                            let px = |n: usize| (n as f32 * scale) as usize;
+                            let shift = (px(330)..px(520))
+                                .flat_map(|y| (px(400)..px(730)).map(move |x| (x, y)))
+                                .filter(|&(x, y)| changed(x, y))
+                                .count();
+                            assert_eq!(shift, 0, "stationary books and board moved at pull {pull}");
+                            if pull == 1.0 {
+                                assert!(
+                                    (px(390)..px(520))
+                                        .any(|y| (px(780)..px(855)).any(|x| changed(x, y)))
+                                );
+                            }
+                        }
+                    }
+                    if scale > 1. {
+                        return;
+                    }
                     h.app.state.config.bookshelf = seed;
                     h.scroll_at((400., 300.), 0., -50000.);
                     h.settle();
