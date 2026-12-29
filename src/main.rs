@@ -94,6 +94,10 @@ mod tests {
         state.show_disclaimer_modal = false;
         state.config.wallpaper_mode = "image".into();
         state.config.wallpaper_dim = 0.;
+        state.config.window_opacity = 1.;
+        state.config.glass_blur = 0.;
+        state.config.glass_material = "liquid_glass".into();
+        state.config.glass_backdrop = "transparent".into();
         state.custom_bg_image = Bitmap::from_rgba(1, 1, vec![62, 114, 168, 255]);
         let mut h = Harness::with(
             Setup::new().size(1100, 660),
@@ -394,6 +398,44 @@ mod tests {
                     h.app.state.settings_cat,
                     ui::state::SettingsCategory::Wallpaper
                 );
+                if !dark {
+                    let original = h.app.state.config.clone();
+                    for key in [
+                        "liquid_glass",
+                        "acrylic",
+                        "mica",
+                        "mica-alt",
+                        "transparent",
+                        "solid",
+                        "frosted",
+                    ] {
+                        h.app.state.config.set_material(key);
+                        h.settle();
+                        let glass = matches!(key, "liquid_glass" | "frosted");
+                        assert_eq!(h.find(Role::Button, "磨砂玻璃").is_some(), glass, "{key}");
+                        assert_eq!(h.find(Role::Button, "透明底色").is_some(), glass, "{key}");
+                        assert!(h.find(Role::Button, "亚克力").is_some());
+                        if std::env::var_os("AUDIOBOOK_PREVIEW").is_some()
+                            && matches!(key, "liquid_glass" | "acrylic")
+                        {
+                            let frame = h.snapshot();
+                            let rgba: Vec<_> = frame
+                                .pixels
+                                .iter()
+                                .flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255])
+                                .collect();
+                            image::save_buffer(
+                                format!("target/material-{key}.png"),
+                                &rgba,
+                                frame.width as u32,
+                                frame.height as u32,
+                                image::ColorType::Rgba8,
+                            )
+                            .unwrap();
+                        }
+                    }
+                    h.app.state.config = original;
+                }
                 h.click(Role::Button, "关闭设置");
                 h.settle();
             }

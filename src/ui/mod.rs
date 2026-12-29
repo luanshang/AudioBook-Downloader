@@ -636,8 +636,8 @@ fn overview(ui: &mut Ui, s: &mut AppState) {
         ),
         (
             I::Layers,
-            "液态玻璃外观",
-            format!("{:.0}%", s.config.window_opacity * 100.),
+            "窗口材质",
+            s.config.material_name().to_owned(),
             "认证模式",
             mode.into(),
             "当前壁纸",
@@ -722,9 +722,9 @@ fn overview(ui: &mut Ui, s: &mut AppState) {
  });
  ui.column().fill().p(14).gap(12).bg(t.surface.alpha(if t.is_dark(){0.52}else{0.75})).rounded(15).border(1,t.border).children(|ui|{
  heading(ui,"外观与快捷控制台");
- ui.text("随时切换浅色或暗色、自定义图片背景，或调整玻璃模糊与透明度。").muted().text_size(12);
+ ui.text("随时切换浅色或暗色、自定义图片背景，或调整窗口材质与透明度。").muted().text_size(12);
  ui.row().w_fill().gap(8).children(|ui|{
- ui.column().fill().children(|ui|{if ui.button("壁纸与玻璃设置").primary().w_fill().clicked(){s.settings_cat=state::SettingsCategory::Wallpaper;s.settings_open=true}});
+ ui.column().fill().children(|ui|{if ui.button("壁纸与材质设置").primary().w_fill().clicked(){s.settings_cat=state::SettingsCategory::Wallpaper;s.settings_open=true}});
  if ui.button("换一张流光").clicked(){s.config.wallpaper_preset=(s.config.wallpaper_preset+1)%4;s.config.wallpaper_mode="dynamic".into();s.worker.save_config_async(s.config.clone())}
  });
  ui.column().fill().children(|_|{});
@@ -1432,65 +1432,101 @@ fn appearance(ui: &mut Ui, s: &mut AppState) {
                     }
                 }
             });
+            if !matches!(s.config.glass_material.as_str(), "solid" | "transparent") {
+                panel(ui, |ui| {
+                    heading(ui, "内置动态流光壁纸");
+                    for row in 0..2 {
+                        ui.row().w_fill().gap(6).children(|ui| {
+                            for i in row * 2..row * 2 + 2 {
+                                let b = ui.button(["液态暮光", "深海极光", "紫晶幻境", "无"][i]);
+                                if (if s.config.wallpaper_preset == i
+                                    && s.config.wallpaper_mode == "dynamic"
+                                {
+                                    b.primary()
+                                } else {
+                                    b
+                                })
+                                .clicked()
+                                {
+                                    s.config.wallpaper_mode = "dynamic".into();
+                                    s.config.wallpaper_preset = i;
+                                    s.worker.save_config_async(s.config.clone())
+                                }
+                            }
+                        });
+                    }
+                });
+            }
+        });
+        ui.column().fill().gap(10).children(|ui| {
             panel(ui, |ui| {
-                heading(ui, "内置动态流光壁纸");
-                for row in 0..2 {
+                heading(ui, "材质");
+                let mut changed = false;
+                for group in [
+                    [("solid", "纯色"), ("transparent", "透明"), ("glass", "玻璃")],
+                    [("acrylic", "亚克力"), ("mica", "云母"), ("mica-alt", "云母 Alt")],
+                ] {
                     ui.row().w_fill().gap(6).children(|ui| {
-                        for i in row * 2..row * 2 + 2 {
-                            let b = ui.button(["液态暮光", "深海极光", "紫晶幻境", "无"][i]);
-                            if (if s.config.wallpaper_preset == i
-                                && s.config.wallpaper_mode == "dynamic"
-                            {
-                                b.primary()
+                        for (key, label) in group {
+                            let active = if key == "glass" {
+                                s.config.is_glass()
                             } else {
-                                b
-                            })
-                            .clicked()
-                            {
-                                s.config.wallpaper_mode = "dynamic".into();
-                                s.config.wallpaper_preset = i;
-                                s.worker.save_config_async(s.config.clone())
+                                s.config.glass_material == key
+                            };
+                            let b = ui.button(label).small();
+                            if (if active { b.primary() } else { b }).clicked() && !active {
+                                s.config.set_material(key);
+                                changed = true;
                             }
                         }
                     });
                 }
-            });
-        });
-        ui.column().fill().gap(10).children(|ui| {
-            panel(ui, |ui| {
-                heading(ui, "背景和玻璃");
-                let mut changed = false;
-                ui.text("玻璃背景");
-                ui.row().gap(8).children(|ui| {
-                    for (code, label) in [("system", "系统底色"), ("transparent", "透明")] {
-                        let b = ui.button(label);
-                        if (if code == s.config.glass_backdrop {
-                            b.primary()
-                        } else {
-                            b
-                        })
-                        .clicked()
-                        {
-                            s.config.glass_backdrop = code.into();
-                            changed = true
-                        }
+                if s.config.glass_material != "solid" {
+                    let mut transparency = (1. - s.config.window_opacity).clamp(0., 1.);
+                    ui.text(format!("背景透明度    {:.0}%", transparency * 100.));
+                    if ui.slider(&mut transparency, 0.0..=1.0).w_fill().changed() {
+                        s.config.window_opacity = 1. - transparency;
+                        changed = true;
                     }
-                });
-                for (label, v) in [
-                    ("玻璃", &mut s.config.window_opacity),
-                    ("选中项底色浓度", &mut s.config.glass_opacity),
-                    ("背景暗度", &mut s.config.wallpaper_dim),
-                ] {
-                    ui.text(format!("{label}     {:.0}%", *v * 100.));
-                    changed |= ui.slider(v, 0.0..=1.0).w_fill().changed();
                 }
-                ui.text("背景图片");
-                if ui.button("选择图片…").icon(I::Image).clicked() {
-                    if let Some(path) = FileDialog::new()
-                        .add_filter("图片", &["jpg", "png", "webp", "bmp"])
-                        .pick_file()
-                    {
-                        s.load_background(path.display().to_string(), true)
+                if s.config.is_glass() {
+                    ui.row().gap(6).items_center().children(|ui| {
+                        ui.text("玻璃样式");
+                        for (key, label) in [("liquid_glass", "液态玻璃"), ("frosted", "磨砂玻璃")] {
+                            let active = s.config.glass_material == key;
+                            let b = ui.button(label).small();
+                            if (if active { b.primary() } else { b }).clicked() && !active {
+                                s.config.set_material(key);
+                                changed = true;
+                            }
+                        }
+                    });
+                    ui.row().gap(6).items_center().children(|ui| {
+                        ui.text("玻璃底色");
+                        for (key, label) in [("system", "系统底色"), ("transparent", "透明底色")] {
+                            let b = ui.button(label).small();
+                            if (if s.config.glass_backdrop == key { b.primary() } else { b }).clicked() {
+                                s.config.glass_backdrop = key.into();
+                                changed = true;
+                            }
+                        }
+                    });
+                    ui.text(format!("壁纸模糊    {:.0} px", s.config.glass_blur));
+                    changed |= ui.slider(&mut s.config.glass_blur, 0.0..=60.0).w_fill().changed();
+                    ui.text(format!("选中项底色浓度    {:.0}%", s.config.glass_opacity * 100.));
+                    changed |= ui.slider(&mut s.config.glass_opacity, 0.0..=1.0).w_fill().changed();
+                }
+                if !matches!(s.config.glass_material.as_str(), "solid" | "transparent") {
+                    ui.text(format!("背景暗度    {:.0}%", s.config.wallpaper_dim * 100.));
+                    changed |= ui.slider(&mut s.config.wallpaper_dim, 0.0..=1.0).w_fill().changed();
+                    ui.text("背景图片");
+                    if ui.button("选择图片…").icon(I::Image).clicked() {
+                        if let Some(path) = FileDialog::new()
+                            .add_filter("图片", &["jpg", "png", "webp", "bmp"])
+                            .pick_file()
+                        {
+                            s.load_background(path.display().to_string(), true)
+                        }
                     }
                 }
                 ui.text("深浅主题");
@@ -1502,16 +1538,6 @@ fn appearance(ui: &mut Ui, s: &mut AppState) {
                     ] {
                         if ui.button(label).small().clicked() {
                             s.set_appearance(a, ui)
-                        }
-                    }
-                });
-                ui.text("页面玻璃材质");
-                ui.row().gap(4).children(|ui| {
-                    for (label, key) in [("3D 液态玻璃", "liquid_glass"), ("磨砂玻璃", "frosted")]
-                    {
-                        if ui.button(label).small().clicked() {
-                            s.config.glass_material = key.into();
-                            changed = true
                         }
                     }
                 });

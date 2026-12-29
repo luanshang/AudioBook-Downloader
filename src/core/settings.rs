@@ -266,7 +266,7 @@ pub struct AppConfig {
     pub glass_opacity: f32,
     /// 背景暗化遮罩 (0.0 .. 0.65)
     pub wallpaper_dim: f32,
-    /// 页面玻璃材质："liquid_glass"(iOS 液态玻璃，默认) | "acrylic"(亚克力磨砂)
+    /// 窗口材质。保留旧字段名，兼容已有的液态玻璃、磨砂和亚克力配置。
     pub glass_material: String,
     /// 整个软件窗口透明度/玻璃浓度 (0.05 .. 1.0，默认 0.20 即 20% 通透液态玻璃)
     pub window_opacity: f32,
@@ -536,6 +536,35 @@ pub fn write_ximalaya_auth_file(auth: &Map<String, Value>) {
 }
 
 impl AppConfig {
+    pub fn is_glass(&self) -> bool {
+        matches!(self.glass_material.as_str(), "liquid_glass" | "frosted")
+    }
+
+    pub fn material_name(&self) -> &'static str {
+        match self.glass_material.as_str() {
+            "solid" => "纯色",
+            "transparent" => "透明",
+            "frosted" => "磨砂玻璃",
+            "acrylic" => "亚克力",
+            "mica" => "云母",
+            "mica-alt" => "云母 Alt",
+            _ => "3D 液态玻璃",
+        }
+    }
+
+    pub fn set_material(&mut self, key: &str) {
+        if key == "glass" && self.is_glass() { return; }
+        let key = if key == "glass" { "liquid_glass" } else { key };
+        self.glass_material = key.into();
+        if matches!(key, "acrylic" | "mica" | "mica-alt") {
+            self.windows_backdrop_style = key.into();
+        }
+        if key == "frosted" && self.glass_blur < 1. {
+            self.glass_blur = 22.;
+        }
+        self.theme_preset = "custom".into();
+    }
+
     /// 一键应用主题预设（同步更新深浅色、玻璃材质、透明度、模糊度、壁纸与强调色）。
     pub fn apply_theme_preset(&mut self, preset_id: &str) -> bool {
         match preset_id {

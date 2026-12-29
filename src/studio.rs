@@ -38,8 +38,56 @@ fn noise(x: f32, y: f32) -> f32 {
     sample(j) * (1. - v) + sample(j + 1) * v
 }
 #[derive(Default)]
-pub struct Scene(Option<(bool, Bitmap)>);
+pub struct Scene(Option<(bool, Bitmap)>, Option<MaterialImage>);
+
+struct MaterialImage {
+    source: Bitmap,
+    key: (u32, bool, bool),
+    output: Bitmap,
+}
 impl Scene {
+    // Blur the wallpaper once per material change, not every animation frame.
+    fn filtered(&mut self, source: Bitmap, radius: f32, acrylic: bool, dark: bool) -> Bitmap {
+        let key = (radius.round() as u32, acrylic, dark);
+        if key.0 == 0 && !acrylic {
+            self.1 = None;
+            return source;
+        }
+        if let Some(hit) = &self.1 {
+            if hit.key == key && hit.source.rgba().as_ptr() == source.rgba().as_ptr() {
+                return hit.output.clone();
+            }
+        }
+        let (w, h) = source.size();
+        let input =
+            image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(w, h, source.rgba()).unwrap();
+        let scale = (640. / w.max(h) as f32).min(1.);
+        let small = image::imageops::resize(
+            &input,
+            ((w as f32 * scale) as u32).max(1),
+            ((h as f32 * scale) as u32).max(1),
+            image::imageops::FilterType::Triangle,
+        );
+        let mut filtered = image::imageops::fast_blur(&small, (key.0 as f32 * scale).max(0.5));
+        if acrylic {
+            for (x, y, pixel) in filtered.enumerate_pixels_mut() {
+                let grain = hash(x, y) * 11.;
+                for channel in &mut pixel.0[..3] {
+                    *channel = (*channel as f32 * 0.76 + if dark { 8. } else { 59. } + grain)
+                        .clamp(0., 255.) as u8;
+                }
+            }
+        }
+        let output =
+            Bitmap::from_rgba(filtered.width(), filtered.height(), filtered.into_raw()).unwrap();
+        self.1 = Some(MaterialImage {
+            source,
+            key,
+            output: output.clone(),
+        });
+        output
+    }
+
     pub fn image(&mut self, dark: bool) -> Bitmap {
         if let Some((d, b)) = &self.0 {
             if *d == dark {
@@ -97,6 +145,18 @@ impl Scene {
 mod tests {
     use super::*;
     #[test]
+    fn acrylic_is_distinct_and_reuses_its_texture() {
+        let mut scene = Scene::default();
+        let base = Bitmap::from_rgba(32, 32, [100, 120, 140, 255].repeat(1024)).unwrap();
+        let glass = scene.filtered(base.clone(), 12., false, false);
+        let acrylic = scene.filtered(base.clone(), 28., true, false);
+        assert_ne!(glass.rgba(), acrylic.rgba());
+        let again = scene.filtered(base.clone(), 28., true, false);
+        assert_eq!(again.rgba().as_ptr(), acrylic.rgba().as_ptr());
+        assert_ne!(scene.filtered(base, 28., true, true).rgba(), acrylic.rgba());
+    }
+
+    #[test]
     fn backdrop_follows_theme() {
         let mut scene = Scene::default();
         let a = scene.image(true);
@@ -149,9 +209,6 @@ impl Scene {
         let t = ui.theme();
         let dark = t.is_dark();
         let (w, h) = ui.window_size();
-        let clear = s.config.glass_backdrop == "transparent"
-            && s.config.wallpaper_preset == 3
-            && s.config.wallpaper_mode == "dynamic";
         let shade = Color::hex(if dark { 0x000000 } else { 0xffffff });
 
         let radius = if ui.window_maximized() { 0. } else { 12. };
@@ -161,53 +218,83 @@ impl Scene {
             .overflow_hidden()
             .children(|ui| {
                 let c = &s.config;
-                if clear {
-                    ui.column()
-                        .fill()
-                        .bg(shade.alpha(c.window_opacity.clamp(0.05, 1.)))
-                        .children(|_| {});
-                } else if let Some(img) = s
-                    .custom_bg_image
-                    .as_ref()
-                    .filter(|_| c.wallpaper_mode == "image")
-                {
-                    ui.image(img).w(w).h(h);
+                let material = c.glass_material.as_str();
+                let opacity = c.window_opacity.clamp(0., 1.);
+                let clear = material == "transparent"
+                    || (material == "liquid_glass"
+                        && c.glass_backdrop == "transparent"
+                        && c.wallpaper_preset == 3
+                        && c.wallpaper_mode == "dynamic"
+                        && c.glass_blur < 0.5);
+                if material == "solid" {
+                    ui.column().fill().bg(t.background).children(|_| {});
+                } else if clear {
+                    ui.column().fill().bg(shade.alpha(opacity)).children(|_| {});
                 } else {
-                    let bg = self.image(dark);
-                    ui.image(&bg).w(w).h(h);
-                    if let Some(cols) = [
-                        [0x2c76ec, 0xd47e48, 0x369ab6],
-                        [0x3d7afa, 0x19b8c2, 0x579cff],
-                        [0xad80f5, 0xf08abd, 0x80b8f5],
-                    ]
-                    .get(c.wallpaper_preset)
-                    {
-                        let phase = s.bg_phase as f32 * 0.22;
-                        for (i, (x, y)) in [(0.14, 0.14), (0.85, 0.25), (0.5, 0.85)]
-                            .into_iter()
-                            .enumerate()
-                        {
-                            let k = phase + i as f32 * 2.;
-                            let orb = Color::hex(cols[i]);
-                            ui.column()
-                                .absolute()
-                                .left(w * (x - 0.55 + 0.04 * k.sin()))
-                                .top(h * (y - 0.71 + 0.04 * k.cos()))
-                                .w(w * 1.1)
-                                .h(h * 1.42)
-                                .bg_gradient(Gradient::radial(
-                                    orb.alpha(if dark { 0.43 } else { 0.32 }),
-                                    orb.alpha(0.),
-                                ))
-                                .children(|_| {});
+                    let custom = s
+                        .custom_bg_image
+                        .as_ref()
+                        .filter(|_| c.wallpaper_mode == "image");
+                    let source = custom.cloned().unwrap_or_else(|| self.image(dark));
+                    let blur = match material {
+                        "acrylic" => 28.,
+                        "mica" | "mica-alt" => 54.,
+                        _ => c.glass_blur,
+                    };
+                    let bg = self.filtered(source, blur, material == "acrylic", dark);
+                    ui.stack().fill().opacity(opacity).children(|ui| {
+                        ui.image(&bg).w(w).h(h);
+                        if custom.is_none() {
+                            if let Some(cols) = [
+                                [0x2c76ec, 0xd47e48, 0x369ab6],
+                                [0x3d7afa, 0x19b8c2, 0x579cff],
+                                [0xad80f5, 0xf08abd, 0x80b8f5],
+                            ]
+                            .get(c.wallpaper_preset)
+                            {
+                                let phase = s.bg_phase as f32 * 0.22;
+                                for (i, (x, y)) in [(0.14, 0.14), (0.85, 0.25), (0.5, 0.85)]
+                                    .into_iter()
+                                    .enumerate()
+                                {
+                                    let k = phase + i as f32 * 2.;
+                                    let orb = Color::hex(cols[i]);
+                                    ui.column()
+                                        .absolute()
+                                        .left(w * (x - 0.55 + 0.04 * k.sin()))
+                                        .top(h * (y - 0.71 + 0.04 * k.cos()))
+                                        .w(w * 1.1)
+                                        .h(h * 1.42)
+                                        .bg_gradient(Gradient::radial(
+                                            orb.alpha(if dark { 0.43 } else { 0.32 }),
+                                            orb.alpha(0.),
+                                        ))
+                                        .children(|_| {});
+                                }
+                                ui.request_repaint_after(std::time::Duration::from_millis(50));
+                            }
                         }
-                        ui.request_repaint_after(std::time::Duration::from_millis(50));
-                    }
+                        let tint = match material {
+                            "mica" => 0.72,
+                            "mica-alt" => 0.54,
+                            "frosted" => 0.28,
+                            _ if c.is_glass() && c.glass_backdrop == "system" => 0.16,
+                            _ => 0.,
+                        };
+                        if tint > 0. {
+                            let base = if material == "mica-alt" {
+                                t.background.mix(t.ring, 0.18)
+                            } else {
+                                t.surface
+                            };
+                            ui.column().fill().bg(base.alpha(tint)).children(|_| {});
+                        }
+                    });
                 }
-                if c.wallpaper_dim > 0. {
+                if c.wallpaper_dim > 0. && material != "solid" && material != "transparent" {
                     ui.column()
                         .fill()
-                        .bg(shade.alpha(c.wallpaper_dim.clamp(0., 1.) * 0.7))
+                        .bg(shade.alpha(c.wallpaper_dim.clamp(0., 1.) * 0.7 * opacity))
                         .children(|_| {});
                 }
 
@@ -215,7 +302,11 @@ impl Scene {
                     sidebar(ui, s);
                     ui.column().fill().px(12).pb(12).gap(4).children(|ui| {
                         titlebar(ui, s);
-                        ui.scroll().scrollbar(s.config.scrollbar_mode.policy()).fill().gap(12).children(|ui| ui::content(ui, s));
+                        ui.scroll()
+                            .scrollbar(s.config.scrollbar_mode.policy())
+                            .fill()
+                            .gap(12)
+                            .children(|ui| ui::content(ui, s));
                         if let Some(t) = &s.toast {
                             ui.text(&t.message).truncate();
                         }
@@ -258,12 +349,7 @@ impl Scene {
                 ui.row().w_fill().items_center().gap(12).children(|ui| {
                     let accent = ui.theme().ring;
                     ui.text("系统设置").font_bold().text_size(16);
-                    ui.text(if s.config.glass_material == "liquid_glass" {
-                        "3D 液态玻璃"
-                    } else {
-                        "亚克力磨砂"
-                    })
-                    .text_color(accent);
+                    ui.text(s.config.material_name()).text_color(accent);
                     ui.column().fill().children(|_| {});
                     if tool(ui, "关闭设置", I::Close) {
                         ui.close_dialog("prefs");
@@ -420,8 +506,12 @@ fn sidebar(ui: &mut Ui, s: &mut AppState) {
                         },
                     )
                     .bg(if active {
-                        t.muted
-                            .alpha((s.config.glass_opacity + 0.045).clamp(0.08, 0.7))
+                        if s.config.is_glass() {
+                            t.muted
+                                .alpha((s.config.glass_opacity + 0.045).clamp(0.08, 0.7))
+                        } else {
+                            t.muted
+                        }
                     } else {
                         Color::hex(0).alpha(0.)
                     })
