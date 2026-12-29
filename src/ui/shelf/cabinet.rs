@@ -871,7 +871,54 @@ fn smooth(x: f32) -> f32 {
     u * u * (3. - 2. * u)
 }
 
-pub(super) fn scroll_edges(ui: &mut Ui) {
+// Fade the tier itself, so wallpaper and translucent panels show through unchanged.
+fn fade_top(image: Bitmap, y: f32, height: f32, band: f32) -> Bitmap {
+    if y >= band || y + height <= 0. || height <= 0. {
+        return image;
+    }
+    let (w, h) = image.size();
+    let step = height / h as f32;
+    // Write into the final bitmap allocation; reuse it while the viewport rests.
+    type Fade = (Bitmap, [u32; 3], Bitmap);
+    thread_local! {static RECENT:std::cell::RefCell<std::collections::VecDeque<Fade>>=Default::default();}
+    let key = [y.to_bits(), height.to_bits(), band.to_bits()];
+    if let Some(hit) = RECENT.with(|recent| {
+        recent
+            .borrow()
+            .iter()
+            .find(|(src, k, _)| *k == key && src.rgba().as_ptr() == image.rgba().as_ptr())
+            .map(|(_, _, out)| out.clone())
+    }) {
+        return hit;
+    }
+    let mut data = Arc::<[u8]>::from(image.rgba());
+    let pixels = Arc::get_mut(&mut data).expect("fresh pixel buffer");
+    for (i, row) in pixels.chunks_exact_mut(4 * w as usize).enumerate() {
+        let distance = y + (i as f32 + 0.5) * step;
+        if distance >= band {
+            break;
+        }
+        if distance < 0. {
+            row.fill(0);
+            continue;
+        }
+        let alpha = (smooth(distance / band) * 255.).round() as u16;
+        for a in row[3..].iter_mut().step_by(4) {
+            *a = ((*a as u16 * alpha + 127) / 255) as u8;
+        }
+    }
+    let Some(output) = Bitmap::from_rgba(w, h, data) else {
+        return image;
+    };
+    RECENT.with(|recent| {
+        let mut recent = recent.borrow_mut();
+        recent.push_front((image, key, output.clone()));
+        recent.truncate(3);
+    });
+    output
+}
+
+pub(super) fn bottom_edge(ui: &mut Ui) {
     let theme = ui.theme();
     let tint = theme
         .surface
@@ -886,14 +933,12 @@ pub(super) fn scroll_edges(ui: &mut Ui) {
             let band = (h * 0.092).clamp(24., 60.);
             let stops =
                 [0., 0.2, 0.4, 0.6, 0.8, 1.].map(|t| ColorStop::new(tint.alpha(1. - smooth(t)), t));
-            for (y, angle) in [(0., 180.), (h - band, 0.)] {
-                p.fill_gradient(
-                    Rect::new(0., y, w - 12., band),
-                    0.,
-                    GradientShape::Linear(angle),
-                    &stops,
-                );
-            }
+            p.fill_gradient(
+                Rect::new(0., h - band, w - 12., band),
+                0.,
+                GradientShape::Linear(0.),
+                &stops,
+            );
         });
 }
 
@@ -1128,6 +1173,7 @@ pub(super) fn show(
     w: f32,
     h: f32,
     grid_mode: bool,
+    viewport: Rect,
     mut action: impl FnMut(&mut Ui, &mut AppState, usize, Response),
 ) {
     let available = (w - 336.).max(300.);
@@ -1233,7 +1279,10 @@ pub(super) fn show(
                     xs,
                     designs,
                 };
-                let cached = size.1 > h - 153.;
+                let screen_y = offset + top * k - viewport.y;
+                let band = (viewport.h * 0.105).clamp(30., 72.);
+                let at_top = viewport.h > 0. && screen_y < band && screen_y + local_size.1 > 0.;
+                let cached = size.1 > h - 153. || at_top;
                 let image = if cached {
                     TIERS.with(|cache| cache.borrow_mut().request(&tier))
                 } else {
@@ -1278,6 +1327,11 @@ pub(super) fn show(
                                 image
                             };
                             if let Some(image) = image {
+                                let image = if at_top {
+                                    fade_top(image, screen_y, local_size.1, band)
+                                } else {
+                                    image
+                                };
                                 ui.image(&image).w(local_size.0).h(local_size.1);
                             } else {
                                 tier.draw_tier(ui, &s.bookshelf_hover_t);
@@ -1367,6 +1421,17 @@ mod tests {
                 assert!(used <= 624. - if i == 0 { 156. } else { 62. });
             }
         }
+    }
+    #[test]
+    fn top_edge_preserves_background_and_book_color() {
+        let input = Bitmap::from_rgba(1, 4, [21, 32, 43, 180].repeat(4)).unwrap();
+        let output = fade_top(input, -0.5, 4., 2.);
+        assert_eq!(
+            output.rgba(),
+            &[
+                21, 32, 43, 0, 21, 32, 43, 90, 21, 32, 43, 180, 21, 32, 43, 180
+            ]
+        );
     }
     #[test]
     fn display_touches_back() {

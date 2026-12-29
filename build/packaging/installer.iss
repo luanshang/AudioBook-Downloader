@@ -86,10 +86,17 @@ Type: filesandordirs; Name: "{app}\logs"
 function DwmSetWindowAttribute(Wnd: HWND; Attr: Cardinal; var Value: Cardinal; Size: Cardinal): Integer;
   external 'DwmSetWindowAttribute@dwmapi.dll stdcall delayload';
 
+#include "wizard-scroll.iss"
+
 procedure InitializeWizard;
 var
   Surface: Cardinal;
 begin
+  SizeWizard;
+  WizardForm.ReadyMemo.BorderStyle := bsNone;
+  WizardForm.ReadyMemo.TabStop := True;
+  WizardForm.ReadyMemo.ScrollBars := ssVertical;
+  WizardForm.ReadyMemo.WordWrap := True;
   if IsDarkInstallMode then
     Surface := ${#DarkSurface}
   else

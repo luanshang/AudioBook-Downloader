@@ -369,6 +369,8 @@ pub fn show(ui: &mut Ui, s: &mut AppState) {
             }
             ui.row().fill().children(|ui| {
                 ui.stack().fill().children(|ui| {
+                    let (_, viewport) = ui.stack().absolute().left(0).w(1).inset_y(0)
+                        .children_with_response(|_| {});
                     ui.scroll().scrollbar(s.config.scrollbar_mode.policy()).fill().gap(10).children(|ui| {
                         let ids: Vec<_> = s
                             .config
@@ -428,7 +430,7 @@ pub fn show(ui: &mut Ui, s: &mut AppState) {
                                     });
                             }
                         } else {
-                            cabinet::show(ui, s, &ids, w, h, grid, |ui, s, i, r| {
+                            cabinet::show(ui, s, &ids, w, h, grid, viewport.rect(), |ui, s, i, r| {
                                 if r.hovered() && (grid || !s.shelf_scroll.is_some_and(|(_, until)| ui.elapsed() < until)) {
                                     hovered = Some(i);
                                     ui.set_cursor(cpui::CursorIcon::Pointer);
@@ -502,7 +504,7 @@ pub fn show(ui: &mut Ui, s: &mut AppState) {
                     if s.config.bookshelf_settings.view_mode == "realistic"
                         && !s.config.bookshelf.is_empty()
                     {
-                        cabinet::scroll_edges(ui);
+                        cabinet::bottom_edge(ui);
                     }
                 });
                 if s.config.bookshelf_settings.show_side_switcher
