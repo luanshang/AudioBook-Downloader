@@ -334,6 +334,7 @@ pub struct AppState {
     pub bookshelf_pose_target: Option<usize>,
     /// 书架右键/姿态菜单状态 `(book_idx, anchor_x, anchor_y)`
     pub bookshelf_context_menu: Option<(usize, f32, f32)>,
+    pub shelf_scroll: Option<(f32, std::time::Duration)>,
     pub bookshelf_hovered: Option<usize>,
     pub bookshelf_hover_t: HashMap<usize, f32>,
     pub bookshelf_drag: Option<BookshelfDrag>,
@@ -585,6 +586,7 @@ impl AppState {
             bookshelf_edit_pose: false,
             bookshelf_pose_target: None,
             bookshelf_context_menu: None,
+            shelf_scroll: None,
             bookshelf_hovered: None,
             bookshelf_hover_t: HashMap::new(),
             bookshelf_drag: None,

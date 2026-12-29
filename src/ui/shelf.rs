@@ -66,6 +66,7 @@ const POSES: [(&str, &str); 5] = [
     ("display", "展陈"),
 ];
 
+#[derive(Clone)]
 struct Face {
     w: f32,
     h: f32,
@@ -428,7 +429,7 @@ pub fn show(ui: &mut Ui, s: &mut AppState) {
                             }
                         } else {
                             cabinet::show(ui, s, &ids, w, h, grid, |ui, s, i, r| {
-                                if r.hovered() {
+                                if r.hovered() && (grid || !s.shelf_scroll.is_some_and(|(_, until)| ui.elapsed() < until)) {
                                     hovered = Some(i);
                                     ui.set_cursor(cpui::CursorIcon::Pointer);
                                 }

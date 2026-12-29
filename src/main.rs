@@ -270,6 +270,18 @@ mod tests {
                     h.move_to((320., 150.));
                     h.frame();
                     h.settle();
+                    if std::env::var_os("SHELF_BENCH").is_some() {
+                        let mut frames = Vec::new();
+                        for _ in 0..120 {
+                            let start = std::time::Instant::now();
+                            h.scroll_at((820., 350.), 0., 16.);
+                            frames.push(start.elapsed());
+                        }
+                        assert_eq!(h.app.state.bookshelf_hovered, None);
+                        frames.sort_unstable();
+                        eprintln!("Scroll {width}px median {:?}, p95 {:?}, max {:?}", frames[60], frames[113], frames[119]);
+                        return;
+                    }
                     for (name, delta) in [("wood", 0.), ("middle", 3200.), ("end", 50000.)] {
                         if delta > 0. {
                             h.scroll_at((400., 300.), 0., delta);
@@ -291,6 +303,7 @@ mod tests {
                         )
                         .unwrap();
                     }
+                    h.advance(std::time::Duration::from_millis(110));
                     h.move_to(if dark { (1002., 650.) } else { (820., 445.) });
                     h.frame();
                     assert!(

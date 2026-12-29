@@ -1,7 +1,7 @@
 use super::*;
 use cpui::{ColorStop, FillRule, GradientShape, Painter, Path, Rect, Response};
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::sync::{Arc, LazyLock, Mutex};
 
 // Orthographic camera: 28 degrees right of the front, 30 degrees above it.
 // x runs along the shelf, d toward its back and z upward.
@@ -159,11 +159,11 @@ fn contacts(
     z: f32,
     row: &[Volume],
     xs: &[f32],
-    s: &AppState,
+    hover: &HashMap<usize, f32>,
     d: f32,
 ) {
     for (v, &x) in row.iter().zip(xs) {
-        let travel = v.pull(s.bookshelf_hover_t.get(&v.i).copied().unwrap_or(0.));
+        let travel = v.pull(hover.get(&v.i).copied().unwrap_or(0.));
         let front = (v.front(d) - travel).max(3.);
         let back = v.front(d) + v.d * v.pitch().1 - travel;
         let [_, _, r, l] = v.g.corners;
@@ -570,7 +570,14 @@ fn render(v: Volume, face: &mut Face, cover: Option<&Bitmap>, solid: bool) -> Op
         _source: [face.img.clone(), cover.cloned()],
     })
 }
-fn artwork(s: &AppState, v: Volume) -> Option<Rc<Art>> {
+#[derive(Clone)]
+struct Design {
+    id: String,
+    face: Face,
+    cover: Option<Bitmap>,
+    solid: bool,
+}
+fn design(s: &AppState, v: Volume) -> Design {
     let b = &s.config.bookshelf[v.i];
     let cfg = &s.config.bookshelf_settings;
     let key = cover_cache_key(&b.platform, &b.album_id);
@@ -604,20 +611,7 @@ fn artwork(s: &AppState, v: Volume) -> Option<Rc<Art>> {
             cover.map(|i| i.rgba().as_ptr())
         )
     );
-    type Cache = (u64, HashMap<String, (Rc<Art>, u64)>);
-    thread_local! {static CACHE:std::cell::RefCell<Cache>=Default::default();}
-    if let Some(found) = CACHE.with(|c| {
-        let mut c = c.borrow_mut();
-        c.0 += 1;
-        let now = c.0;
-        c.1.get_mut(&id).map(|(art, stamp)| {
-            *stamp = now;
-            art.clone()
-        })
-    }) {
-        return Some(found);
-    }
-    let mut face = Face {
+    let face = Face {
         w: if v.flat { v.h } else { v.w },
         h: if v.flat { v.w } else { v.h },
         style: style.into(),
@@ -626,9 +620,39 @@ fn artwork(s: &AppState, v: Volume) -> Option<Rc<Art>> {
         hide: cfg.hide_title_meta,
         display: v.display,
     };
-    let art = Rc::new(render(v, &mut face, cover, solid)?);
-    CACHE.with(|c| {
-        let mut c = c.borrow_mut();
+    Design {
+        id,
+        face,
+        cover: cover.cloned(),
+        solid,
+    }
+}
+fn artwork(design: &Design, v: Volume) -> Option<Arc<Art>> {
+    let id = &design.id;
+    type Cache = (u64, HashMap<String, (Arc<Art>, u64)>);
+    // A pre-rendered tier and its interactive version share the same book images.
+    // Hold the lock only for lookup and insertion, never during rasterization.
+    static CACHE: LazyLock<Mutex<Cache>> = LazyLock::new(Default::default);
+    let found = {
+        let mut c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        c.0 += 1;
+        let now = c.0;
+        c.1.get_mut(id).map(|(art, stamp)| {
+            *stamp = now;
+            art.clone()
+        })
+    };
+    if found.is_some() {
+        return found;
+    }
+    let art = Arc::new(render(
+        v,
+        &mut design.face.clone(),
+        design.cover.as_ref(),
+        design.solid,
+    )?);
+    {
+        let mut c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
         let stamp = c.0;
         if c.1.len() >= 160
             && let Some(old) =
@@ -638,8 +662,8 @@ fn artwork(s: &AppState, v: Volume) -> Option<Rc<Art>> {
         {
             c.1.remove(&old);
         }
-        c.1.insert(id, (art.clone(), stamp));
-    });
+        c.1.insert(id.clone(), (art.clone(), stamp));
+    }
     Some(art)
 }
 fn place(row: &mut [Volume], width: f32, upper: bool) -> Vec<f32> {
@@ -738,6 +762,7 @@ fn grid(
 }
 // Cache the stationary wood separately so pulling a book only moves its
 // bitmap and contact shadow. The side and bookends still occlude the books.
+#[derive(Clone, Copy)]
 struct Backdrop {
     cam: Camera,
     size: Pt,
@@ -808,19 +833,7 @@ impl Backdrop {
                 .ok()?
                 .with_threads(1);
             cpui::Context::new(cpui::Theme::dark()).frame(&mut buf, &mut self);
-            let im = buf.snapshot();
-            let mut data = Vec::with_capacity(im.pixels.len() * 4);
-            for &pixel in &im.pixels {
-                let [b, g, r, a] = pixel.to_le_bytes();
-                if a == 0 || a == 255 {
-                    data.extend_from_slice(&[r, g, b, a]);
-                } else {
-                    let channel =
-                        |c: u8| ((c as u32 * 255 + a as u32 / 2) / a as u32).min(255) as u8;
-                    data.extend_from_slice(&[channel(r), channel(g), channel(b), a]);
-                }
-            }
-            let bitmap = Bitmap::from_rgba(im.width, im.height, data)?;
+            let bitmap = snapshot(&buf)?;
             cache.push_front((key, bitmap.clone()));
             cache.truncate(12);
             Some(bitmap)
@@ -884,6 +897,210 @@ pub(super) fn scroll_edges(ui: &mut Ui) {
         });
 }
 
+fn snapshot(buf: &cpui::Offscreen) -> Option<Bitmap> {
+    let im = buf.snapshot();
+    let mut data = Vec::with_capacity(im.pixels.len() * 4);
+    for &pixel in &im.pixels {
+        let [b, g, r, a] = pixel.to_le_bytes();
+        if a == 0 || a == 255 {
+            data.extend_from_slice(&[r, g, b, a]);
+        } else {
+            let channel = |c: u8| ((c as u32 * 255 + a as u32 / 2) / a as u32).min(255) as u8;
+            data.extend_from_slice(&[channel(r), channel(g), channel(b), a]);
+        }
+    }
+    let bitmap = Bitmap::from_rgba(im.width, im.height, data)?;
+    Some(bitmap)
+}
+
+#[derive(Clone)]
+struct Tier {
+    scale: f32,
+    backdrop: Backdrop,
+    row: Vec<Volume>,
+    xs: Vec<f32>,
+    designs: Vec<Design>,
+}
+impl Tier {
+    fn draw_tier(&self, ui: &mut Ui, hover: &HashMap<usize, f32>) {
+        let Backdrop {
+            cam,
+            size: local_size,
+            width,
+            depth: d,
+            clear,
+            board,
+            dark,
+            ..
+        } = self.backdrop;
+        let m = Finish::new(dark);
+        let crown = clear == 0.;
+        let row = &self.row;
+        let xs = &self.xs;
+        let z = 0.;
+        let k = cam.k;
+        self.backdrop.draw(ui);
+        ui.stack()
+            .absolute()
+            .left(0)
+            .top(0)
+            .w(local_size.0)
+            .h(local_size.1)
+            .children(|ui| {
+                ui.canvas(local_size.0, local_size.1)
+                    .pointer_events_none()
+                    .paint(|p| {
+                        if crown {
+                            for (v, &x) in row.iter().zip(xs) {
+                                if v.display {
+                                    slab(p, cam, m, [x, d - 6., 0., v.w, 6., v.h * v.pitch().1]);
+                                }
+                            }
+                        }
+                        contacts(p, cam, z, row, xs, hover, d);
+                    });
+            });
+        if crown {
+            stand(ui, cam, local_size, m, xs[0] - 8., z, d, false);
+        }
+        for (j, &v) in row.iter().enumerate() {
+            let x = xs[j];
+            let t = hover.get(&v.i).copied().unwrap_or(0.).clamp(0., 1.);
+            let base = cam.at(x, v.front(d) - v.pull(t), z);
+            if let Some(art) = artwork(&self.designs[j], v) {
+                let left = base.0 + art.offset.0 * k;
+                let visible = if crown {
+                    art.size.0 * k
+                } else {
+                    (cam.at(width - 8., 0., 0.).0 - left).clamp(0., art.size.0 * k)
+                };
+                ui.stack()
+                    .absolute()
+                    .left(left)
+                    .top(base.1 + art.offset.1 * k)
+                    .w(visible)
+                    .overflow_hidden()
+                    .h(art.size.1 * k)
+                    .children(|ui| {
+                        ui.image(&art.image).w(art.size.0 * k).h(art.size.1 * k);
+                    });
+            }
+        }
+        if crown {
+            let last = row.len() - 1;
+            stand(
+                ui,
+                cam,
+                local_size,
+                m,
+                xs[last] + row[last].g.width + 1.,
+                z,
+                d,
+                true,
+            );
+        } else {
+            ui.stack()
+                .absolute()
+                .left(0)
+                .top(0)
+                .w(local_size.0)
+                .h(local_size.1)
+                .children(|ui| {
+                    ui.canvas(local_size.0, local_size.1)
+                        .pointer_events_none()
+                        .paint(|p| {
+                            slab(p, cam, m, [width - 13., 0., -board, 13., d, clear + board])
+                        });
+                });
+        }
+    }
+    fn key(&self) -> String {
+        let b = self.backdrop;
+        format!(
+            "{:?}",
+            (
+                (
+                    self.scale,
+                    b.size,
+                    b.cam.origin,
+                    b.cam.k,
+                    b.width,
+                    b.depth,
+                    b.clear,
+                    b.board,
+                    b.dark,
+                    b.bottom
+                ),
+                self.designs.iter().map(|d| &d.id).collect::<Vec<_>>()
+            )
+        )
+    }
+}
+impl cpui::App for Tier {
+    fn ui(&mut self, ui: &mut Ui) {
+        ui.stack()
+            .fill()
+            .children(|ui| self.draw_tier(ui, &HashMap::new()));
+    }
+}
+
+// Keep source images alive as long as their addresses form part of the cache key.
+type Layer = (String, Tier, Option<Bitmap>);
+struct Layers {
+    send: std::sync::mpsc::SyncSender<(String, Tier)>,
+    recv: std::sync::mpsc::Receiver<Layer>,
+    pending: std::collections::HashSet<String>,
+    ready: std::collections::VecDeque<Layer>,
+}
+thread_local! {static TIERS:std::cell::RefCell<Layers>=std::cell::RefCell::new(Layers::new());}
+impl Layers {
+    fn new() -> Self {
+        let (send, jobs) = std::sync::mpsc::sync_channel::<(String, Tier)>(8);
+        let (done, recv) = std::sync::mpsc::channel();
+        let _ = std::thread::Builder::new()
+            .name("bookshelf".into())
+            .spawn(move || {
+                for (key, mut tier) in jobs {
+                    let (w, h) = tier.backdrop.size;
+                    let image = cpui::Offscreen::new_transparent(w, h, tier.scale)
+                        .ok()
+                        .and_then(|buf| {
+                            let mut buf = buf.with_threads(1);
+                            cpui::Context::new(cpui::Theme::dark()).frame(&mut buf, &mut tier);
+                            snapshot(&buf)
+                        });
+                    if done.send((key, tier, image)).is_err() {
+                        break;
+                    }
+                }
+            });
+        Self {
+            send,
+            recv,
+            pending: Default::default(),
+            ready: Default::default(),
+        }
+    }
+    fn request(&mut self, tier: &Tier) -> Option<Bitmap> {
+        while let Ok(entry) = self.recv.try_recv() {
+            self.pending.remove(&entry.0);
+            self.ready.push_front(entry);
+            self.ready.truncate(16);
+        }
+        let key = tier.key();
+        if let Some(i) = self.ready.iter().position(|e| e.0 == key) {
+            let entry = self.ready.remove(i)?;
+            let image = entry.2.clone();
+            self.ready.push_front(entry);
+            return image;
+        }
+        if !self.pending.contains(&key) && self.send.try_send((key.clone(), tier.clone())).is_ok() {
+            self.pending.insert(key);
+        }
+        None
+    }
+}
+
 pub(super) fn show(
     ui: &mut Ui,
     s: &mut AppState,
@@ -897,7 +1114,6 @@ pub(super) fn show(
     if grid_mode {
         return grid(ui, s, ids, available, &mut action);
     }
-    let m = Finish::new(ui.theme().is_dark());
     let board = if s.config.bookshelf_settings.shelf_style == "flat" {
         14.
     } else {
@@ -946,7 +1162,24 @@ pub(super) fn show(
             let end = shelves.partition_point(|&(base, _)| {
                 base * k + offset < h + (260. * Z + d * C * 0.5 + 120.) * k
             });
-            for level in (first..end).rev() {
+            let now = ui.elapsed();
+            let until = match s.shelf_scroll {
+                Some((prev, _)) if (prev - offset).abs() > 0.25 => {
+                    now + std::time::Duration::from_millis(85)
+                }
+                Some((_, until)) => until,
+                None => now,
+            };
+            s.shelf_scroll = Some((offset, until));
+            if until > now {
+                ui.request_repaint_after(until - now);
+            }
+            // Submit visible layers first, then warm two layers in both directions.
+            for level in (first..end)
+                .rev()
+                .chain(end..(end + 2).min(levels.len()))
+                .chain((first.saturating_sub(2)..first).rev())
+            {
                 let (base_y, clear) = shelves[level];
                 let top = if level == 0 {
                     0.
@@ -961,6 +1194,53 @@ pub(super) fn show(
                 let row = &mut levels[level];
                 let xs = place(row, width, level == 0);
                 let z = 0.;
+                let backdrop = Backdrop {
+                    cam,
+                    size: local_size,
+                    width,
+                    depth: d,
+                    clear,
+                    board,
+                    dark: ui.theme().is_dark(),
+                    bottom: level == last_level,
+                };
+                let designs = row.iter().map(|&v| design(s, v)).collect::<Vec<_>>();
+                let tier = Tier {
+                    scale: ui.scale_factor().clamp(1., 1.5),
+                    backdrop,
+                    row: row.clone(),
+                    xs,
+                    designs,
+                };
+                let image = if size.1 > h - 153. {
+                    TIERS.with(|cache| cache.borrow_mut().request(&tier))
+                } else {
+                    None
+                };
+                if level < first || level >= end {
+                    continue;
+                }
+                let xs = &tier.xs;
+                let active =
+                    until <= now && row.iter().any(|v| s.bookshelf_hover_t.contains_key(&v.i));
+                for (j, &v) in row.iter().enumerate() {
+                    let x = xs[j];
+                    let anchor = cam.at(x, v.front(d), z);
+                    let slot = xs
+                        .get(j + 1)
+                        .map_or(v.g.width + v.d * S / C, |next| *next - x);
+                    let h = (v.g.height * Z + v.d * C * 0.32) * k;
+                    targets.push((
+                        v.i,
+                        [
+                            anchor.0,
+                            top * k + anchor.1 - h + v.w * S * 0.2 * k,
+                            slot * C * k,
+                            h,
+                        ],
+                    ));
+                }
+
                 ui.key(("tier", level), |ui| {
                     ui.stack()
                         .absolute()
@@ -969,136 +1249,10 @@ pub(super) fn show(
                         .w(local_size.0)
                         .h(local_size.1)
                         .children(|ui| {
-                            Backdrop {
-                                cam,
-                                size: local_size,
-                                width,
-                                depth: d,
-                                clear,
-                                board,
-                                dark: ui.theme().is_dark(),
-                                bottom: level == last_level,
-                            }
-                            .draw(ui);
-                            ui.stack()
-                                .absolute()
-                                .left(0)
-                                .top(0)
-                                .w(local_size.0)
-                                .h(local_size.1)
-                                .children(|ui| {
-                                    ui.canvas(local_size.0, local_size.1)
-                                        .pointer_events_none()
-                                        .paint(|p| {
-                                            if level == 0 {
-                                                for (v, &x) in row.iter().zip(&xs) {
-                                                    if v.display {
-                                                        slab(
-                                                            p,
-                                                            cam,
-                                                            m,
-                                                            [
-                                                                x,
-                                                                d - 6.,
-                                                                0.,
-                                                                v.w,
-                                                                6.,
-                                                                v.h * v.pitch().1,
-                                                            ],
-                                                        );
-                                                    }
-                                                }
-                                            }
-                                            contacts(p, cam, z, row, &xs, s, d);
-                                        });
-                                });
-                            if level == 0 {
-                                stand(ui, cam, local_size, m, xs[0] - 8., z, d, false);
-                            }
-                            for (j, &v) in row.iter().enumerate() {
-                                let x = xs[j];
-                                let t = s
-                                    .bookshelf_hover_t
-                                    .get(&v.i)
-                                    .copied()
-                                    .unwrap_or(0.)
-                                    .clamp(0., 1.);
-                                let base = cam.at(x, v.front(d) - v.pull(t), z);
-                                if let Some(art) = artwork(s, v) {
-                                    let left = base.0 + art.offset.0 * k;
-                                    let visible = if level == 0 {
-                                        art.size.0 * k
-                                    } else {
-                                        (cam.at(width - 8., 0., 0.).0 - left)
-                                            .clamp(0., art.size.0 * k)
-                                    };
-                                    ui.stack()
-                                        .absolute()
-                                        .left(left)
-                                        .top(base.1 + art.offset.1 * k)
-                                        .w(visible)
-                                        .overflow_hidden()
-                                        .h(art.size.1 * k)
-                                        .children(|ui| {
-                                            ui.image(&art.image)
-                                                .w(art.size.0 * k)
-                                                .h(art.size.1 * k);
-                                        });
-                                }
-                                let anchor = cam.at(x, v.front(d), z);
-                                let slot = xs
-                                    .get(j + 1)
-                                    .map_or(v.g.width + v.d * S / C, |next| *next - x);
-                                let h = (v.g.height * Z + v.d * C * 0.32) * k;
-                                targets.push((
-                                    v.i,
-                                    [
-                                        anchor.0,
-                                        top * k + anchor.1 - h + v.w * S * 0.2 * k,
-                                        slot * C * k,
-                                        h,
-                                    ],
-                                ));
-                            }
-
-                            if level == 0 {
-                                let last = row.len() - 1;
-                                stand(
-                                    ui,
-                                    cam,
-                                    local_size,
-                                    m,
-                                    xs[last] + row[last].g.width + 1.,
-                                    z,
-                                    d,
-                                    true,
-                                );
+                            if let Some(image) = image.filter(|_| !active) {
+                                ui.image(&image).w(local_size.0).h(local_size.1);
                             } else {
-                                ui.stack()
-                                    .absolute()
-                                    .left(0)
-                                    .top(0)
-                                    .w(local_size.0)
-                                    .h(local_size.1)
-                                    .children(|ui| {
-                                        ui.canvas(local_size.0, local_size.1)
-                                            .pointer_events_none()
-                                            .paint(|p| {
-                                                slab(
-                                                    p,
-                                                    cam,
-                                                    m,
-                                                    [
-                                                        width - 13.,
-                                                        0.,
-                                                        -board,
-                                                        13.,
-                                                        d,
-                                                        clear + board,
-                                                    ],
-                                                )
-                                            });
-                                    });
+                                tier.draw_tier(ui, &s.bookshelf_hover_t);
                             }
                         })
                 });
