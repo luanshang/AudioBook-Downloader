@@ -892,9 +892,10 @@ pub fn preferences(ui: &mut Ui, s: &mut AppState) {
             Wallpaper => appearance(ui, s),
             Shortcuts => {
                 heading(ui, "快捷键与鼠标侧键");
-                for a in state::ShortcutAction::GLOBAL
+                ui.text("点击快捷键后，按鼠标侧键并点击「绑定」。选用另一导航侧键会交换前进和后退。").muted().text_size(12);
+                for a in state::ShortcutAction::LOCAL
                     .into_iter()
-                    .chain(state::ShortcutAction::LOCAL)
+                    .chain(state::ShortcutAction::GLOBAL)
                 {
                     ui.row().w_fill().items_center().gap(8).children(|ui| {
                         ui.column().fill().children(|ui| {
@@ -909,6 +910,7 @@ pub fn preferences(ui: &mut Ui, s: &mut AppState) {
                                 let draft = s.shortcut_draft.trim().to_owned();
                                 if !a.is_global()
                                     && !draft.is_empty()
+                                    && !matches!(draft.as_str(), "MouseBack" | "MouseForward")
                                     && cpui::Shortcut::parse(&draft.replace("+", "-")).is_none()
                                 {
                                     s.push_toast_now("无法识别快捷键")
@@ -1432,7 +1434,7 @@ fn appearance(ui: &mut Ui, s: &mut AppState) {
                     }
                 }
             });
-            if !matches!(s.config.glass_material.as_str(), "solid" | "transparent") {
+            if s.config.glass_material != "solid" && (s.config.glass_material != "transparent" || s.config.transparent_blur > 0.) {
                 panel(ui, |ui| {
                     heading(ui, "内置动态流光壁纸");
                     for row in 0..2 {
@@ -1488,6 +1490,13 @@ fn appearance(ui: &mut Ui, s: &mut AppState) {
                         s.config.window_opacity = 1. - transparency;
                         changed = true;
                     }
+                    let mut blur = s.config.material_blur();
+                    ui.text(format!("模糊度    {blur:.0} px"));
+                    if ui.slider(&mut blur, 0.0..=60.0).w_fill().changed() {
+                        s.config.set_material_blur(blur);
+                        changed = true;
+                    }
+                    ui.text("模糊作用于应用壁纸，不影响文字和桌面。").text_size(11).muted();
                 }
                 if s.config.is_glass() {
                     ui.row().gap(6).items_center().children(|ui| {
@@ -1511,12 +1520,10 @@ fn appearance(ui: &mut Ui, s: &mut AppState) {
                             }
                         }
                     });
-                    ui.text(format!("壁纸模糊    {:.0} px", s.config.glass_blur));
-                    changed |= ui.slider(&mut s.config.glass_blur, 0.0..=60.0).w_fill().changed();
                     ui.text(format!("选中项底色浓度    {:.0}%", s.config.glass_opacity * 100.));
                     changed |= ui.slider(&mut s.config.glass_opacity, 0.0..=1.0).w_fill().changed();
                 }
-                if !matches!(s.config.glass_material.as_str(), "solid" | "transparent") {
+                if s.config.glass_material != "solid" && (s.config.glass_material != "transparent" || s.config.transparent_blur > 0.) {
                     ui.text(format!("背景暗度    {:.0}%", s.config.wallpaper_dim * 100.));
                     changed |= ui.slider(&mut s.config.wallpaper_dim, 0.0..=1.0).w_fill().changed();
                     ui.text("背景图片");

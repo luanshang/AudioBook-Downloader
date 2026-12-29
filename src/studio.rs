@@ -68,7 +68,11 @@ impl Scene {
             ((h as f32 * scale) as u32).max(1),
             image::imageops::FilterType::Triangle,
         );
-        let mut filtered = image::imageops::fast_blur(&small, (key.0 as f32 * scale).max(0.5));
+        let mut filtered = if key.0 == 0 {
+            small
+        } else {
+            image::imageops::fast_blur(&small, (key.0 as f32 * scale).max(0.5))
+        };
         if acrylic {
             for (x, y, pixel) in filtered.enumerate_pixels_mut() {
                 let grain = hash(x, y) * 11.;
@@ -183,12 +187,49 @@ fn tool(ui: &mut Ui, name: &str, icon: I) -> bool {
 }
 impl Scene {
     pub fn draw(&mut self, ui: &mut Ui, s: &mut AppState) {
-        if !s.show_disclaimer_modal && !s.settings_open && !s.xm_login_open {
-            for action in ui::state::ShortcutAction::LOCAL {
-                let key = s.shortcut_code(action).replace("+", "-");
-                if cpui::Shortcut::parse(&key).is_some_and(|chord| ui.shortcut_pressed(chord)) {
-                    s.trigger_shortcut_action(action, ui);
-                    break;
+        if !s.show_disclaimer_modal {
+            use ui::state::ShortcutAction;
+            let side = if ui.back_pressed() {
+                Some("MouseBack")
+            } else if ui.forward_pressed() {
+                Some("MouseForward")
+            } else {
+                None
+            };
+            if let Some(code) = side {
+                if s.settings_open && s.recording_shortcut.is_some() {
+                    if s.recording_shortcut.is_some_and(|action| action.is_global()) {
+                        s.push_toast_now("鼠标侧键只能用于应用内快捷键");
+                    } else {
+                        s.shortcut_draft = code.into();
+                    }
+                } else if let Some(action) = ShortcutAction::LOCAL
+                    .into_iter().find(|&a| s.shortcut_code(a) == code)
+                {
+                    let back = action == ShortcutAction::NavBack;
+                    if s.settings_open {
+                        if back {
+                            ui.close_dialog("prefs");
+                            s.settings_open = false;
+                        }
+                    } else if ui.is_dialog_open("qr") || s.xm_login_open {
+                        if back {
+                            s.xm_close_login();
+                            ui.close_dialog("qr");
+                        }
+                    } else if ui.is_dialog_open("all") {
+                        if back { ui.close_dialog("all"); }
+                    } else {
+                        s.trigger_shortcut_action(action, ui);
+                    }
+                }
+            } else if !s.settings_open && !s.xm_login_open {
+                for action in ShortcutAction::LOCAL {
+                    let key = s.shortcut_code(action).replace("+", "-");
+                    if cpui::Shortcut::parse(&key).is_some_and(|chord| ui.shortcut_pressed(chord)) {
+                        s.trigger_shortcut_action(action, ui);
+                        break;
+                    }
                 }
             }
         }
@@ -220,12 +261,13 @@ impl Scene {
                 let c = &s.config;
                 let material = c.glass_material.as_str();
                 let opacity = c.window_opacity.clamp(0., 1.);
-                let clear = material == "transparent"
+                let blur = c.material_blur();
+                let clear = (material == "transparent" && blur < 0.5)
                     || (material == "liquid_glass"
                         && c.glass_backdrop == "transparent"
                         && c.wallpaper_preset == 3
                         && c.wallpaper_mode == "dynamic"
-                        && c.glass_blur < 0.5);
+                        && blur < 0.5);
                 if material == "solid" {
                     ui.column().fill().bg(t.background).children(|_| {});
                 } else if clear {
@@ -236,11 +278,6 @@ impl Scene {
                         .as_ref()
                         .filter(|_| c.wallpaper_mode == "image");
                     let source = custom.cloned().unwrap_or_else(|| self.image(dark));
-                    let blur = match material {
-                        "acrylic" => 28.,
-                        "mica" | "mica-alt" => 54.,
-                        _ => c.glass_blur,
-                    };
                     let bg = self.filtered(source, blur, material == "acrylic", dark);
                     ui.stack().fill().opacity(opacity).children(|ui| {
                         ui.image(&bg).w(w).h(h);
@@ -339,7 +376,8 @@ impl Scene {
                 });
         }
         if ui.dialog_dismissed("prefs") {
-            s.settings_open = false
+            s.settings_open = false;
+            s.recording_shortcut = None;
         }
         if s.settings_open {
             if !ui.is_dialog_open("prefs") {
@@ -354,6 +392,7 @@ impl Scene {
                     if tool(ui, "关闭设置", I::Close) {
                         ui.close_dialog("prefs");
                         s.settings_open = false;
+                        s.recording_shortcut = None;
                     }
                 });
                 ui.row()

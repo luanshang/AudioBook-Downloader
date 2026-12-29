@@ -260,8 +260,11 @@ pub struct AppConfig {
     pub glass_backdrop: String,
     /// Windows 玻璃样式（当 glass_backdrop == "system" 时生效）："acrylic" | "accent" | "mica" | "mica-alt"
     pub windows_backdrop_style: String,
-    /// 玻璃深度 (0.0 .. 100.0，默认 0.0，控制容器轮廓线与层次对比度)
+    /// 各材质的应用壁纸模糊半径，单位为逻辑像素。
     pub glass_blur: f32,
+    pub transparent_blur: f32,
+    pub acrylic_blur: f32,
+    pub mica_blur: f32,
     /// 玻璃透明度/霜感 (0.04 .. 0.36)
     pub glass_opacity: f32,
     /// 背景暗化遮罩 (0.0 .. 0.65)
@@ -324,6 +327,9 @@ impl Default for AppConfig {
             glass_backdrop: "transparent".to_string(),
             windows_backdrop_style: "acrylic".to_string(),
             glass_blur: 0.0,
+            transparent_blur: 0.0,
+            acrylic_blur: 28.0,
+            mica_blur: 54.0,
             glass_opacity: 0.12,
             wallpaper_dim: 0.0,
             glass_material: "liquid_glass".to_string(),
@@ -536,6 +542,27 @@ pub fn write_ximalaya_auth_file(auth: &Map<String, Value>) {
 }
 
 impl AppConfig {
+    pub fn material_blur(&self) -> f32 {
+        match self.glass_material.as_str() {
+            "transparent" => self.transparent_blur,
+            "acrylic" => self.acrylic_blur,
+            "mica" | "mica-alt" => self.mica_blur,
+            "solid" => 0.,
+            _ => self.glass_blur,
+        }.clamp(0., 60.)
+    }
+
+    pub fn set_material_blur(&mut self, radius: f32) {
+        let target = match self.glass_material.as_str() {
+            "transparent" => &mut self.transparent_blur,
+            "acrylic" => &mut self.acrylic_blur,
+            "mica" | "mica-alt" => &mut self.mica_blur,
+            "solid" => return,
+            _ => &mut self.glass_blur,
+        };
+        *target = radius.round().clamp(0., 60.);
+    }
+
     pub fn is_glass(&self) -> bool {
         matches!(self.glass_material.as_str(), "liquid_glass" | "frosted")
     }
@@ -634,7 +661,7 @@ impl AppConfig {
                 self.windows_backdrop_style = "acrylic".to_string();
                 self.window_opacity = 0.35;
                 self.page_opacity = 0.35;
-                self.glass_blur = 0.0;
+                self.acrylic_blur = 28.0;
                 self.glass_opacity = 0.12;
                 self.wallpaper_dim = 0.0;
                 self.wallpaper_mode = "dynamic".to_string();

@@ -1555,6 +1555,22 @@ impl AppState {
             );
             return;
         }
+        if matches!(code.as_str(), "MouseBack" | "MouseForward") {
+            if let Some(other) = ShortcutAction::LOCAL.into_iter().find(|&candidate| {
+                candidate != action && self.shortcut_code(candidate) == code
+            }) {
+                use ShortcutAction::{NavBack, NavForward};
+                let old = self.shortcut_code(action).to_owned();
+                match (action, other) {
+                    (NavBack, NavForward) => self.config.shortcuts.nav_forward = old,
+                    (NavForward, NavBack) => self.config.shortcuts.nav_back = old,
+                    _ => {
+                        self.push_toast_now(format!("该侧键已绑定「{}」，请先解除原绑定", other.label()));
+                        return;
+                    }
+                }
+            }
+        }
         let sc = &mut self.config.shortcuts;
         match action {
             ShortcutAction::GlobalPlayPause => sc.global_play_pause = code.clone(),

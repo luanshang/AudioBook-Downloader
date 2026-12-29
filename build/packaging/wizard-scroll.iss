@@ -55,14 +55,20 @@ var
 procedure SizeWizard;
 var
   Work: TBarRect;
-  Desired, Limit: Integer;
+  UnitSize, Limit: Integer;
 begin
-  { Use the outer dimensions, including the native caption and borders. }
+  { 16:12 including the caption. Keep the wizard's minimum content size. }
   if not WorkArea(48, 0, Work, 0) then Exit;
-  Desired := (WizardForm.Height * 16 + 5) div 10;
-  Limit := Work.Right - Work.Left - ScaleX(24);
-  if Desired > Limit then Desired := Limit;
-  if Desired > WizardForm.Width then WizardForm.Width := Desired;
+  UnitSize := (WizardForm.Height + 2) div 3;
+  if UnitSize * 4 < WizardForm.Width then UnitSize := (WizardForm.Width + 3) div 4;
+  Limit := (Work.Right - Work.Left - ScaleX(24)) div 4;
+  if UnitSize > Limit then UnitSize := Limit;
+  Limit := (Work.Bottom - Work.Top - ScaleY(24)) div 3;
+  if UnitSize > Limit then UnitSize := Limit;
+  if (UnitSize * 4 >= WizardForm.Width) and (UnitSize * 3 >= WizardForm.Height) then begin
+    WizardForm.Width := UnitSize * 4;
+    WizardForm.Height := UnitSize * 3;
+  end;
 end;
 
 procedure SetShape(Wnd: HWND; Region: THandle);

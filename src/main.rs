@@ -67,6 +67,72 @@ mod tests {
         }
     }
     #[test]
+    fn side_buttons_follow_history_and_capture_without_navigation() {
+        use ui::state::{SettingsCategory, ShortcutAction};
+        let mut state = AppState::new();
+        state.show_disclaimer_modal = false;
+        state.show_onboarding = false;
+        state.config.shortcuts = Default::default();
+        state.page = Overview;
+        state.navigate_to(Downloads);
+        let mut h = Harness::with(
+            Setup::new().size(1100, 660),
+            Desktop {
+                scene: Default::default(),
+                state,
+                start: Some(std::time::Instant::now()),
+            },
+        );
+        h.settle();
+        h.ctx.input.back = true;
+        h.frame();
+        assert_eq!(h.app.state.page, Overview);
+        h.ctx.input.forward = true;
+        h.frame();
+        assert_eq!(h.app.state.page, Downloads);
+        h.app.state.settings_open = true;
+        h.app.state.settings_cat = SettingsCategory::Shortcuts;
+        h.settle();
+        assert!(h.find(Role::Button, "鼠标后退键 (侧键1)").is_some());
+        assert!(h.find(Role::Button, "鼠标前进键 (侧键2)").is_some());
+        h.app.state.recording_shortcut = Some(ShortcutAction::NavBack);
+        h.ctx.input.forward = true;
+        h.frame();
+        assert_eq!(h.app.state.shortcut_draft, "MouseForward");
+        assert!(h.app.state.settings_open);
+        h.app.state.recording_shortcut = None;
+        h.ctx.input.back = true;
+        h.frame();
+        assert!(!h.app.state.settings_open);
+        assert_eq!(h.app.state.page, Downloads);
+        h.app.state.config.shortcuts.nav_back.clear();
+        h.ctx.input.back = true;
+        h.frame();
+        assert_eq!(h.app.state.page, Downloads);
+    }
+
+    #[test]
+    fn material_blur_round_trip() {
+        let mut c = core::settings::AppConfig::default();
+        for (i, key) in ["transparent", "acrylic", "mica", "liquid_glass"]
+            .iter()
+            .enumerate()
+        {
+            c.set_material(key);
+            c.set_material_blur(10. + i as f32);
+        }
+        let mut loaded: core::settings::AppConfig =
+            serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+        for (i, key) in ["transparent", "acrylic", "mica-alt", "liquid_glass"]
+            .iter()
+            .enumerate()
+        {
+            loaded.set_material(key);
+            assert_eq!(loaded.material_blur(), 10. + i as f32);
+        }
+    }
+
+    #[test]
     fn first_launch_dialog() {
         let mut state = AppState::new();
         state.show_disclaimer_modal = true;
