@@ -6,7 +6,7 @@
 
 > 请仅在拥有合法授权的范围内使用本项目。下载内容的版权归原权利人所有，使用者应遵守相关法律法规、平台规则和版权要求。
 
-[v0.1.3 更新内容](v0.1.3.md) · 多层木质书架与俯视投影。
+[v0.1.4 更新内容](v0.1.4.md) · 书架滚动优化、材质与模糊度设置、鼠标侧键导航。
 
 ## 多层木质书架
 
@@ -179,7 +179,7 @@ cargo build --release --offline
 python build\packaging\build_all.py --offline
 ```
 
-安装程序输出至 `Release/AudioBook Downloader_v0.1.3-Lite-Setup.exe` 与 `Release/AudioBook Downloader_v0.1.3-Full-FFmpeg_<ver>-Setup.exe`（`Release/` 目录已由 `.gitignore` 忽略，发布包统一托管于 [GitHub Releases](https://github.com/luanshang/AudioBook-Downloader/releases/latest)）。
+安装程序输出至 `Release/AudioBook Downloader_v0.1.4-Lite-Setup.exe` 与 `Release/AudioBook Downloader_v0.1.4-Full-FFmpeg_<ver>-Setup.exe`（`Release/` 目录已由 `.gitignore` 忽略，发布包统一托管于 [GitHub Releases](https://github.com/luanshang/AudioBook-Downloader/releases/latest)）。
 
 ## 隐私与安全提示
 

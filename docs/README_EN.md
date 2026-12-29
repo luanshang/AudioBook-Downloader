@@ -6,6 +6,8 @@ A Windows audiobook manager built with Rust and CPUI. Playback uses Windows Medi
 
 > Use this project only where you have lawful authorization. Copyright belongs to the respective rights holders.
 
+[v0.1.4 release notes (Chinese)](../v0.1.4.md) · Smoother shelf scrolling, material controls and mouse navigation.
+
 ## Previous release preview
 
 The screenshots and feature list describe earlier installers. The CPUI build supports spine, grid and list views, animated gradients and image backgrounds. Book tilts, video backgrounds and native blur still differ from the previous release.
@@ -78,7 +80,7 @@ cargo build --release --offline
 python build\packaging\build_all.py --offline
 ```
 
-The installers are written to `Release/AudioBook Downloader_v0.1.3-Lite-Setup.exe` and `Release/AudioBook Downloader_v0.1.3-Full-FFmpeg_<ver>-Setup.exe` (`Release/` is gitignored; official binaries are published on [GitHub Releases](https://github.com/luanshang/AudioBook-Downloader/releases/latest)).
+The installers are written to `Release/AudioBook Downloader_v0.1.4-Lite-Setup.exe` and `Release/AudioBook Downloader_v0.1.4-Full-FFmpeg_<ver>-Setup.exe` (`Release/` is gitignored; official binaries are published on [GitHub Releases](https://github.com/luanshang/AudioBook-Downloader/releases/latest)).
 
 ## Authentication & Secrets
 
