@@ -77,7 +77,7 @@ struct Face {
 }
 impl cpui::App for Face {
     fn ui(&mut self, ui: &mut Ui) {
-        ui.stack().fill().children(|ui| {
+        ui.stack().w(self.w).h(self.h).children(|ui| {
             book_face(
                 ui,
                 self.w,
@@ -222,7 +222,6 @@ pub fn show(ui: &mut Ui, s: &mut AppState) {
                     let cfg = &mut s.config.bookshelf_settings;
                     ui.checkbox(&mut cfg.cover_spine_pattern, "自动装帧时截取封面作为书脊");
                     ui.checkbox(&mut cfg.hide_title_meta, "隐藏书名");
-                    ui.checkbox(&mut cfg.hide_rotate_button, "隐藏旋转按钮");
                     ui.checkbox(&mut cfg.show_side_switcher, "侧边筛选");
                 });
                 ui.row().gap(8).items_center().children(|ui| {
@@ -428,17 +427,12 @@ pub fn show(ui: &mut Ui, s: &mut AppState) {
                                     });
                             }
                         } else {
-                            cabinet::show(ui, s, &ids, w, h, grid, |ui, s, i, r, rotate| {
-                                let b = &s.config.bookshelf[i];
-                                if rotate {
-                                    let pos = POSES.iter().position(|p| p.0 == b.pose).unwrap_or(0);
-                                    s.set_bookshelf_item_pose(i, POSES[(pos + 1) % POSES.len()].0);
-                                }
+                            cabinet::show(ui, s, &ids, w, h, grid, |ui, s, i, r| {
                                 if r.hovered() {
                                     hovered = Some(i);
                                     ui.set_cursor(cpui::CursorIcon::Pointer);
                                 }
-                                if !rotate && r.clicked() {
+                                if r.clicked() {
                                     s.open_bookshelf_item(i)
                                 }
                                 ui.drag_source(&r, || i);

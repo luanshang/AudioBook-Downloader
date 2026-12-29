@@ -68,8 +68,6 @@ pub struct BookshelfSettings {
     pub book_height: f32,
     /// 封面书脊：开启后书脊显示封面截取纹理，关闭使用精选装帧自然混搭
     pub cover_spine_pattern: bool,
-    /// 拟真视图隐藏书脊旋转按钮（透明但依旧可点击）
-    pub hide_rotate_button: bool,
     /// 封面样式（仅书脊页封面）："flat"(平面) | "solid"(实体)
     pub cover_style: String,
     /// 书架样式（仅书脊页搁板）："flat"(平面) | "3d"(立体)
@@ -88,7 +86,6 @@ impl Default for BookshelfSettings {
             book_width: 36.0,
             book_height: 172.0,
             cover_spine_pattern: true,
-            hide_rotate_button: false,
             cover_style: "solid".to_string(),
             shelf_style: "3d".to_string(),
         }

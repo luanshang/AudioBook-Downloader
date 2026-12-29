@@ -205,6 +205,7 @@ mod tests {
                         image::ColorType::Rgba8,
                     )
                     .unwrap();
+                    let started = std::time::Instant::now();
                     h.move_to((820., 355.));
                     for ms in [100, 200, 350, 500, 650, 800] {
                         h.app.start = Some(
@@ -212,6 +213,7 @@ mod tests {
                         );
                         h.frame();
                     }
+                    eprintln!("Bookshelf hover (6 frames): {:?}", started.elapsed());
                     assert_eq!(h.app.state.bookshelf_hovered, Some(2));
                     let shot = h.snapshot();
                     let bytes: Vec<u8> = shot

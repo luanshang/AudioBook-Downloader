@@ -391,17 +391,40 @@ fn jacket(art: Option<&Bitmap>, style: &str, u: f32, v: f32) -> [f32; 3] {
     }
 }
 fn spine(face: &mut Face) -> Option<Bitmap> {
-    let mut buffer = cpui::Offscreen::new(face.w, face.h, 2.)
-        .ok()?
-        .with_threads(1);
-    cpui::Context::new(cpui::Theme::dark()).frame(&mut buffer, face);
-    let im = buffer.snapshot();
-    let data = im
-        .pixels
-        .iter()
-        .flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255])
-        .collect::<Vec<_>>();
-    Bitmap::from_rgba(im.width, im.height, data)
+    // Keep glyphs and renderer resources warm across differently sized books.
+    // Separate cover and narrow spine targets to avoid clearing a full cover per title.
+    type Target = (cpui::Context, cpui::Offscreen);
+    thread_local! {
+        static TARGETS: std::cell::RefCell<[Option<Target>;2]> = Default::default();
+    }
+    TARGETS.with(|targets| {
+        let mut targets = targets.borrow_mut();
+        let slot = &mut targets[usize::from(face.display)];
+        if slot.is_none() {
+            let width = if face.display { 200. } else { 76. };
+            *slot = Some((
+                cpui::Context::new(cpui::Theme::dark()),
+                cpui::Offscreen::new(width, 260., 2.).ok()?.with_threads(1),
+            ));
+        }
+        let (ctx, buffer) = slot.as_mut()?;
+        ctx.frame(buffer, face);
+        let im = buffer.snapshot();
+        let w = (face.w * 2.).round() as u32;
+        let h = (face.h * 2.).round() as u32;
+        let mut data = Vec::with_capacity((w * h * 4) as usize);
+        for row in im.pixels.chunks_exact(im.width as usize).take(h as usize) {
+            for &pixel in &row[..w as usize] {
+                data.extend_from_slice(&[
+                    (pixel >> 16) as u8,
+                    (pixel >> 8) as u8,
+                    pixel as u8,
+                    255,
+                ]);
+            }
+        }
+        Bitmap::from_rgba(w, h, data)
+    })
 }
 
 // Invert the two projected front axes. A ray entering the box meets the
@@ -658,38 +681,25 @@ fn hit(
     s: &mut AppState,
     i: usize,
     rect: [f32; 4],
-    action: &mut impl FnMut(&mut Ui, &mut AppState, usize, Response, bool),
+    action: &mut impl FnMut(&mut Ui, &mut AppState, usize, Response),
 ) {
     let [x, y, w, h] = rect;
-    let mut rotate = false;
-    let show = !s.config.bookshelf_settings.hide_rotate_button
-        && s.bookshelf_hover_t.get(&i).copied().unwrap_or(0.) > 0.1;
     let (_, response) = ui
         .stack()
         .absolute()
         .left(x)
-        .top(y - 13.)
+        .top(y)
         .w(w)
-        .h(h + 13.)
-        .children_with_response(|ui| {
-            if show {
-                ui.column()
-                    .absolute()
-                    .left((w - 28.) * 0.5)
-                    .top(0.)
-                    .children(|ui| {
-                        rotate = ui.button("↻").aria_label("旋转书本").small().clicked();
-                    });
-            }
-        });
-    action(ui, s, i, response, rotate);
+        .h(h)
+        .children_with_response(|_| {});
+    action(ui, s, i, response);
 }
 fn grid(
     ui: &mut Ui,
     s: &mut AppState,
     ids: &[usize],
     width: f32,
-    action: &mut impl FnMut(&mut Ui, &mut AppState, usize, Response, bool),
+    action: &mut impl FnMut(&mut Ui, &mut AppState, usize, Response),
 ) {
     let mut lines: Vec<Vec<Volume>> = vec![vec![]];
     let mut used = 0.;
@@ -721,11 +731,108 @@ fn grid(
                         s.config.bookshelf_settings.hide_title_meta,
                     );
                 });
-                action(ui, s, v.i, response, false);
+                action(ui, s, v.i, response);
             }
         });
     }
 }
+// Cache the stationary wood separately so pulling a book only moves its
+// bitmap and contact shadow. The side and bookends still occlude the books.
+struct Backdrop {
+    cam: Camera,
+    size: Pt,
+    width: f32,
+    depth: f32,
+    clear: f32,
+    board: f32,
+    dark: bool,
+    bottom: bool,
+}
+impl cpui::App for Backdrop {
+    fn ui(&mut self, ui: &mut Ui) {
+        let m = Finish::new(self.dark);
+        ui.canvas(self.size.0, self.size.1)
+            .pointer_events_none()
+            .paint(|p| {
+                if self.clear == 0. {
+                    cap(
+                        p,
+                        self.cam,
+                        m,
+                        self.width,
+                        self.depth,
+                        -self.board,
+                        self.board,
+                    );
+                } else {
+                    floor(
+                        p,
+                        self.cam,
+                        m,
+                        self.width,
+                        self.depth,
+                        self.clear,
+                        self.board,
+                        self.bottom,
+                    );
+                }
+            });
+    }
+}
+impl Backdrop {
+    fn draw(mut self, ui: &mut Ui) {
+        type Entry = ([i32; 10], Bitmap);
+        thread_local! {static WOOD:std::cell::RefCell<std::collections::VecDeque<Entry>>=Default::default();}
+        let key = [
+            self.size.0,
+            self.size.1,
+            self.cam.k * 100.,
+            self.cam.origin.1,
+            self.width,
+            self.depth,
+            self.clear,
+            self.board,
+            self.dark as u8 as f32,
+            self.bottom as u8 as f32,
+        ]
+        .map(|n| (n * 32.).round() as i32);
+        let image = WOOD.with(|wood| {
+            let mut cache = wood.borrow_mut();
+            if let Some(i) = cache.iter().position(|(k, _)| *k == key) {
+                let entry = cache.remove(i)?;
+                let bitmap = entry.1.clone();
+                cache.push_front(entry);
+                return Some(bitmap);
+            }
+            let mut buf = cpui::Offscreen::new_transparent(self.size.0, self.size.1, 1.25)
+                .ok()?
+                .with_threads(1);
+            cpui::Context::new(cpui::Theme::dark()).frame(&mut buf, &mut self);
+            let im = buf.snapshot();
+            let mut data = Vec::with_capacity(im.pixels.len() * 4);
+            for &pixel in &im.pixels {
+                let [b, g, r, a] = pixel.to_le_bytes();
+                if a == 0 || a == 255 {
+                    data.extend_from_slice(&[r, g, b, a]);
+                } else {
+                    let channel =
+                        |c: u8| ((c as u32 * 255 + a as u32 / 2) / a as u32).min(255) as u8;
+                    data.extend_from_slice(&[channel(r), channel(g), channel(b), a]);
+                }
+            }
+            let bitmap = Bitmap::from_rgba(im.width, im.height, data)?;
+            cache.push_front((key, bitmap.clone()));
+            cache.truncate(12);
+            Some(bitmap)
+        });
+        if let Some(bitmap) = image {
+            ui.image(&bitmap).w(self.size.0).h(self.size.1);
+        } else {
+            cpui::App::ui(&mut self, ui);
+        }
+    }
+}
+
 fn stand(ui: &mut Ui, cam: Camera, size: Pt, m: Finish, x: f32, z: f32, d: f32, right: bool) {
     ui.stack()
         .absolute()
@@ -784,7 +891,7 @@ pub(super) fn show(
     w: f32,
     h: f32,
     grid_mode: bool,
-    mut action: impl FnMut(&mut Ui, &mut AppState, usize, Response, bool),
+    mut action: impl FnMut(&mut Ui, &mut AppState, usize, Response),
 ) {
     let available = (w - 336.).max(300.);
     if grid_mode {
@@ -835,8 +942,10 @@ pub(super) fn show(
             let offset = if rect.h > 0. { rect.y } else { 0. };
             // Binary search the cumulative shelf heights. Overscan one shelf on either side.
             let first =
-                shelves.partition_point(|&(base, _)| base * k + offset + tail * k < -320. * k);
-            let end = shelves.partition_point(|&(base, _)| base * k + offset < h + 840. * k);
+                shelves.partition_point(|&(base, _)| base * k + offset + tail * k < -80. * k);
+            let end = shelves.partition_point(|&(base, _)| {
+                base * k + offset < h + (260. * Z + d * C * 0.5 + 120.) * k
+            });
             for level in (first..end).rev() {
                 let (base_y, clear) = shelves[level];
                 let top = if level == 0 {
@@ -860,34 +969,48 @@ pub(super) fn show(
                         .w(local_size.0)
                         .h(local_size.1)
                         .children(|ui| {
-                            ui.canvas(local_size.0, local_size.1)
-                                .pointer_events_none()
-                                .paint(|p| {
-                                    if level == 0 {
-                                        cap(p, cam, m, width, d, -board, board);
-                                        for (v, &x) in row.iter().zip(&xs) {
-                                            if v.display {
-                                                slab(
-                                                    p,
-                                                    cam,
-                                                    m,
-                                                    [x, d - 6., 0., v.w, 6., v.h * v.pitch().1],
-                                                );
+                            Backdrop {
+                                cam,
+                                size: local_size,
+                                width,
+                                depth: d,
+                                clear,
+                                board,
+                                dark: ui.theme().is_dark(),
+                                bottom: level == last_level,
+                            }
+                            .draw(ui);
+                            ui.stack()
+                                .absolute()
+                                .left(0)
+                                .top(0)
+                                .w(local_size.0)
+                                .h(local_size.1)
+                                .children(|ui| {
+                                    ui.canvas(local_size.0, local_size.1)
+                                        .pointer_events_none()
+                                        .paint(|p| {
+                                            if level == 0 {
+                                                for (v, &x) in row.iter().zip(&xs) {
+                                                    if v.display {
+                                                        slab(
+                                                            p,
+                                                            cam,
+                                                            m,
+                                                            [
+                                                                x,
+                                                                d - 6.,
+                                                                0.,
+                                                                v.w,
+                                                                6.,
+                                                                v.h * v.pitch().1,
+                                                            ],
+                                                        );
+                                                    }
+                                                }
                                             }
-                                        }
-                                    } else {
-                                        floor(
-                                            p,
-                                            cam,
-                                            m,
-                                            width,
-                                            d,
-                                            clear,
-                                            board,
-                                            level == last_level,
-                                        );
-                                    }
-                                    contacts(p, cam, z, row, &xs, s, d);
+                                            contacts(p, cam, z, row, &xs, s, d);
+                                        });
                                 });
                             if level == 0 {
                                 stand(ui, cam, local_size, m, xs[0] - 8., z, d, false);
@@ -1094,6 +1217,27 @@ mod tests {
             assert!(xs[2] + row[2].g.width < 624.);
         }
     }
+    #[test]
+    fn reused_spine_target_crops_and_refreshes_pixels() {
+        let mut face = Face {
+            w: 76.,
+            h: 260.,
+            style: "custom_image".into(),
+            img: Bitmap::from_rgba(2, 2, [255, 0, 0, 255].repeat(4)),
+            title: String::new(),
+            display: false,
+            hide: true,
+        };
+        let first = spine(&mut face).unwrap();
+        assert_eq!(first.size(), (152, 520));
+        face.w = 20.;
+        face.h = 110.;
+        face.img = Bitmap::from_rgba(2, 2, [0, 0, 255, 255].repeat(4));
+        let second = spine(&mut face).unwrap();
+        assert_eq!(second.size(), (40, 220));
+        assert!(second.rgba().chunks_exact(4).all(|c| c[2] > c[0]));
+    }
+
     #[test]
     fn mapped_planes_and_binding_are_populated() {
         let red = Bitmap::from_rgba(4, 4, [238, 18, 12, 255].repeat(16)).unwrap();
