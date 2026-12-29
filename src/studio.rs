@@ -215,7 +215,7 @@ impl Scene {
                     sidebar(ui, s);
                     ui.column().fill().px(12).pb(12).gap(4).children(|ui| {
                         titlebar(ui, s);
-                        ui.scroll().fill().gap(12).children(|ui| ui::content(ui, s));
+                        ui.scroll().scrollbar(s.config.scrollbar_mode.policy()).fill().gap(12).children(|ui| ui::content(ui, s));
                         if let Some(t) = &s.toast {
                             ui.text(&t.message).truncate();
                         }
@@ -570,7 +570,7 @@ fn player(ui: &mut Ui, s: &mut AppState) {
                                             ui.close_popover()
                                         }
                                     });
-                                ui.scroll().w(360).h(320).gap(5).children(|ui| {
+                                ui.scroll().scrollbar(s.config.scrollbar_mode.policy()).w(360).h(320).gap(5).children(|ui| {
                                     let n = match s.page {
                                         Lrts => s.lrts_tracks.len(),
                                         Ximalaya => s.xm_tracks.len(),

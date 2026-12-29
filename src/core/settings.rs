@@ -175,11 +175,21 @@ pub const THEME_PRESETS: [ThemePresetInfo; 5] = [
     },
 ];
 
+#[derive(Clone,Copy,Debug,Default,PartialEq,Eq,Serialize,Deserialize)]
+#[serde(rename_all="snake_case")]
+pub enum ScrollbarMode {
+    #[default]
+    Scrolling,
+    Hidden,
+    Always,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
     /// 0 = 跟随系统, 1 = 亮色, 2 = 暗色
     pub dark_mode: i32,
+    pub scrollbar_mode: ScrollbarMode,
     pub save_dir: String,
     /// 临时试听缓存与格式转换目录（留空默认使用软件根目录下的 `tmp/`）
     pub cache_dir: String,
@@ -274,6 +284,7 @@ pub struct AppConfig {
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
+            scrollbar_mode: ScrollbarMode::default(),
             dark_mode: 2, // 默认深色 3D 液态玻璃主题（复刻 token-monitor README 示例效果），用户可在设置或侧栏左下角随时切换浅色/跟随系统
             save_dir: String::new(),
             cache_dir: String::new(),

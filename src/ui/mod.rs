@@ -337,7 +337,7 @@ fn catalog(ui: &mut Ui, s: &mut AppState) {
                     })
                     .muted();
                 }
-                ui.scroll().fill().gap(8).children(|ui| {
+                ui.scroll().scrollbar(s.config.scrollbar_mode.policy()).fill().gap(8).children(|ui| {
                     for i in 0..n {
                         let (label, id, key) = match page {
                             Lrts => (&s.lrts_results[i].title, &s.lrts_results[i].book_id, "lrts"),
@@ -497,7 +497,7 @@ fn catalog(ui: &mut Ui, s: &mut AppState) {
                         }
                         ui.text("状态      ");
                     });
-                ui.scroll().fill().gap(4).children(|ui| {
+                ui.scroll().scrollbar(s.config.scrollbar_mode.policy()).fill().gap(4).children(|ui| {
                     if visible.is_empty() {
                         ui.text("点击左侧专辑加载节目列表").muted();
                     }
@@ -701,7 +701,7 @@ fn overview(ui: &mut Ui, s: &mut AppState) {
  ui.column().fill().children(|_|{});
  if ui.button("打开保存目录").icon(I::ArrowUpRight).icon_only().tooltip("打开有声书保存目录").clicked(){s.open_download_dir("",ui)}
  });
- ui.scroll().fill().gap(8).children(|ui|match s.overview_tab{
+ ui.scroll().scrollbar(s.config.scrollbar_mode.policy()).fill().gap(8).children(|ui|match s.overview_tab{
  Recent=>{
  if s.recent_files.is_empty(){ui.text("下载目录中暂无音频文件，前往「懒人听书」或「喜马拉雅」搜索下载吧。");}
  for (a,b,_)in &s.recent_files{ui.row().w_fill().items_center().gap(10).children(|ui|{ui.icon(I::MusicNote);ui.column().fill().children(|ui|{ui.text(a).truncate();ui.text(b).muted().truncate();});if ui.button("打开所在目录").clicked(){s.open_download_dir(b,ui)}});}
@@ -772,7 +772,7 @@ pub fn preferences(ui: &mut Ui, s: &mut AppState) {
             }
         }
     });
-    ui.scroll()
+    ui.scroll().scrollbar(s.config.scrollbar_mode.policy())
         .fill()
         .gap(12)
         .children(|ui| match s.settings_cat {
@@ -1014,7 +1014,7 @@ fn login(ui: &mut Ui, s: &mut AppState) {
                     s.reload_login_config_fields()
                 }
             });
-        ui.scroll().w_fill().h(fields_height).gap(7).children(|ui| {
+        ui.scroll().scrollbar(s.config.scrollbar_mode.policy()).w_fill().h(fields_height).gap(7).children(|ui| {
             for (spec, v) in s
                 .login_cfg_platform
                 .fields()
@@ -1074,7 +1074,7 @@ fn manual(ui: &mut Ui, s: &mut AppState) {
                     ui.text("使用说明目录").font_bold();
                     ui.text("Markdown").muted().text_size(11);
                 });
-                ui.scroll().fill().gap(3).children(|ui| {
+                ui.scroll().scrollbar(s.config.scrollbar_mode.policy()).fill().gap(3).children(|ui| {
                     for (name, docs) in [
                         ("快速入门", &[QuickStart, SoftwareUsage, BookshelfAndUi][..]),
                         ("手动抓包", &[LrtsManualSniff, XmManualSniff, QdManualSniff]),
@@ -1151,7 +1151,7 @@ fn manual(ui: &mut Ui, s: &mut AppState) {
                         ui.copy_text(doc.load_markdown())
                     }
                 });
-                ui.scroll().fill().gap(7).children(|ui| {
+                ui.scroll().scrollbar(s.config.scrollbar_mode.policy()).fill().gap(7).children(|ui| {
                     for line in doc.load_markdown().lines() {
                         let l = line.trim();
                         if l.is_empty() {
@@ -1354,8 +1354,34 @@ fn downloads(ui: &mut Ui, s: &mut AppState) {
     });
 }
 
+impl crate::core::settings::ScrollbarMode {
+    pub(crate) fn policy(self) -> cpui::Scrollbar {
+        match self {
+            Self::Scrolling => cpui::Scrollbar::Scroll,
+            Self::Hidden => cpui::Scrollbar::Never,
+            Self::Always => cpui::Scrollbar::Auto,
+        }
+    }
+}
+
 fn appearance(ui: &mut Ui, s: &mut AppState) {
     let t = ui.theme();
+    use crate::core::settings::ScrollbarMode::*;
+    panel(ui, |ui| {
+        heading(ui, "滚动条");
+        ui.row().w_fill().gap(6).children(|ui| {
+            for (mode, name) in [(Scrolling, "滚动时显示"), (Hidden, "始终隐藏"), (Always, "始终显示")] {
+                let b = ui.button(name).small();
+                if (if s.config.scrollbar_mode == mode { b.primary() } else { b.ghost() }).clicked() {
+                    s.config.scrollbar_mode = mode;
+                    s.worker.save_config_async(s.config.clone());
+                }
+            }
+        });
+        if s.config.scrollbar_mode == Scrolling {
+            ui.text("停止滚动 600 毫秒后自动隐藏，拖动时保持显示。").muted().text_size(11);
+        }
+    });
     ui.row().w_fill().gap(12).items_start().children(|ui| {
         ui.column().fill().gap(10).children(|ui| {
             panel(ui, |ui| {

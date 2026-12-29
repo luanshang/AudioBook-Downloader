@@ -37,7 +37,7 @@ fn resolve_spine_style(
                 "custom_image"
             } else if has_cover && (global_cover_spine || !item.cover_local_path.trim().is_empty())
             {
-                "cover"
+                "jacket"
             } else {
                 const CURATED: [&str; 5] = [
                     "bunko",
@@ -57,7 +57,7 @@ fn resolve_spine_style(
     }
 }
 
-const ROOM: f32 = 26.;
+mod cabinet;
 const POSES: [(&str, &str); 5] = [
     ("upright", "竖立"),
     ("flat", "平躺"),
@@ -72,7 +72,6 @@ struct Face {
     style: String,
     img: Option<Bitmap>,
     title: String,
-    flat: bool,
     display: bool,
     hide: bool,
 }
@@ -86,111 +85,66 @@ impl cpui::App for Face {
                 &self.style,
                 self.img.as_ref(),
                 &self.title,
-                self.flat,
                 self.display,
                 self.hide,
             )
         });
     }
 }
-impl Face {
-    fn leaning(&mut self, lean: f32) -> Option<Bitmap> {
-        // Rasterize the entire binding once so artwork, foil and lettering lean together.
-        thread_local! {static CACHE:std::cell::RefCell<std::collections::HashMap<String,Bitmap>>=Default::default();}
-        let key = format!(
-            "{:?}",
-            (
-                self.w,
-                self.h,
-                lean,
-                &self.style,
-                &self.title,
-                self.hide,
-                self.img.as_ref().map(|i| {
-                    use std::hash::{DefaultHasher, Hash, Hasher};
-                    let mut h = DefaultHasher::new();
-                    i.rgba().hash(&mut h);
-                    h.finish()
-                })
-            )
-        );
-        if let Some(hit) = CACHE.with(|c| c.borrow().get(&key).cloned()) {
-            return Some(hit);
+#[derive(Clone, Copy)]
+struct Binding {
+    width: f32,
+    height: f32,
+    c: f32,
+    s: f32,
+    corners: [(f32, f32); 4],
+}
+impl Binding {
+    fn new(w: f32, h: f32, lean: f32) -> Self {
+        let (s, c) = (lean / h).atan().sin_cos();
+        let width = w * c + h * s.abs();
+        let height = h * c + w * s.abs();
+        let corners = [(-w, -h), (w, -h), (w, h), (-w, h)]
+            .map(|(x, y)| ((width + x * c - y * s) / 2., (height + x * s + y * c) / 2.));
+        Self {
+            width,
+            height,
+            c,
+            s,
+            corners,
         }
-        let mut target = cpui::Offscreen::new(self.w, self.h, 2.)
-            .ok()?
-            .with_threads(1);
-        cpui::Context::new(cpui::Theme::dark()).frame(&mut target, self);
-        let im = target.snapshot();
-        let pad = (lean.abs() * 2.) as usize;
-        let stride = im.width as usize + pad;
-        let mut data = vec![0; stride * im.height as usize * 4];
-        for (y, row) in im.pixels.chunks(im.width as usize).enumerate() {
-            let offset = y * pad / (im.height as usize - 1);
-            let start = y * stride + if lean < 0. { offset } else { pad - offset };
-            for (p, out) in row.iter().zip(data[start * 4..].chunks_exact_mut(4)) {
-                out.copy_from_slice(&[(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255]);
+    }
+    // Slide the next book toward this one until a separating axis first touches.
+    fn advance(self, next: Self) -> f32 {
+        let mut distance = f32::INFINITY;
+        for (mut a, mut b) in [
+            (self.c, self.s),
+            (-self.s, self.c),
+            (next.c, next.s),
+            (-next.s, next.c),
+        ] {
+            if a.abs() < 0.0001 {
+                continue;
             }
+            if a < 0. {
+                a = -a;
+                b = -b;
+            }
+            let right = self
+                .corners
+                .map(|(x, y)| x * a + (y - self.height) * b)
+                .into_iter()
+                .fold(f32::NEG_INFINITY, f32::max);
+            let left = next
+                .corners
+                .map(|(x, y)| x * a + (y - next.height) * b)
+                .into_iter()
+                .fold(f32::INFINITY, f32::min);
+            distance = distance.min((right - left) / a);
         }
-        let result = Bitmap::from_rgba(stride as u32, im.height, data)?;
-        CACHE.with(|c| {
-            let mut c = c.borrow_mut();
-            if c.len() >= 128 {
-                c.clear()
-            }
-            c.insert(key, result.clone());
-        });
-        Some(result)
+        distance
     }
 }
-fn depth_faces(ui: &mut Ui, slot: f32, sh: f32, w: f32, h: f32, lean: f32, dx: f32, dy: f32) {
-    use cpui::{FillRule, Path};
-    ui.canvas(slot, sh).paint(|p| {
-        let x = 12. + lean.max(0.);
-        let r = x + w;
-        let mut pages = Path::new();
-        pages
-            .move_to(x, 0.)
-            .line_to(r, 0.)
-            .line_to(r - dx, dy)
-            .line_to(x - dx, dy)
-            .close();
-        p.fill_path(&pages, FillRule::NonZero, Color::hex(0xeadcc0));
-        for i in 0..=(dy / 3.) as i32 {
-            let y = i as f32 * 3.;
-            let l = x - dx * y / dy;
-            p.line((l, y), (l + w, y), 0.7, Color::hex(0x745337).alpha(0.42));
-        }
-        p.line((x, 0.), (x - dx, dy), 2., Color::hex(0x322631));
-        let mut cover = Path::new();
-        cover
-            .move_to(r, 0.)
-            .line_to(r - dx, dy)
-            .line_to(r - dx - lean, h + dy)
-            .line_to(r - lean, h)
-            .close();
-        p.fill_path(&cover, FillRule::NonZero, Color::hex(0x151622));
-        p.line((r, 0.), (r - dx, dy), 1.5, Color::hex(0x584535));
-        p.line((x - dx, dy), (r - dx, dy), 1.2, Color::hex(0xffefcb));
-        for i in 0..12 {
-            let a = i as f32 / 12.;
-            let b = (i + 1) as f32 / 12.;
-            let mut side = Path::new();
-            side.move_to(r - dx * a, dy * a)
-                .line_to(r - dx * b, dy * b)
-                .line_to(r - dx * b - lean, h + dy * b)
-                .line_to(r - dx * a - lean, h + dy * a)
-                .close();
-
-            p.fill_path(
-                &side,
-                FillRule::NonZero,
-                Color::hex(0xa89d95).alpha(if i == 10 { 0.55 } else { a * 0.28 }),
-            );
-        }
-    });
-}
-
 pub fn show(ui: &mut Ui, s: &mut AppState) {
     let t = ui.theme();
     let (w, h) = ui.window_size();
@@ -414,332 +368,146 @@ pub fn show(ui: &mut Ui, s: &mut AppState) {
                 });
             }
             ui.row().fill().children(|ui| {
-                ui.scroll().fill().gap(10).children(|ui| {
-                    let ids: Vec<_> = s
-                        .config
-                        .bookshelf
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, b)| {
-                            s.bookshelf_filter.is_empty() || b.platform == s.bookshelf_filter
-                        })
-                        .map(|(i, _)| i)
-                        .collect();
-                    let list = s.config.bookshelf_settings.view_mode == "list";
-                    let grid = s.config.bookshelf_settings.view_mode == "grid";
-                    if ids.is_empty() {
-                        ui.text("暂无收藏，可导入本地有声书文件夹，或从在线平台加入书架。")
-                            .muted();
-                    }
-                    let mut remove = None;
-                    let mut reorder = None;
-                    let mut hovered = None;
-                    let depth = if grid || list { 0. } else { 12. };
-                    let mut rows = Vec::new();
-                    let mut line = Vec::new();
-                    let mut used = 0.;
-                    for &i in &ids {
-                        let b = s.config.bookshelf[i].clone();
-                        let cfg = &s.config.bookshelf_settings;
-                        let display = grid || b.pose == "display";
-                        let flat = !grid && b.pose == "flat";
-                        let height = b
-                            .custom_height
-                            .unwrap_or(cfg.book_height + ((i * 37 % 19) as f32 - 9.))
-                            .clamp(110., 260.);
-                        let width = if flat {
-                            height
-                        } else if display {
-                            b.custom_cover_width
-                                .unwrap_or(cfg.cover_width)
-                                .clamp(84., 200.)
-                        } else {
-                            b.custom_width.unwrap_or(cfg.spine_width).clamp(20., 76.)
-                        };
-                        let lean = if grid {
-                            0.
-                        } else {
-                            (match b.pose.as_str() {
-                                "lean_left" => -1.,
-                                "lean_right" => 1.,
-                                _ => 0.,
-                            }) * (height * 0.18).round()
-                        };
-                        let slot = width + depth + lean.abs();
-                        if !line.is_empty() && (list || used + slot > w - 350.) {
-                            rows.push(std::mem::take(&mut line));
-                            used = 0.;
+                ui.stack().fill().children(|ui| {
+                    ui.scroll().scrollbar(s.config.scrollbar_mode.policy()).fill().gap(10).children(|ui| {
+                        let ids: Vec<_> = s
+                            .config
+                            .bookshelf
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, b)| {
+                                s.bookshelf_filter.is_empty() || b.platform == s.bookshelf_filter
+                            })
+                            .map(|(i, _)| i)
+                            .collect();
+                        let list = s.config.bookshelf_settings.view_mode == "list";
+                        let grid = s.config.bookshelf_settings.view_mode == "grid";
+                        if ids.is_empty() {
+                            ui.text("暂无收藏，可导入本地有声书文件夹，或从在线平台加入书架。")
+                                .muted();
                         }
-                        line.push((i, width, height, display, flat, lean, slot));
-                        used += slot + if grid { 16. } else { 4. };
-                    }
-                    if !line.is_empty() {
-                        rows.push(line)
-                    }
-                    for row in rows {
-                        ui.column().w_fill().px(8).children(|ui| {
-                            if depth > 0. {
-                                let slim = s.config.bookshelf_settings.shelf_style == "flat";
-                                ui.column()
-                                    .absolute()
-                                    .left(8)
-                                    .right(8)
-                                    .bottom(ROOM - if slim { 4. } else { 14. })
-                                    .h(if slim { 4. } else { 17. })
-                                    .bg_gradient(
-                                        Gradient::linear(
-                                            180.,
-                                            Color::hex(0x848896),
-                                            Color::hex(0x141520),
-                                        )
-                                        .via(Color::hex(0x363946))
-                                        .via_at(0.38),
-                                    )
-                                    .shadow_lg()
+                        let mut remove = None;
+                        let mut reorder = None;
+                        let mut hovered = None;
+                        if list {
+                            for &i in &ids {
+                                let b = s.config.bookshelf[i].clone();
+                                let cover_img = s
+                                    .book_covers
+                                    .get(&cover_cache_key(&b.platform, &b.album_id))
+                                    .cloned();
+                                let cover = cover_img.as_ref();
+                                ui.row()
+                                    .w_fill()
+                                    .items_center()
+                                    .p(8)
+                                    .gap(8)
+                                    .rounded(9)
+                                    .bg(t.muted)
                                     .children(|ui| {
-                                        if !slim {
-                                            ui.column()
-                                                .w_fill()
-                                                .h(4)
-                                                .bg_gradient(Gradient::linear(
-                                                    180.,
-                                                    Color::hex(0x272932),
-                                                    Color::hex(0xb6b7bb),
-                                                ))
-                                                .children(|_| {});
+                                        if let Some(img) = cover {
+                                            cropped(ui, img, 42., 56.);
+                                        }
+                                        let title = b.title.clone();
+                                        let platform = b.platform.clone();
+                                        ui.column().fill().children(|ui| {
+                                            if ui.button(title).ghost().clicked() {
+                                                s.open_bookshelf_item(i)
+                                            }
+                                        });
+                                        ui.text(platform).muted();
+                                        if ui.button("编辑").clicked() {
+                                            s.open_book_editor(i)
+                                        }
+                                        if ui.button("上移").clicked() {
+                                            reorder = Some((i, i.saturating_sub(1)))
+                                        }
+                                        if ui.button("移出书架").clicked() {
+                                            remove = Some(i)
                                         }
                                     });
                             }
-                            ui.row()
-                                .w_fill()
-                                .items_end()
-                                .pt(if list {
-                                    0
-                                } else if grid {
-                                    36
-                                } else {
-                                    10
-                                })
-                                .px(12)
-                                .gap(if grid { 16 } else { 4 })
-                                .children(|ui| {
-                                    for (i, width, height, display, flat, lean, slot) in row {
-                                        let b = s.config.bookshelf[i].clone();
-                                        let key = cover_cache_key(&b.platform, &b.album_id);
-                                        let cover_img = s.book_covers.get(&key).cloned();
-                                        let cover = cover_img.as_ref();
-                                        if list {
-                                            ui.row()
-                                                .w_fill()
-                                                .items_center()
-                                                .p(8)
-                                                .gap(8)
-                                                .rounded(9)
-                                                .bg(t.muted)
-                                                .children(|ui| {
-                                                    if let Some(img) = cover {
-                                                        cropped(ui, img, 42., 56.);
-                                                    }
-                                                    let title = b.title.clone();
-                                                    let platform = b.platform.clone();
-                                                    ui.column().fill().children(|ui| {
-                                                        if ui.button(title).ghost().clicked() {
-                                                            s.open_bookshelf_item(i)
-                                                        }
-                                                    });
-                                                    ui.text(platform).muted();
-                                                    if ui.button("编辑").clicked() {
-                                                        s.open_book_editor(i)
-                                                    }
-                                                    if ui.button("上移").clicked() {
-                                                        reorder = Some((i, i.saturating_sub(1)))
-                                                    }
-                                                    if ui.button("移出书架").clicked() {
-                                                        remove = Some(i)
-                                                    }
-                                                });
-                                            continue;
+                        } else {
+                            cabinet::show(ui, s, &ids, w, h, grid, |ui, s, i, r, rotate| {
+                                let b = &s.config.bookshelf[i];
+                                if rotate {
+                                    let pos = POSES.iter().position(|p| p.0 == b.pose).unwrap_or(0);
+                                    s.set_bookshelf_item_pose(i, POSES[(pos + 1) % POSES.len()].0);
+                                }
+                                if r.hovered() {
+                                    hovered = Some(i);
+                                    ui.set_cursor(cpui::CursorIcon::Pointer);
+                                }
+                                if !rotate && r.clicked() {
+                                    s.open_bookshelf_item(i)
+                                }
+                                ui.drag_source(&r, || i);
+                                if let Some(from) = ui.drop_target::<usize>(&r).drop() {
+                                    reorder = Some((from, i))
+                                }
+                                ui.context_menu(&r).children(|ui| {
+                                    for (pose, label) in POSES {
+                                        if ui.menu_item(label).clicked() {
+                                            s.set_bookshelf_item_pose(i, pose)
                                         }
-                                        let anim =
-                                            s.bookshelf_hover_t.get(&i).copied().unwrap_or(0.);
-                                        let custom = s.book_spine_images.get(&key);
-                                        let cfg = &s.config.bookshelf_settings;
-                                        let style = resolve_spine_style(
-                                            &b,
-                                            cfg.cover_spine_pattern,
-                                            cover.is_some(),
-                                            custom.is_some(),
-                                        );
-                                        let img = if display {
-                                            cover
-                                        } else {
-                                            match style {
-                                                "custom_image" => custom.or(cover),
-                                                "cover" => cover,
-                                                _ => None,
+                                    }
+                                    let pos = ids.iter().position(|&id| id == i).unwrap();
+                                    if pos > 0 && ui.menu_item("左移").clicked() {
+                                        reorder = Some((i, ids[pos - 1]))
+                                    }
+                                    if pos + 1 < ids.len() && ui.menu_item("右移").clicked() {
+                                        reorder = Some((i, ids[pos + 1]))
+                                    }
+                                    if ui.menu_item("打开专辑").clicked() {
+                                        s.open_bookshelf_item(i)
+                                    }
+                                    ui.submenu("批量摆放").children(|ui| {
+                                        for (pose, label) in POSES {
+                                            if ui.menu_item(format!("全部{label}")).clicked() {
+                                                s.set_all_bookshelf_pose(pose)
                                             }
-                                        };
-                                        let face_h = if flat {
-                                            b.custom_width
-                                                .unwrap_or(cfg.spine_width)
-                                                .clamp(20., 76.)
-                                        } else {
-                                            height
-                                        };
-                                        let solid = depth > 0. && cfg.cover_style != "flat";
-                                        let dx = if solid { 2. + 10. * anim } else { 0. };
-                                        let dy = if depth > 0. { 2. + 24. * anim } else { 0. };
-                                        let x = depth - dx;
-                                        let sh = face_h + if grid { 0. } else { ROOM + 2. };
-                                        let mut face = Face {
-                                            w: width,
-                                            h: face_h,
-                                            style: style.into(),
-                                            img: img.cloned(),
-                                            title: b.title.clone(),
-                                            flat,
-                                            display,
-                                            hide: cfg.hide_title_meta,
-                                        };
-                                        let headroom = if grid { 0. } else { 26. };
-                                        let mut rotate = false;
-                                        let (_, r) = ui
-                                            .stack()
-                                            .w(slot)
-                                            .h(sh + headroom)
-                                            .overflow_hidden()
-                                            .children_with_response(|ui| {
-                                                if solid {
-                                                    ui.stack()
-                                                        .absolute()
-                                                        .left(0)
-                                                        .top(headroom)
-                                                        .w(slot)
-                                                        .h(sh)
-                                                        .children(|ui| {
-                                                            depth_faces(
-                                                                ui, slot, sh, width, face_h, lean,
-                                                                dx, dy,
-                                                            )
-                                                        });
-                                                }
-                                                ui.stack()
-                                                    .absolute()
-                                                    .left(x)
-                                                    .top(headroom + dy)
-                                                    .w(width + lean.abs())
-                                                    .h(face_h)
-                                                    .rounded(2)
-                                                    .overflow_hidden()
-                                                    .children(|ui| {
-                                                        if lean != 0.
-                                                            && let Some(image) = face.leaning(lean)
-                                                        {
-                                                            ui.image(&image)
-                                                                .w(width + lean.abs())
-                                                                .h(face_h);
-                                                        } else {
-                                                            cpui::App::ui(&mut face, ui);
-                                                        }
-                                                    });
-                                                if !grid && !cfg.hide_rotate_button && anim > 0.1 {
-                                                    ui.column()
-                                                        .absolute()
-                                                        .left((slot - 30.) * 0.5)
-                                                        .top(0)
-                                                        .children(|ui| {
-                                                            rotate = ui
-                                                                .button("↻")
-                                                                .aria_label("旋转书本")
-                                                                .small()
-                                                                .clicked();
-                                                        });
-                                                }
-                                            });
-                                        if rotate {
-                                            let pos = POSES
-                                                .iter()
-                                                .position(|p| p.0 == b.pose)
-                                                .unwrap_or(0);
-                                            s.set_bookshelf_item_pose(
-                                                i,
-                                                POSES[(pos + 1) % POSES.len()].0,
-                                            );
                                         }
-                                        if r.hovered() {
-                                            hovered = Some(i);
-                                            ui.set_cursor(cpui::CursorIcon::Pointer);
+                                    });
+                                    ui.submenu("书脊装帧").children(|ui| {
+                                        for (style, name) in SPINE_STYLE_OPTIONS {
+                                            if ui.menu_item(name).clicked() {
+                                                s.set_book_spine_style(i, style)
+                                            }
                                         }
-                                        if !rotate && r.clicked() {
-                                            s.open_bookshelf_item(i)
-                                        }
-                                        ui.drag_source(&r, || i);
-                                        if let Some(from) = ui.drop_target::<usize>(&r).drop() {
-                                            reorder = Some((from, i))
-                                        }
-                                        ui.context_menu(&r).children(|ui| {
-                                            for (pose, label) in POSES {
-                                                if ui.menu_item(label).clicked() {
-                                                    s.set_bookshelf_item_pose(i, pose)
-                                                }
-                                            }
-                                            let pos = ids.iter().position(|&id| id == i).unwrap();
-                                            if pos > 0 && ui.menu_item("左移").clicked() {
-                                                reorder = Some((i, ids[pos - 1]))
-                                            }
-                                            if pos + 1 < ids.len() && ui.menu_item("右移").clicked()
-                                            {
-                                                reorder = Some((i, ids[pos + 1]))
-                                            }
-                                            if ui.menu_item("打开专辑").clicked() {
-                                                s.open_bookshelf_item(i)
-                                            }
-                                            ui.submenu("批量摆放").children(|ui| {
-                                                for (pose, label) in POSES {
-                                                    if ui
-                                                        .menu_item(format!("全部{label}"))
-                                                        .clicked()
-                                                    {
-                                                        s.set_all_bookshelf_pose(pose)
-                                                    }
-                                                }
-                                            });
-                                            ui.submenu("书脊装帧").children(|ui| {
-                                                for (style, name) in SPINE_STYLE_OPTIONS {
-                                                    if ui.menu_item(name).clicked() {
-                                                        s.set_book_spine_style(i, style)
-                                                    }
-                                                }
-                                            });
-                                            if ui.menu_item("编辑书籍").clicked() {
-                                                s.open_book_editor(i)
-                                            }
-                                            if ui.menu_item("移出书架").clicked() {
-                                                remove = Some(i)
-                                            }
-                                        });
+                                    });
+                                    if ui.menu_item("编辑书籍").clicked() {
+                                        s.open_book_editor(i)
+                                    }
+                                    if ui.menu_item("移出书架").clicked() {
+                                        remove = Some(i)
                                     }
                                 });
-                        });
-                    }
-                    if s.bookshelf_hovered != hovered {
-                        s.bookshelf_hovered = hovered;
-                        ui.request_repaint_after(std::time::Duration::from_millis(16));
-                    }
-                    if let Some((from, to)) = reorder {
-                        s.move_bookshelf_item(from, to)
-                    }
-                    if let Some(i) = remove {
-                        let b = s.config.bookshelf[i].clone();
-                        s.request_remove_from_bookshelf(&b.platform, &b.album_id);
-                    }
-                    if !s.local_tracks.is_empty() {
-                        heading(ui, &s.local_album_title);
-                    }
-                    for i in 0..s.local_tracks.len() {
-                        if ui.button(&s.local_tracks[i].title).ghost().clicked() {
-                            s.local_play_track(i)
+                            });
                         }
+                        if s.bookshelf_hovered != hovered {
+                            s.bookshelf_hovered = hovered;
+                            ui.request_repaint_after(std::time::Duration::from_millis(16));
+                        }
+                        if let Some((from, to)) = reorder {
+                            s.move_bookshelf_item(from, to)
+                        }
+                        if let Some(i) = remove {
+                            let b = s.config.bookshelf[i].clone();
+                            s.request_remove_from_bookshelf(&b.platform, &b.album_id);
+                        }
+                        if !s.local_tracks.is_empty() {
+                            heading(ui, &s.local_album_title);
+                        }
+                        for i in 0..s.local_tracks.len() {
+                            if ui.button(&s.local_tracks[i].title).ghost().clicked() {
+                                s.local_play_track(i)
+                            }
+                        }
+                    });
+                    if s.config.bookshelf_settings.view_mode == "realistic"
+                        && !s.config.bookshelf.is_empty()
+                    {
+                        cabinet::scroll_edges(ui);
                     }
                 });
                 if s.config.bookshelf_settings.show_side_switcher
@@ -781,6 +549,17 @@ fn cropped(ui: &mut Ui, img: &Bitmap, w: f32, h: f32) {
     });
 }
 
+fn binding_colors(style: &str) -> (u32, u32) {
+    match style {
+        "bunko" => (0x0b1726, 0x32465a),
+        "minimal_foil" => (0x111219, 0x353443),
+        "oriental_gold" => (0x32101b, 0x663449),
+        "colorblock" => (0x123943, 0x28798a),
+        "avant_garde" => (0x171921, 0x474953),
+        _ => (0x122435, 0x344c61),
+    }
+}
+
 fn book_face(
     ui: &mut Ui,
     w: f32,
@@ -788,7 +567,6 @@ fn book_face(
     style: &str,
     img: Option<&Bitmap>,
     title: &str,
-    flat: bool,
     display: bool,
     hide: bool,
 ) {
@@ -797,15 +575,21 @@ fn book_face(
     let ink = Color::hex(0x221e1a);
     let white = Color::hex(0xffffff);
     let black = Color::hex(0);
-    let (lo, hi) = match style {
-        "bunko" => (0x0b1726, 0x32465a),
-        "minimal_foil" => (0x111219, 0x353443),
-        "oriental_gold" => (0x32101b, 0x663449),
-        "colorblock" => (0x123943, 0x28798a),
-        "avant_garde" => (0x171921, 0x474953),
-        _ => (0x122435, 0x344c61),
+    let (lo, hi) = if let Some(bitmap) = img.filter(|_| style == "jacket" && !display) {
+        let rgba = bitmap.rgba();
+        let mut sum = [0u32; 3];
+        let mut count = 0;
+        for pixel in rgba.chunks_exact(4).step_by((rgba.len() / 512).max(1)) {
+            if pixel[3] < 128 { continue; }
+            for i in 0..3 { sum[i] += pixel[i] as u32; }
+            count += 1;
+        }
+        let tone = |scale| sum.iter().fold(0u32, |rgb, c| (rgb << 8) | (12 + *c * scale / (100 * count.max(1))));
+        (tone(34u32), tone(49u32))
+    } else {
+        binding_colors(style)
     };
-    if let Some(img) = img {
+    if let Some(img) = img.filter(|_| display || style != "jacket") {
         cropped(ui, img, w, h)
     } else {
         ui.column()
@@ -816,46 +600,15 @@ fn book_face(
                     .via_at(0.24),
             )
             .children(|_| {});
-        if !flat && !display {
+        if !display {
             match style {
-                "colorblock" => {
-                    ui.column()
-                        .absolute()
-                        .inset_x(0)
-                        .top(0)
-                        .h((h * 0.23).clamp(24., 54.))
-                        .bg(Color::hex(0x49b9c6))
-                        .children(|_| {});
-                }
-                "oriental_gold" => {
-                    ui.column()
-                        .absolute()
-                        .inset_x(3.5)
-                        .inset_y(6)
-                        .border(1, gold.alpha(0.56))
-                        .items_center()
-                        .justify_between()
-                        .children(|ui| {
-                            for _ in 0..2 {
-                                ui.text("❖").text_size(10).text_color(gold);
-                            }
-                        });
-                }
-                "avant_garde" => {
-                    ui.column()
-                        .absolute()
-                        .left(0)
-                        .inset_y(0)
-                        .w((w * 0.22).clamp(5., 11.))
-                        .bg(gold)
-                        .children(|_| {});
-                    ui.column()
-                        .absolute()
-                        .inset_x(0)
-                        .bottom(10)
-                        .h(12)
-                        .bg(gold.alpha(0.28))
-                        .children(|_| {});
+                "colorblock" | "oriental_gold" | "avant_garde" | "jacket" => {
+                    let foil = if style == "colorblock" { ivory } else { gold };
+                    for y in [h * 0.09, h * 0.89, h * 0.91] {
+                        ui.column().absolute().inset_x(w * 0.21).top(y)
+                            .h(if style == "avant_garde" { 1.6 } else { 0.85 })
+                            .bg(foil.alpha(0.82)).children(|_| {});
+                    }
                 }
                 "minimal_foil" => {
                     for y in [13., h - 12.] {
@@ -883,26 +636,28 @@ fn book_face(
         }
     }
     if !display {
-        for (left, c) in [(0., white.alpha(0.22)), (w - 4., black.alpha(0.44))] {
-            ui.column()
-                .absolute()
-                .left(left)
-                .inset_y(0)
-                .w(4)
-                .bg_gradient(Gradient::linear(90., black.alpha(0.32), black.alpha(0.02)).via(c))
-                .children(|_| {});
-        }
         ui.column()
             .absolute()
-            .inset_x(0)
-            .bottom(0)
-            .h(3)
-            .bg(black.alpha(0.28))
+            .inset(0)
+            .bg_gradient(
+                Gradient::linear(180., white.alpha(0.14), black.alpha(0.14))
+                    .via(black.alpha(0.01))
+                    .via_at(0.36),
+            )
+            .children(|_| {});
+        ui.column()
+            .absolute()
+            .inset(0)
+            .bg_gradient(
+                Gradient::linear(90., black.alpha(0.10), black.alpha(0.13))
+                    .via(white.alpha(0.09))
+                    .via_at(0.29),
+            )
             .children(|_| {});
     }
     if !hide && (!display || img.is_none()) {
         ui.column().absolute().inset(0).center().children(|ui| {
-            if flat || display {
+            if display {
                 ui.text(title).font_bold().text_color(white).truncate();
                 return;
             }
@@ -937,7 +692,7 @@ fn book_face(
                 .bg(if paper { ivory } else { black.alpha(0.) })
                 .children(|ui| {
                     for ch in chars {
-                        ui.text(ch).font_bold().text_size(fs).text_color(color);
+                        ui.text(ch).text_size(fs).text_color(color);
                     }
                 });
         });
@@ -946,6 +701,31 @@ fn book_face(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rotation_preserves_lengths_and_square_corners() {
+        for lean in [-36., 36.] {
+            let g = Binding::new(32., 200., lean);
+            let [a, b, _, d] = g.corners;
+            let u = (b.0 - a.0, b.1 - a.1);
+            let v = (d.0 - a.0, d.1 - a.1);
+            assert!((u.0.hypot(u.1) - 32.).abs() < 0.001);
+            assert!((v.0.hypot(v.1) - 200.).abs() < 0.001);
+            assert!((u.0 * v.0 + u.1 * v.1).abs() < 0.005);
+        }
+    }
+    #[test]
+    fn contact_tracks_support_height() {
+        let high = Binding::new(32., 240., 0.);
+        let low = Binding::new(32., 120., 0.);
+        let left = Binding::new(32., 200., -36.);
+        let right = Binding::new(32., 200., 36.);
+        assert!((high.advance(left) - 32.).abs() < 0.001);
+        assert!((right.advance(high) - right.width).abs() < 0.001);
+        assert!((low.advance(left) - (32. - left.s.abs() * (200. - 120. / left.c))).abs() < 0.001);
+        assert!((left.advance(left) - 32. / left.c).abs() < 0.001);
+    }
+
     struct Sample(Bitmap);
     impl cpui::App for Sample {
         fn ui(&mut self, ui: &mut Ui) {

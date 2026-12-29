@@ -114,6 +114,7 @@ mod tests {
         if std::env::var_os("AUDIOBOOK_PREVIEW").is_some() {
             let s = &mut state;
             s.config.bookshelf.clear();
+            s.config.bookshelf_settings = Default::default();
             for (i, (plat, title, style)) in [
                 ("lrts", "深空彼岸", "bunko"),
                 ("lrts", "仙逆", "minimal_foil"),
@@ -139,6 +140,8 @@ mod tests {
                         added_at: "2026-12-09".to_string(),
                         pose: match i {
                             5 => "lean_left",
+                            6 if !dark => "flat",
+                            2 if !dark => "display",
                             8 => "lean_right",
                             _ => "upright",
                         }
@@ -190,7 +193,19 @@ mod tests {
             if std::env::var_os("AUDIOBOOK_PREVIEW").is_some() {
                 if page == Bookshelf && dark {
                     let idle = h.snapshot().pixels.to_vec();
-                    h.move_to((420., 210.));
+                    let bytes: Vec<_> = idle
+                        .iter()
+                        .flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255])
+                        .collect();
+                    image::save_buffer(
+                        "target/rest.png",
+                        &bytes,
+                        width,
+                        height,
+                        image::ColorType::Rgba8,
+                    )
+                    .unwrap();
+                    h.move_to((820., 355.));
                     for ms in [100, 200, 350, 500, 650, 800] {
                         h.app.start = Some(
                             std::time::Instant::now() - std::time::Duration::from_millis(ms + 5000),
@@ -217,7 +232,8 @@ mod tests {
                         for x in 278..1050 {
                             let n = y * width as usize + x;
                             if idle[n] != shot.pixels[n] {
-                                assert!((390..444).contains(&x), "unexpected change at {x},{y}");
+                                assert!((740..940).contains(&x), "unexpected movement at {x},{y}");
+
                                 changed += 1;
                             }
                         }
@@ -240,6 +256,50 @@ mod tests {
                     image::ColorType::Rgba8,
                 )
                 .unwrap();
+                if page == Bookshelf {
+                    let seed = h.app.state.config.bookshelf.clone();
+                    h.app.state.config.bookshelf = (0..1000)
+                        .map(|i| {
+                            let mut b = seed[i % seed.len()].clone();
+                            b.album_id = format!("volume_{i}");
+                            b
+                        })
+                        .collect();
+                    h.move_to((320., 150.));
+                    h.frame();
+                    h.settle();
+                    for (name, delta) in [("wood", 0.), ("middle", 3200.), ("end", 50000.)] {
+                        if delta > 0. {
+                            h.scroll_at((400., 300.), 0., delta);
+                        }
+                        h.frame();
+                        h.settle();
+                        let im = h.snapshot();
+                        let rgba: Vec<_> = im
+                            .pixels
+                            .iter()
+                            .flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8, 255])
+                            .collect();
+                        image::save_buffer(
+                            format!("target/{name}-{}.png", if dark { "dark" } else { "light" }),
+                            &rgba,
+                            width,
+                            height,
+                            image::ColorType::Rgba8,
+                        )
+                        .unwrap();
+                    }
+                    h.move_to(if dark { (1002., 650.) } else { (820., 445.) });
+                    h.frame();
+                    assert!(
+                        matches!(h.app.state.bookshelf_hovered, Some(999)),
+                        "last shelf {:?}",
+                        h.app.state.bookshelf_hovered
+                    );
+                    h.app.state.config.bookshelf = seed;
+                    h.scroll_at((400., 300.), 0., -50000.);
+                    h.settle();
+                }
             }
             if page == Settings {
                 h.click(Role::Button, "壁纸与外观");

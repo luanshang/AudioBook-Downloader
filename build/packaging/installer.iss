@@ -1,11 +1,11 @@
 ; 有声书下载器 EXE 安装程序（Inno Setup 6 / 7）
-; 编译：ISCC.exe /DMyAppVersion=0.1.2 installer.iss
-; 产物：Release\AudioBook Downloader_v0.1.2-Lite-Setup.exe / Full-FFmpeg_<ver>-Setup.exe
+; 编译：ISCC.exe /DMyAppVersion=0.1.3 installer.iss
+; 产物：Release\AudioBook Downloader_v0.1.3-Lite-Setup.exe / Full-FFmpeg_<ver>-Setup.exe
 
 #define MyAppName "有声书下载器"
 #define MyAppSlug "AudioBook Downloader"
 #ifndef MyAppVersion
-#define MyAppVersion "0.1.2"
+#define MyAppVersion "0.1.3"
 #endif
 #ifndef MyOutputBaseName
 #define MyOutputBaseName "AudioBook Downloader_v" + MyAppVersion + "-Lite-Setup"
@@ -33,7 +33,15 @@ OutputDir=..\..\Release
 OutputBaseFilename={#MyOutputBaseName}
 Compression=lzma2/max
 SolidCompression=yes
-WizardStyle=modern dynamic
+#define LightSurface "FFFFFF"
+#define DarkSurface "202020"
+WizardStyle=modern dynamic hidebevels
+WizardBackColor=${#LightSurface}
+WizardBackColorDynamicDark=${#DarkSurface}
+WizardImageBackColor=${#LightSurface}
+WizardImageBackColorDynamicDark=${#DarkSurface}
+WizardSmallImageBackColor=${#LightSurface}
+WizardSmallImageBackColorDynamicDark=${#DarkSurface}
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -73,3 +81,24 @@ Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchApp}"; Flags: nowait 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\data"
 Type: filesandordirs; Name: "{app}\logs"
+
+[Code]
+function DwmSetWindowAttribute(Wnd: HWND; Attr: Cardinal; var Value: Cardinal; Size: Cardinal): Integer;
+  external 'DwmSetWindowAttribute@dwmapi.dll stdcall delayload';
+
+procedure InitializeWizard;
+var
+  Surface: Cardinal;
+begin
+  if IsDarkInstallMode then
+    Surface := ${#DarkSurface}
+  else
+    Surface := ${#LightSurface};
+  { Preserve the native caption and buttons. Older systems keep their default. }
+  try
+    if DwmSetWindowAttribute(WizardForm.Handle, 35, Surface, 4) <> 0 then
+      Log('Using system caption color');
+  except
+    Log(GetExceptionMessage);
+  end;
+end;
