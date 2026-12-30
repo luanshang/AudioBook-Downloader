@@ -299,7 +299,6 @@ mod tests {
             (Qidian, "起点听书"),
             (Downloads, "下载进度"),
             (Convert, "音频转码"),
-            (LoginConfig, "登录配置"),
             (Guide, "使用说明"),
             (Settings, "设置"),
             (Overview, "首页"),
@@ -310,6 +309,40 @@ mod tests {
                 assert!(h.app.state.settings_open)
             } else {
                 assert_eq!(h.app.state.page, page);
+                if matches!(page, Lrts | Ximalaya | Qidian | Guide) {
+                    h.click(Role::Button, "用户登录");
+                    h.settle();
+                    assert!(h.app.state.login_cfg_open);
+                    assert_eq!(h.app.state.page, page);
+                    if page == Lrts {
+                        h.click(Role::Button, "懒人听书 (App)");
+                        h.settle();
+                    }
+                    let sample = match page {
+                        Lrts => r#"{"model":"demo-phone"}"#,
+                        Ximalaya => r#"{"User-Agent":"demo-client"}"#,
+                        Qidian => r#"{"YWGuid":"123456"}"#,
+                        _ => "",
+                    };
+                    h.app.state.login_cfg_smart_input = sample.into();
+                    h.click(Role::Button, "智能解析");
+                    h.settle();
+                    assert!(!h.app.state.login_cfg_status.is_empty());
+                    if page != Guide {
+                        assert!(h.app.state.login_cfg_status.starts_with("智能解析成功"));
+                    }
+                    if matches!(page, Lrts | Qidian) {
+                        let tab = if page == Lrts { "懒人听书 (微信)" } else { "起点听书 (网页)" };
+                        h.click(Role::Button, tab);
+                        h.settle();
+                        assert_eq!(h.app.state.login_cfg_platform.label(), tab);
+                        assert!(h.app.state.login_cfg_smart_input.is_empty());
+                    }
+                    h.click(Role::Button, "关闭登录");
+                    h.settle();
+                    assert!(!h.app.state.login_cfg_open);
+                    assert_eq!(h.app.state.page, page);
+                }
             }
             if std::env::var_os("AUDIOBOOK_PREVIEW").is_some() {
                 if page == Bookshelf && dark {

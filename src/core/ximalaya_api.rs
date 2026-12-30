@@ -1330,7 +1330,7 @@ impl XimalayaClient {
                 }
                 parts.push(format!("备用接口：{base_msg}"));
                 if self.xm_sign.is_empty() {
-                    parts.push("提示：下载/播放 VIP 音频请在「登录配置 → 喜马拉雅 (PC 客户端)」粘贴含 xm-sign 请求头的 cURL".into());
+                    parts.push("提示：下载/播放 VIP 音频请在「喜马拉雅 → 用户登录 → PC 客户端」粘贴含 xm-sign 请求头的 cURL".into());
                 }
                 parts.join("；")
             })?;

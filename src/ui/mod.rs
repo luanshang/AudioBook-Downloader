@@ -57,7 +57,6 @@ pub fn content(ui: &mut Ui, s: &mut AppState) {
     match s.page {
         Overview => overview(ui, s),
         Bookshelf => shelf::show(ui, s),
-        LoginConfig => login(ui, s),
         Downloads => downloads(ui, s),
         Convert => {
             panel(ui, |ui| {
@@ -120,6 +119,7 @@ pub fn content(ui: &mut Ui, s: &mut AppState) {
         Guide => manual(ui, s),
         _ => catalog(ui, s),
     }
+    login_dialog(ui, s);
 }
 
 fn catalog(ui: &mut Ui, s: &mut AppState) {
@@ -174,17 +174,17 @@ fn catalog(ui: &mut Ui, s: &mut AppState) {
                     ui.text(tag).muted().text_size(11);
                 }
                 if ui.button("用户登录").small().clicked() {
-                    if xm {
-                        s.xm_open_login();
-                        s.xm_switch_login_tab(XimalayaLoginTab::PcQr);
-                        ui.open_dialog("qr")
+                    use login_config::LoginConfigPlatform as P;
+                    s.open_login_config(Some(if xm {
+                        P::XimalayaClient
+                    } else if !lr {
+                        P::QidianApp
+                    } else if s.config.lrts_mode == "wechat" {
+                        P::LrtsWechat
                     } else {
-                        s.open_login_config(Some(if lr {
-                            login_config::LoginConfigPlatform::LrtsApp
-                        } else {
-                            login_config::LoginConfigPlatform::QidianApp
-                        }))
-                    }
+                        P::LrtsApp
+                    }));
+                    ui.open_dialog("login");
                 }
                 if ui.button("打开下载目录").small().clicked() {
                     s.open_download_dir("", ui)
@@ -293,25 +293,6 @@ fn catalog(ui: &mut Ui, s: &mut AppState) {
             }
         }
     });
-    if ui.dialog_dismissed("qr") {
-        s.xm_close_login()
-    }
-    ui.dialog("qr")
-        .w(360)
-        .title("喜马拉雅扫码登录")
-        .children(|ui| {
-            if let Some(qr) = &s.xm_qr_image {
-                ui.image(qr).w(200).h(200);
-            }
-            ui.text(&s.xm_qr_status);
-            if ui.button("刷新二维码").clicked() {
-                s.xm_refresh_qr()
-            }
-            if ui.button("关闭登录").clicked() {
-                s.xm_close_login();
-                ui.close_dialog("qr")
-            }
-        });
     let cols = (h - 281.).max(300.);
     ui.row().w_fill().h(cols).gap(12).children(|ui| {
         let n = match page {
@@ -613,7 +594,7 @@ fn overview(ui: &mut Ui, s: &mut AppState) {
             "新手必看".into(),
             "抓包教程",
             "手动 + AI".into(),
-            "登录配置",
+            "用户登录",
             "智能解析 JSON",
         ),
         (
@@ -950,35 +931,71 @@ pub fn preferences(ui: &mut Ui, s: &mut AppState) {
         });
 }
 
-fn login(ui: &mut Ui, s: &mut AppState) {
-    let fields_height = (ui.window_size().1 - 470.).max(150.);
-    let t = ui.theme();
-    panel(ui, |ui| {
-        ui.row().w_fill().items_center().gap(6).children(|ui| {
-            for p in login_config::LoginConfigPlatform::ALL {
-                let b = ui.button(p.label()).small();
-                if (if p == s.login_cfg_platform {
-                    b.primary()
-                } else {
-                    b
-                })
-                .clicked()
-                {
-                    s.switch_login_config_platform(p);
-                    s.login_cfg_smart_input.clear()
+fn login_dialog(ui: &mut Ui, s: &mut AppState) {
+    use login_config::LoginConfigPlatform as P;
+    if ui.dialog_dismissed("login") {
+        s.close_login_dialog();
+    }
+    if !s.login_cfg_open {
+        if ui.is_dialog_open("login") {
+            ui.close_dialog("login");
+        }
+        return;
+    }
+    let (title, modes): (_, &[P]) = match s.login_cfg_platform {
+        P::LrtsApp | P::LrtsWechat => ("懒人听书 · 用户登录", &[P::LrtsApp, P::LrtsWechat]),
+        P::QidianApp | P::Qidian => ("起点听书 · 用户登录", &[P::QidianApp, P::Qidian]),
+        P::XimalayaClient | P::Ximalaya => ("喜马拉雅 · 用户登录", &[P::XimalayaClient]),
+    };
+    let width = (ui.window_size().0 - 48.).min(760.);
+    ui.dialog("login").w(width).title(title).children(|ui| {
+        let qr = s.xm_login_open && s.xm_login_tab == XimalayaLoginTab::PcQr;
+        ui.row().w_fill().items_center().gap(8).children(|ui| {
+            for &mode in modes {
+                let b = ui.button(mode.label()).small();
+                if (if !qr && mode == s.login_cfg_platform { b.primary() } else { b }).clicked() {
+                    if s.xm_login_open {
+                        s.xm_switch_login_tab(XimalayaLoginTab::ClientCapture);
+                    }
+                    if mode != s.login_cfg_platform {
+                        s.switch_login_config_platform(mode);
+                        s.login_cfg_smart_input.clear();
+                    }
                 }
             }
-            if ui.window_size().0 > 1230. {
-                ui.column().fill().children(|_| {});
-                ui.text(s.login_cfg_platform.target_file_label())
-                    .text_size(11)
-                    .muted();
+            if s.xm_login_open {
+                let b = ui.button("扫码登录").small();
+                if (if qr { b.primary() } else { b }).clicked() {
+                    s.xm_switch_login_tab(XimalayaLoginTab::PcQr);
+                }
+            }
+            ui.column().fill().children(|_| {});
+            if ui.button("关闭登录").small().clicked() {
+                s.close_login_dialog();
+                ui.close_dialog("login");
             }
         });
+        if !s.login_cfg_open { return; }
+        if s.xm_login_open && s.xm_login_tab == XimalayaLoginTab::PcQr {
+            if let Some(qr) = &s.xm_qr_image {
+                ui.image(qr).w(200).h(200);
+            }
+            ui.text(&s.xm_qr_status);
+            if ui.button("刷新二维码").clicked() {
+                s.xm_refresh_qr()
+            }
+        } else {
+            login_fields(ui, s);
+        }
     });
+}
+
+fn login_fields(ui: &mut Ui, s: &mut AppState) {
+    let fields_height = (ui.window_size().1 - 460.).clamp(96., 300.);
+    let t = ui.theme();
     panel(ui, |ui| {
         ui.row().w_fill().items_center().gap(8).children(|ui| {
-            ui.text("智能解析（粘贴后自动填充下方键值对）").font_bold();
+            ui.text("粘贴登录信息").font_bold();
             ui.column().fill().children(|_| {});
             if ui.button("清空").small().clicked() {
                 s.login_cfg_smart_input.clear()
@@ -1008,7 +1025,7 @@ fn login(ui: &mut Ui, s: &mut AppState) {
             .justify_between()
             .children(|ui| {
                 ui.text(format!(
-                    "JSON 键值对配置（共 {} 项）",
+                    "登录字段（{} 项）",
                     s.login_cfg_fields.len()
                 ))
                 .font_bold();
@@ -1043,7 +1060,7 @@ fn login(ui: &mut Ui, s: &mut AppState) {
     });
     ui.row().w_fill().gap(8).items_center().children(|ui| {
         ui.column().fill().children(|ui| {
-            ui.text(&s.login_cfg_status).muted().truncate();
+            ui.text(if s.login_cfg_status.is_empty() { s.login_cfg_platform.target_file_label() } else { &s.login_cfg_status }).muted().truncate();
         });
         if ui.button("打开目标 JSON").clicked() {
             let path = s.login_cfg_platform.target_file_path();
@@ -1141,13 +1158,14 @@ fn manual(ui: &mut Ui, s: &mut AppState) {
                         ui.text(doc.title()).font_bold().truncate();
                     });
                     if ui
-                        .button("登录配置")
-                        .aria_label("前往登录配置")
+                        .button("用户登录")
+                        .aria_label("用户登录")
                         .icon(I::Key)
                         .small()
                         .clicked()
                     {
-                        s.open_login_config(None)
+                        s.open_login_config(None);
+                        ui.open_dialog("login")
                     }
                     if ui.button("复制 Markdown 文档").small().clicked() {
                         ui.copy_text(doc.load_markdown())

@@ -19,14 +19,6 @@ pub enum LoginConfigPlatform {
 }
 
 impl LoginConfigPlatform {
-    pub const ALL: [LoginConfigPlatform; 5] = [
-        Self::LrtsApp,
-        Self::LrtsWechat,
-        Self::XimalayaClient,
-        Self::Qidian,
-        Self::QidianApp,
-    ];
-
     pub fn label(self) -> &'static str {
         match self {
             Self::LrtsApp => "懒人听书 (App)",

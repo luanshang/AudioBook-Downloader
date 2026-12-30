@@ -55,7 +55,6 @@ pub enum NavPage {
     Qidian,
     Convert,
     Downloads,
-    LoginConfig,
     Guide,
     #[allow(dead_code)]
     Settings,
@@ -1448,8 +1447,6 @@ impl AppState {
             self.ensure_bookshelf_covers();
         } else if page == NavPage::Guide {
             self.ensure_guide_images(self.guide_doc);
-        } else if page == NavPage::LoginConfig && self.login_cfg_fields.is_empty() {
-            self.reload_login_config_fields();
         }
     }
 
@@ -1476,7 +1473,7 @@ impl AppState {
             return;
         }
         if self.login_cfg_open {
-            self.login_cfg_open = false;
+            self.close_login_dialog();
             return;
         }
         if self.settings_open {
@@ -3066,8 +3063,20 @@ impl AppState {
         self.login_cfg_status.clear();
         self.reload_login_config_fields();
         self.settings_open = false;
+        self.login_cfg_open = true;
+        if self.login_cfg_platform == LoginConfigPlatform::XimalayaClient {
+            self.xm_open_login();
+        }
+    }
+
+    pub fn close_login_dialog(&mut self) {
+        if self.xm_login_open {
+            self.xm_close_login();
+        }
         self.login_cfg_open = false;
-        self.navigate_to(NavPage::LoginConfig);
+        self.login_cfg_smart_input.clear();
+        self.login_cfg_fields.clear();
+        self.login_cfg_status.clear();
     }
 
     pub fn switch_login_config_platform(&mut self, platform: LoginConfigPlatform) {
@@ -3851,7 +3860,7 @@ impl AppState {
                         self.config.ximalaya_nickname = nickname.clone();
                         self.worker.save_config_async(self.config.clone());
                         self.xm_user_name = nickname.clone();
-                        self.xm_login_open = false;
+                        if self.xm_login_open { self.close_login_dialog(); }
                         self.xm_status = format!("喜马拉雅扫码登录成功（{nickname}）");
                         self.push_toast_now(format!(
                             "喜马拉雅登录成功（{nickname}），已持久化保存并自动关闭窗口"

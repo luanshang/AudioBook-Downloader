@@ -340,10 +340,10 @@ impl Scene {
                             ui.close_dialog("prefs");
                             s.settings_open = false;
                         }
-                    } else if ui.is_dialog_open("qr") || s.xm_login_open {
+                    } else if ui.is_dialog_open("login") || s.login_cfg_open {
                         if back {
-                            s.xm_close_login();
-                            ui.close_dialog("qr");
+                            s.close_login_dialog();
+                            ui.close_dialog("login");
                         }
                     } else if ui.is_dialog_open("all") {
                         if back {
@@ -353,7 +353,7 @@ impl Scene {
                         s.trigger_shortcut_action(action, ui);
                     }
                 }
-            } else if !s.settings_open && !s.xm_login_open {
+            } else if !s.settings_open && !s.login_cfg_open {
                 for action in ShortcutAction::LOCAL {
                     let key = s.shortcut_code(action).replace("+", "-");
                     if cpui::Shortcut::parse(&key).is_some_and(|chord| ui.shortcut_pressed(chord)) {
@@ -586,7 +586,6 @@ fn titlebar(ui: &mut Ui, s: &mut AppState) {
             "下载进度",
             format!("实时队列与错误详情 · 共 {} 条记录", s.download_tasks.len()),
         ),
-        LoginConfig => ("登录配置", "智能解析抓包请求与手动 JSON 键值对配置".into()),
         Guide => (
             "使用说明",
             "快速上手 · 手动抓包步骤 · AI 协作提示词 · 新手引导".into(),
@@ -659,7 +658,6 @@ fn sidebar(ui: &mut Ui, s: &mut AppState) {
                 (Qidian, "起点听书", I::Headphones, "", 0xffb143),
                 (Convert, "音频转码", I::ArrowLeftRight, "", 0),
                 (Downloads, "下载进度", I::Download, "", 0),
-                (LoginConfig, "登录配置", I::Key, "", 0),
                 (Guide, "使用说明", I::Help, "", 0),
             ] {
                 if !group.is_empty() {
@@ -719,11 +717,7 @@ fn sidebar(ui: &mut Ui, s: &mut AppState) {
                             }
                         });
                         if ui.button("").aria_label(label).w_fill().ghost().clicked() {
-                            if page == LoginConfig {
-                                s.open_login_config(None)
-                            } else {
-                                s.navigate_to(page)
-                            }
+                            s.navigate_to(page)
                         }
                     });
             }
