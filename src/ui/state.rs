@@ -491,6 +491,7 @@ pub struct AppState {
     pub qd_login_status: String,
 
     // 设置页状态（弹出式模态框）
+    appearance_save_at: Option<f64>,
     pub settings_open: bool,
     pub settings_cat: SettingsCategory,
     pub save_dir_edit: String,
@@ -728,6 +729,7 @@ impl AppState {
             qd_auth_edit: String::from(&qd_auth_text),
             qd_login_status: "在浏览器通过账密或短信验证码登录后，复制起点 Cookie 粘贴应用".into(),
 
+            appearance_save_at: None,
             settings_open: false,
             settings_cat: SettingsCategory::General,
             save_dir_edit: String::from(&save_dir),
@@ -3496,6 +3498,17 @@ impl AppState {
     // ------------------------------------------------------------------ //
     // 后台事件轮询（在 CPUI poll 中调用）
     // ------------------------------------------------------------------ //
+    pub fn schedule_appearance_save(&mut self, ui: &mut Tx) {
+        self.appearance_save_at = Some(self.last_now + 0.2);
+        ui.request_repaint_after(Duration::from_millis(200));
+    }
+
+    pub fn flush_appearance(&mut self) {
+        if self.appearance_save_at.take().is_some() {
+            crate::core::settings::save_config(&self.config);
+        }
+    }
+
     pub fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
         let dt = if self.last_anim_now > 0.0 {
             (now - self.last_anim_now).clamp(0.001, 0.05) as f32
@@ -3505,6 +3518,14 @@ impl AppState {
         self.last_anim_now = now;
         self.last_now = now;
         self.bg_phase = now;
+        if let Some(deadline) = self.appearance_save_at {
+            if !self.settings_open || now >= deadline {
+                self.worker.save_config_async(self.config.clone());
+                self.appearance_save_at = None;
+            } else {
+                tx.request_repaint_after(Duration::from_secs_f64(deadline - now));
+            }
+        }
         let mut changed = self.player.poll(tx);
 
         // 响应 Windows 系统级全局快捷键（窗口最小化/后台同样生效）
@@ -3527,7 +3548,7 @@ impl AppState {
             changed = true;
         }
 
-        // 驱动 3D 书架悬停/选中抽书的 60fps 平滑过渡动画（静止时零唤醒开销）
+        // 驱动 3D 书架悬停/选中抽书的 随屏幕刷新率播放的过渡动画（静止时零唤醒开销）
         if let Some(h) = self.bookshelf_hovered {
             self.bookshelf_hover_t.entry(h).or_insert(0.0);
         }
@@ -3565,7 +3586,7 @@ impl AppState {
                 self.bookshelf_hover_t.remove(&idx);
             }
             if any_animating {
-                tx.request_repaint_after(Duration::from_millis(16));
+                tx.request_repaint();
             }
         }
 

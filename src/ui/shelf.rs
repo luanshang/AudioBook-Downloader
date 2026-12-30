@@ -483,7 +483,7 @@ pub fn show(ui: &mut Ui, s: &mut AppState) {
                         }
                         if s.bookshelf_hovered != hovered {
                             s.bookshelf_hovered = hovered;
-                            ui.request_repaint_after(std::time::Duration::from_millis(16));
+                            ui.request_repaint();
                         }
                         if let Some((from, to)) = reorder {
                             s.move_bookshelf_item(from, to)

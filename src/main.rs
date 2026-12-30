@@ -40,6 +40,11 @@ struct Desktop {
     state: AppState,
     start: Option<std::time::Instant>,
 }
+impl Drop for Desktop {
+    fn drop(&mut self) {
+        self.state.flush_appearance();
+    }
+}
 impl App for Desktop {
     fn ui(&mut self, ui: &mut Ui) {
         let s = &mut self.state;
@@ -154,6 +159,43 @@ mod tests {
         h.settle();
         assert!(!h.app.state.show_onboarding);
     }
+    #[test]
+    fn blur_slider_covers_desktop_at_maximum() {
+        let mut state = AppState::new();
+        state.show_disclaimer_modal = false;
+        state.show_onboarding = false;
+        state.config.wallpaper_mode = "dynamic".into();
+        state.config.wallpaper_preset = 3;
+        state.config.window_opacity = 0.;
+        state.config.wallpaper_dim = 0.;
+        state.config.set_material("transparent");
+        let mut app = Desktop {
+            state,
+            scene: Default::default(),
+            start: Some(std::time::Instant::now()),
+        };
+        let mut screen = cpui::Offscreen::new_transparent(1100., 660., 1.).unwrap();
+        let mut ctx = cpui::Context::new(cpui::Theme::dark());
+        let mut frames = Vec::new();
+        let mut samples = Vec::new();
+        for radius in 0..=60 {
+            app.state.config.set_material_blur(radius as f32);
+            let start = std::time::Instant::now();
+            ctx.frame(&mut screen, &mut app);
+            frames.push(start.elapsed());
+            if radius % 30 == 0 {
+                samples.push(screen.snapshot().pixels[330 * 1100 + 90] >> 24);
+            }
+        }
+        frames.sort_unstable();
+        eprintln!(
+            "Blur sweep: alpha {samples:?}, median {:?}, p95 {:?}",
+            frames[30], frames[57]
+        );
+        assert!(samples[0] < samples[1] && samples[1] < samples[2]);
+        assert_eq!(samples[2], 255);
+    }
+
     #[test]
     fn sidebar_inherits_wallpaper() {
         let mut state = AppState::new();

@@ -1485,7 +1485,7 @@ fn appearance(ui: &mut Ui, s: &mut AppState) {
                 }
                 if s.config.glass_material != "solid" {
                     let mut transparency = (1. - s.config.window_opacity).clamp(0., 1.);
-                    ui.text(format!("背景透明度    {:.0}%", transparency * 100.));
+                    ui.text(format!("基础透明度    {:.0}%", transparency * 100.));
                     if ui.slider(&mut transparency, 0.0..=1.0).w_fill().changed() {
                         s.config.window_opacity = 1. - transparency;
                         changed = true;
@@ -1496,7 +1496,7 @@ fn appearance(ui: &mut Ui, s: &mut AppState) {
                         s.config.set_material_blur(blur);
                         changed = true;
                     }
-                    ui.text("模糊作用于应用壁纸，不影响文字和桌面。").text_size(11).muted();
+                    ui.text("数值越大，磨砂越浓。拉满后完全遮住桌面。").text_size(11).muted();
                 }
                 if s.config.is_glass() {
                     ui.row().gap(6).items_center().children(|ui| {
@@ -1579,7 +1579,7 @@ fn appearance(ui: &mut Ui, s: &mut AppState) {
                 }
                 if changed {
                     s.config.theme_preset = "custom".into();
-                    s.worker.save_config_async(s.config.clone())
+                    s.schedule_appearance_save(ui);
                 }
             });
         });

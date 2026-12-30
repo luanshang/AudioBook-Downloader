@@ -30,5 +30,15 @@ strip = true
 codegen-units = 16
 incremental = true
 
+# Optimize the UI hot paths for frame time while keeping codecs size-optimized.
+[profile.release.package.cpui-render]
+opt-level = 3
+
+[profile.release.package.cpui]
+opt-level = 3
+
+[profile.release.package.audiobook-downloader]
+opt-level = 3
+
 [dev-dependencies]
 cpui-test = { path = "../../第三方库/Rust/cpui/crates/cpui-test" }

@@ -38,14 +38,125 @@ fn noise(x: f32, y: f32) -> f32 {
     sample(j) * (1. - v) + sample(j + 1) * v
 }
 #[derive(Default)]
-pub struct Scene(Option<(bool, Bitmap)>, Option<MaterialImage>);
+pub struct Scene {
+    wallpaper: Option<WallpaperWorker>,
+    native: Option<(isize, bool, bool)>,
+}
+
+#[derive(Default)]
+struct Processor(Option<(bool, Bitmap)>, Option<MaterialImage>);
+
+#[derive(Clone)]
+struct Request {
+    source: Option<Bitmap>,
+    radius: u32,
+    dark: bool,
+    acrylic: bool,
+}
+impl Request {
+    fn same_source(&self, other: &Self) -> bool {
+        self.dark == other.dark
+            && self.acrylic == other.acrylic
+            && self.source.as_ref().map(|b| b.rgba().as_ptr())
+                == other.source.as_ref().map(|b| b.rgba().as_ptr())
+    }
+}
+
+// One job at a time. Intermediate slider positions don't accumulate in a queue.
+struct WallpaperWorker {
+    sender: std::sync::mpsc::SyncSender<Request>,
+    receiver: std::sync::mpsc::Receiver<(Request, Bitmap)>,
+    busy: bool,
+    ready: Option<(Request, Bitmap)>,
+}
+impl WallpaperWorker {
+    fn new(waker: cpui::Waker) -> Self {
+        let (sender, jobs) = std::sync::mpsc::sync_channel::<Request>(1);
+        let (done, receiver) = std::sync::mpsc::channel();
+        std::thread::Builder::new()
+            .name("wallpaper".into())
+            .spawn(move || {
+                let mut processor = Processor::default();
+                for job in jobs {
+                    let source = job
+                        .source
+                        .clone()
+                        .unwrap_or_else(|| processor.image(job.dark));
+                    let image =
+                        processor.filtered(source, job.radius as f32, job.acrylic, job.dark);
+                    if done.send((job, image)).is_err() {
+                        break;
+                    }
+                    waker.wake();
+                }
+            })
+            .expect("wallpaper worker");
+        Self {
+            sender,
+            receiver,
+            busy: false,
+            ready: None,
+        }
+    }
+
+    fn request(&mut self, job: Request) -> Option<Bitmap> {
+        if let Ok(result) = self.receiver.try_recv() {
+            self.busy = false;
+            self.ready = Some(result);
+        }
+        let previous = self.ready.as_ref().filter(|(key, _)| key.same_source(&job));
+        if !self.busy && previous.is_none_or(|(key, _)| key.radius != job.radius) {
+            self.busy = self.sender.try_send(job).is_ok();
+        }
+        previous.map(|(_, image)| image.clone())
+    }
+}
+
+fn frost_opacity(opacity: f32, radius: f32) -> f32 {
+    let t = (radius / 60.).clamp(0., 1.);
+    opacity + (1. - opacity) * t * t * (3. - 2. * t)
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn desktop_blur(ui: &Ui, last: &mut Option<(isize, bool, bool)>, enabled: bool, dark: bool) {
+    use cpui::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let Ok(handle) = ui.window_handle() else {
+        return;
+    };
+    let RawWindowHandle::Win32(handle) = handle.as_raw() else {
+        return;
+    };
+    let hwnd = handle.hwnd.get();
+    let state = (hwnd, enabled, dark);
+    if *last == Some(state) {
+        return;
+    }
+    #[link(name = "dwmapi")]
+    unsafe extern "system" {
+        fn DwmSetWindowAttribute(hwnd: isize, attribute: u32, value: *const i32, size: u32) -> i32;
+    }
+    // A layered presenter or an older compositor can decline Desktop Acrylic.
+    // The app's own frost remains effective even if DWM ignores the request.
+    if enabled || last.is_some_and(|(old, on, _)| old == hwnd && on) {
+        let mode = if enabled { 3 } else { 1 }; // DWMSBT_TRANSIENTWINDOW / DWMSBT_NONE
+        // SAFETY: the borrowed window handle is live on its UI thread. Both
+        // attributes take a pointer to a 32-bit value for the duration of the call.
+        unsafe {
+            DwmSetWindowAttribute(hwnd, 20, &i32::from(dark), 4);
+            DwmSetWindowAttribute(hwnd, 38, &mode, 4);
+        }
+    }
+    *last = Some(state);
+}
 
 struct MaterialImage {
     source: Bitmap,
     key: (u32, bool, bool),
     output: Bitmap,
+    resized: image::RgbaImage,
 }
-impl Scene {
+impl Processor {
     // Blur the wallpaper once per material change, not every animation frame.
     fn filtered(&mut self, source: Bitmap, radius: f32, acrylic: bool, dark: bool) -> Bitmap {
         let key = (radius.round() as u32, acrylic, dark);
@@ -59,17 +170,21 @@ impl Scene {
             }
         }
         let (w, h) = source.size();
-        let input =
-            image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(w, h, source.rgba()).unwrap();
         let scale = (640. / w.max(h) as f32).min(1.);
-        let small = image::imageops::resize(
-            &input,
-            ((w as f32 * scale) as u32).max(1),
-            ((h as f32 * scale) as u32).max(1),
-            image::imageops::FilterType::Triangle,
-        );
+        let small = match self.1.take() {
+            Some(hit) if hit.source.rgba().as_ptr() == source.rgba().as_ptr() => hit.resized,
+            _ => {
+                let input = image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(w, h, source.rgba()).unwrap();
+                image::imageops::resize(
+                    &input,
+                    ((w as f32 * scale) as u32).max(1),
+                    ((h as f32 * scale) as u32).max(1),
+                    image::imageops::FilterType::Triangle,
+                )
+            }
+        };
         let mut filtered = if key.0 == 0 {
-            small
+            small.clone()
         } else {
             image::imageops::fast_blur(&small, (key.0 as f32 * scale).max(0.5))
         };
@@ -85,6 +200,7 @@ impl Scene {
         let output =
             Bitmap::from_rgba(filtered.width(), filtered.height(), filtered.into_raw()).unwrap();
         self.1 = Some(MaterialImage {
+            resized: small,
             source,
             key,
             output: output.clone(),
@@ -149,8 +265,17 @@ impl Scene {
 mod tests {
     use super::*;
     #[test]
+    fn frost_reaches_full_coverage_even_on_clear_windows() {
+        for base in [0., 0.35, 1.] {
+            assert_eq!(frost_opacity(base, 0.), base);
+            assert_eq!(frost_opacity(base, 60.), 1.);
+            assert!(frost_opacity(base, 20.) <= frost_opacity(base, 40.));
+        }
+    }
+
+    #[test]
     fn acrylic_is_distinct_and_reuses_its_texture() {
-        let mut scene = Scene::default();
+        let mut scene = Processor::default();
         let base = Bitmap::from_rgba(32, 32, [100, 120, 140, 255].repeat(1024)).unwrap();
         let glass = scene.filtered(base.clone(), 12., false, false);
         let acrylic = scene.filtered(base.clone(), 28., true, false);
@@ -162,7 +287,7 @@ mod tests {
 
     #[test]
     fn backdrop_follows_theme() {
-        let mut scene = Scene::default();
+        let mut scene = Processor::default();
         let a = scene.image(true);
         let b = scene.image(false);
         assert!(a.rgba()[0] < b.rgba()[0]);
@@ -198,13 +323,16 @@ impl Scene {
             };
             if let Some(code) = side {
                 if s.settings_open && s.recording_shortcut.is_some() {
-                    if s.recording_shortcut.is_some_and(|action| action.is_global()) {
+                    if s.recording_shortcut
+                        .is_some_and(|action| action.is_global())
+                    {
                         s.push_toast_now("鼠标侧键只能用于应用内快捷键");
                     } else {
                         s.shortcut_draft = code.into();
                     }
                 } else if let Some(action) = ShortcutAction::LOCAL
-                    .into_iter().find(|&a| s.shortcut_code(a) == code)
+                    .into_iter()
+                    .find(|&a| s.shortcut_code(a) == code)
                 {
                     let back = action == ShortcutAction::NavBack;
                     if s.settings_open {
@@ -218,7 +346,9 @@ impl Scene {
                             ui.close_dialog("qr");
                         }
                     } else if ui.is_dialog_open("all") {
-                        if back { ui.close_dialog("all"); }
+                        if back {
+                            ui.close_dialog("all");
+                        }
                     } else {
                         s.trigger_shortcut_action(action, ui);
                     }
@@ -260,8 +390,10 @@ impl Scene {
             .children(|ui| {
                 let c = &s.config;
                 let material = c.glass_material.as_str();
-                let opacity = c.window_opacity.clamp(0., 1.);
                 let blur = c.material_blur();
+                let opacity = frost_opacity(c.window_opacity.clamp(0., 1.), blur);
+                #[cfg(windows)]
+                desktop_blur(ui, &mut self.native, blur >= 0.5, dark);
                 let clear = (material == "transparent" && blur < 0.5)
                     || (material == "liquid_glass"
                         && c.glass_backdrop == "transparent"
@@ -277,10 +409,25 @@ impl Scene {
                         .custom_bg_image
                         .as_ref()
                         .filter(|_| c.wallpaper_mode == "image");
-                    let source = custom.cloned().unwrap_or_else(|| self.image(dark));
-                    let bg = self.filtered(source, blur, material == "acrylic", dark);
+                    let bg = if custom.is_some() && blur < 0.5 && material != "acrylic" {
+                        custom.cloned()
+                    } else {
+                        self.wallpaper
+                            .get_or_insert_with(|| WallpaperWorker::new(ui.waker()))
+                            .request(Request {
+                                source: custom.cloned(),
+                                radius: blur.round() as u32,
+                                dark,
+                                acrylic: material == "acrylic",
+                            })
+                    };
                     ui.stack().fill().opacity(opacity).children(|ui| {
-                        ui.image(&bg).w(w).h(h);
+                        if custom.is_some() || bg.is_none() {
+                            ui.column().fill().bg(t.background).children(|_| {});
+                        }
+                        if let Some(bg) = &bg {
+                            ui.image(bg).w(w).h(h);
+                        }
                         if custom.is_none() {
                             if let Some(cols) = [
                                 [0x2c76ec, 0xd47e48, 0x369ab6],
@@ -308,7 +455,7 @@ impl Scene {
                                         ))
                                         .children(|_| {});
                                 }
-                                ui.request_repaint_after(std::time::Duration::from_millis(50));
+                                ui.request_repaint();
                             }
                         }
                         let tint = match material {
@@ -699,38 +846,43 @@ fn player(ui: &mut Ui, s: &mut AppState) {
                                             ui.close_popover()
                                         }
                                     });
-                                ui.scroll().scrollbar(s.config.scrollbar_mode.policy()).w(360).h(320).gap(5).children(|ui| {
-                                    let n = match s.page {
-                                        Lrts => s.lrts_tracks.len(),
-                                        Ximalaya => s.xm_tracks.len(),
-                                        Qidian => s.qd_chapters.len(),
-                                        _ => s.local_tracks.len(),
-                                    };
-                                    if n == 0 {
-                                        ui.text("暂无节目").muted();
-                                    }
-                                    for i in 0..n {
-                                        let name = match s.page {
-                                            Lrts => &s.lrts_tracks[i].title,
-                                            Ximalaya => &s.xm_tracks[i].title,
-                                            Qidian => &s.qd_chapters[i].title,
-                                            _ => &s.local_tracks[i].title,
+                                ui.scroll()
+                                    .scrollbar(s.config.scrollbar_mode.policy())
+                                    .w(360)
+                                    .h(320)
+                                    .gap(5)
+                                    .children(|ui| {
+                                        let n = match s.page {
+                                            Lrts => s.lrts_tracks.len(),
+                                            Ximalaya => s.xm_tracks.len(),
+                                            Qidian => s.qd_chapters.len(),
+                                            _ => s.local_tracks.len(),
                                         };
-                                        if ui
-                                            .button(format!("{}    {}", i + 1, name))
-                                            .ghost()
-                                            .w_fill()
-                                            .clicked()
-                                        {
-                                            match s.page {
-                                                Lrts => s.lrts_play_track(i),
-                                                Ximalaya => s.xm_play_track(i),
-                                                Qidian => s.qd_play_chapter(i),
-                                                _ => s.local_play_track(i),
+                                        if n == 0 {
+                                            ui.text("暂无节目").muted();
+                                        }
+                                        for i in 0..n {
+                                            let name = match s.page {
+                                                Lrts => &s.lrts_tracks[i].title,
+                                                Ximalaya => &s.xm_tracks[i].title,
+                                                Qidian => &s.qd_chapters[i].title,
+                                                _ => &s.local_tracks[i].title,
+                                            };
+                                            if ui
+                                                .button(format!("{}    {}", i + 1, name))
+                                                .ghost()
+                                                .w_fill()
+                                                .clicked()
+                                            {
+                                                match s.page {
+                                                    Lrts => s.lrts_play_track(i),
+                                                    Ximalaya => s.xm_play_track(i),
+                                                    Qidian => s.qd_play_chapter(i),
+                                                    _ => s.local_play_track(i),
+                                                }
                                             }
                                         }
-                                    }
-                                });
+                                    });
                             });
                             let p = &mut s.player;
                             if ui.button(format!("{:.1}x", p.rate)).small().clicked() {
